@@ -4,6 +4,7 @@ press of the headset key runs `ptt toggle` (headset-ptt). Both share keyreader.p
 A reader gets a made-up event stream (<P>_CMD) and a stand-in for ptt that logs its argument (<P>_PTT).
 """
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -257,6 +258,37 @@ class TestSources(ReaderTest):
                               "import runpy; m = runpy.run_path(%r, run_name='x'); print(m['find_command']('Button Jack'))"
                               % KEYREADER], capture_output=True, text=True, check=True).stdout
         self.assertIn("*'Button Jack'*) echo \"/dev/input/${d##*/}\"", out)
+
+    def lookup_script(self, script):
+        """The root lookup, on a made-up /sys/class/input with one other device; returns it and a way to add devices."""
+        inputs = os.path.join(self.tmp.name, "input")
+
+        def add(event, name):
+            os.makedirs(os.path.join(inputs, event, "device"))
+            with open(os.path.join(inputs, event, "device", "name"), "w") as fh:
+                fh.write(name + "\n")
+
+        add("event0", "gpio-keys")
+        script = script.replace("/sys/class/input", inputs).replace("sleep 3", "sleep 0.1")
+        lookup = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lookup.kill)
+        return lookup, add
+
+    def test_the_lookup_waits_for_a_headset_that_is_plugged_in_later(self):
+        find_command = runpy.run_path(KEYREADER, run_name="x")["find_command"]
+        lookup, add = self.lookup_script(find_command("Button Jack"))
+        time.sleep(0.4)
+        self.assertIsNone(lookup.poll())
+        add("event9", "card Button Jack")
+        self.assertEqual(lookup.communicate(timeout=10)[0], "/dev/input/event9\n")
+
+    def test_the_lookup_ends_with_its_reader(self):
+        # made by a process that has ended: no reader waits for the answer any more
+        script = subprocess.run([sys.executable, "-I", "-c",
+                                 "import runpy; m = runpy.run_path(%r, run_name='x'); print(m['find_command']('Jack'))"
+                                 % KEYREADER], capture_output=True, text=True, check=True).stdout
+        lookup, _ = self.lookup_script(script)
+        self.assertEqual(lookup.communicate(timeout=10)[0], "")
 
     def test_the_side_key_of_the_device_file(self):
         self.stub_su("/dev/input/event9")
