@@ -5,6 +5,8 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Added
+* **A headset that is plugged in is found within seconds** (before: up to a minute, one root call per try). The root
+  lookup of `keyreader.py` now waits for the device itself and ends with its reader. Test: `tests/test_sidekey.py`
 * **OpenCode 2.** `setup-guest.sh` installs OpenCode 2 (`opencode.ai/v2/install`) and replaces an OpenCode 1 with it;
   `rootbridge-update` runs that installer again when opencode.ai names a newer version (`opencode upgrade` updates
   nothing in a curl installation of OpenCode 2). The review hook tells the two apart by `opencode --version`: OpenCode 2

@@ -27,6 +27,8 @@ import time
 
 EVENT = struct.Struct("<qqHHi")                      # struct input_event on 64 bit: time (2 x 8), type, code, value
 EV_KEY = 1
+# seconds between two looks of the root lookup while the device is not there
+FIND_INTERVAL = 3
 # a root reader that is still running (a case pattern): a `cat` of an input device, or a reader's own (`<script> --grab DEV`)
 ROOT_READER = '"cat /dev/input/event"*|*" --grab /dev/input/event"*'
 
@@ -73,10 +75,13 @@ def read_device(path):
 
 def find_command(name):
     """Shell, run as root: the input devices whose name has NAME (event numbers depend on the kernel; apps may not read
-    /sys/class/input). Exit 1 when the list cannot be read at all; a device that is not there finds nothing (exit 0)."""
+    /sys/class/input). While there is none (a headset that is not plugged in) it looks again, as long as the calling
+    process runs: one root call, and the device is found within seconds. Exit 1 when the list cannot be read at all."""
     return ('ls /sys/class/input/event0 >/dev/null || exit 1; '
-            'for d in /sys/class/input/event*; do case "$(cat "$d/device/name" 2>/dev/null)" in '
-            '*%s*) echo "/dev/input/${d##*/}" ;; esac; done' % shlex.quote(name))
+            'while [ -d /proc/%d ]; do found=; for d in /sys/class/input/event*; do '
+            'n=; read -r n 2>/dev/null < "$d/device/name"; case "$n" in '
+            '*%s*) echo "/dev/input/${d##*/}"; found=1 ;; esac; done; '
+            '[ "$found" ] && break; sleep %d; done' % (os.getpid(), shlex.quote(name), FIND_INTERVAL))
 
 
 class Reader:
@@ -119,11 +124,13 @@ class Reader:
         return None
 
     def lookup(self, name):
-        """The input devices whose name has NAME, looked up as root; None when there is none or the lookup failed."""
+        """The input devices whose name has NAME, looked up as root, which waits for the first one; None when the lookup
+        failed."""
+        self.log("sucht Eingabegerät %r" % name)
         try:
             r = subprocess.run(["su", "-c", find_command(name)], stdin=subprocess.DEVNULL, capture_output=True,
-                               text=True, timeout=20)
-        except (OSError, subprocess.TimeoutExpired) as e:
+                               text=True)
+        except OSError as e:
             self.log("Suche nach %r fehlgeschlagen: %s" % (name, e))
             return None
         if r.returncode != 0:
