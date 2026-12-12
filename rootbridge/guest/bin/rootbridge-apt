@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # rootbridge-apt - apt-get update + upgrade for the guest, at most once every 6 hours (default).
-# Started by rootbridge-claude before `claude update`; can also be run by hand.
-# It never blocks the start: every problem is reported and the exit code is always 0.
+# Started by `rootbridge` in a tmux session of its own when a tool starts (--background: it waits until the tool runs);
+# can also be run by hand. dpkg is never stopped by a time limit, and what an interrupted run left half done is
+# repaired first. Every problem is reported and the exit code is always 0.
 #
 # Config (/etc/termux-rootbridge.conf, read as data):
 #   APT_UPGRADE=6h|<N>h|daily|always|off
 #                                  6h (default): at most once per 6 h after a success; <N>h: the same with
 #                                  N hours (1-999); daily: same as 24h; always: at every start; off: do nothing
-#   APT_TIMEOUT=600                 seconds allowed for `apt-get upgrade` (60-3600)
+#   APT_TIMEOUT=600                 seconds allowed to download the packages (60-3600); installing them has no limit
 #   APT_HOLD="rust-coreutils ..."  installed packages that are held back from the upgrade
 #                                  (default: the uutils/GNU coreutils packages in a guest with uutils, none
 #                                  in one without, Debian; empty = none)
 # Log: /var/log/termux-rootbridge-apt.log        Last success: /var/lib/termux-rootbridge/apt-last-success
+# A run that did not succeed (yet): /var/lib/termux-rootbridge/apt-last-failure, reported at the next start of a tool
+# (not while a run is alive: it holds /var/lib/termux-rootbridge/apt.lock)
 #
 # Why the safeguards (proot-distro, Ubuntu 26.04): coreutils is rust-coreutils (uutils), a multicall
 # binary that aborts with "Security violation" under proot's link2symlink, so
@@ -28,6 +31,7 @@
     || { echo "rootbridge-apt: rootbridge-guest-lib.sh nicht gefunden (install.sh erneut ausführen)" >&2; exit 1; }
 STATE_DIR="${ROOTBRIDGE_APT_STATE_DIR:-/var/lib/termux-rootbridge}"
 STAMP="$STATE_DIR/apt-last-success"
+FAILURE="$STATE_DIR/apt-last-failure"
 LOG="${ROOTBRIDGE_APT_LOG:-/var/log/termux-rootbridge-apt.log}"
 # held by default only in a guest with uutils: in one with GNU coreutils alone (Debian) the hold would keep coreutils from
 # its security updates. ROOTBRIDGE_APT_UU_DIR: the tests.
@@ -81,8 +85,13 @@ run_logged() {
 # note <text>: show a result line and keep it in the log as well
 note() { printf '%s\n' "$*" | tee -a "$LOG"; }
 # finish <status>: closing line of a run in the log. A run that has a header but no "Ende" line
-# was interrupted (killed, reboot) - the apt output alone cannot tell.
-finish() { printf '=== %s Ende: %s\n' "$(date -Is)" "$1" >> "$LOG"; }
+# was interrupted (killed, reboot) - the apt output alone cannot tell. sync: files that were written shortly
+# before a reboot have come back with other content.
+finish() {
+    printf '=== %s Ende: %s\n' "$(date -Is)" "$1" >> "$LOG"
+    if [ "$1" = ok ]; then rm -f "$FAILURE"; else echo "$1" > "$FAILURE"; fi
+    sync
+}
 
 apt_env=(DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none NEEDRESTART_MODE=a)
 apt_opts=(-y
@@ -91,8 +100,24 @@ apt_opts=(-y
     -o "Dpkg::Options::=--force-confold" -o "Dpkg::Options::=--force-confdef")
 net_opts=(-o "Acquire::http::Timeout=15" -o "Acquire::https::Timeout=15" -o "Acquire::Retries=1")
 
+# in the background: let the tool start and its own updates finish first
+if [ "${1:-}" = --background ]; then
+    sleep "${ROOTBRIDGE_APT_DELAY:-120}"
+    if [ -e "$STATE_DIR/update.lock" ] && command -v flock >/dev/null 2>&1; then
+        flock -w 900 "$STATE_DIR/update.lock" true
+    fi
+fi
+
+# one run at a time; the lock also tells the start of a tool that this run is alive
+mkdir -p "$STATE_DIR"
+if command -v flock >/dev/null 2>&1; then
+    exec 8>> "$STATE_DIR/apt.lock"
+    flock -n 8 || { echo "apt: läuft bereits - übersprungen"; exit 0; }
+fi
+
 echo "== apt update + upgrade (APT_UPGRADE=$mode, Log: $LOG)"
 printf '\n=== %s apt (mode=%s)\n' "$(date -Is)" "$mode" >> "$LOG"
+echo "nicht beendet (unterbrochen)" > "$FAILURE"
 
 if ! run_logged env "${apt_env[@]}" timeout 120 apt-get "${apt_opts[@]}" "${net_opts[@]}" update; then
     note "apt: update fehlgeschlagen (kein Netz?) - Upgrade übersprungen, nächster Versuch beim nächsten Start."
@@ -118,8 +143,23 @@ for pkg in $hold; do
     fi
 done
 
-if ! run_logged env "${apt_env[@]}" timeout "$tmo" apt-get "${apt_opts[@]}" upgrade; then
-    note "apt: upgrade fehlgeschlagen oder nach ${tmo}s abgebrochen - siehe $LOG. Der Start geht weiter."
+# finish what an interrupted run left behind; apt-get refuses to upgrade before that
+run_logged env "${apt_env[@]}" dpkg --force-confold --force-confdef --configure -a
+if ! run_logged env "${apt_env[@]}" apt-get "${apt_opts[@]}" "${net_opts[@]}" -f install --no-remove; then
+    note "apt: Reparatur halb installierter Pakete fehlgeschlagen - siehe $LOG."
+    finish reparatur-fehlgeschlagen
+    exit 0
+fi
+
+# the time limit is for the download only: stopping dpkg in the middle leaves packages half installed
+if ! run_logged env "${apt_env[@]}" timeout "$tmo" apt-get "${apt_opts[@]}" "${net_opts[@]}" upgrade --download-only; then
+    note "apt: Herunterladen fehlgeschlagen oder nach ${tmo}s abgebrochen - nichts installiert, siehe $LOG."
+    finish download-fehlgeschlagen
+    exit 0
+fi
+
+if ! run_logged env "${apt_env[@]}" apt-get "${apt_opts[@]}" "${net_opts[@]}" upgrade; then
+    note "apt: upgrade fehlgeschlagen - siehe $LOG."
     finish upgrade-fehlgeschlagen
     exit 0
 fi
@@ -133,7 +173,7 @@ if [ -n "$audit" ]; then
     exit 0
 fi
 
-mkdir -p "$STATE_DIR" && date +%s > "$STAMP"
 note "apt: fertig."
 finish ok
+date +%s > "$STAMP"
 exit 0

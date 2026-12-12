@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # rootbridge-codex - guest entry point of the Codex window (started by `rootbridge attach codex`, the widget "Codex"):
-#   1. apt-get update + upgrade (rootbridge-apt, at most once every 6 h by default, never blocks the start)
-#   2. rootbridge-update: claude update and codex update (CLAUDE_UPDATE / CODEX_UPDATE, at most
+#   1. rootbridge-update: claude update and codex update (CLAUDE_UPDATE / CODEX_UPDATE, at most
 #      once every 6 h by default, never blocks the start). Starting Codex also updates Claude Code and the other
 #      way round (rootbridge-claude does the same): the two review each other.
-#   3. Codex, in the working directory, on with its last conversation there (codex resume --last)
+#   2. Codex, in the working directory, on with its last conversation there (codex resume --last)
 #
 # CODEX_ARGS in /etc/termux-rootbridge.conf adds options, for example CODEX_ARGS="--model gpt-5.5". By default the
 # installer puts --dangerously-bypass-approvals-and-sandbox there (install.sh --codex-bypass, CODEX_BYPASS): under
@@ -31,7 +30,7 @@ if [ -z "$codex_bin" ]; then
     exec bash -l
 fi
 
-# apt-get update + upgrade, claude update, codex update (APT_UPGRADE / CLAUDE_UPDATE / CODEX_UPDATE, see rootbridge-update)
+# claude update, codex update (CLAUDE_UPDATE / CODEX_UPDATE, see rootbridge-update)
 run_maintenance
 
 read -r -a extra <<< "$(conf_get CODEX_ARGS || true)"

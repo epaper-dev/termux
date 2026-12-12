@@ -114,9 +114,9 @@ ajuste como está (un valor anterior se mantiene), `--autonomous ask` pregunta e
 Después inicia Claude Code con el widget **Claude**, o escribe `claude` (alias de `rootbridge attach claude`) en una shell de
 Termux. `codex` abre la sesión de Codex y `ubuntu` abre una shell Ubuntu simple. Tras la instalación, ejecuta
 `source ~/.bashrc` o abre una nueva ventana de Termux para cargar los atajos.
-El primer arranque de Claude crea la sesión: inicia el daemon, actualiza los paquetes del invitado (`apt-get update` +
-`upgrade`, como máximo una vez cada 6 h, ver abajo), ejecuta `claude update` (también como máximo una vez cada 6 h) e
-inicia Claude Code; los arranques posteriores solo se conectan a ella.
+El primer arranque de Claude crea la sesión: inicia el daemon, ejecuta `claude update` (como máximo una vez cada 6 h) e
+inicia Claude Code; los paquetes del invitado se actualizan después en segundo plano (ver abajo). Los arranques
+posteriores solo se conectan a ella.
 **Las ventanas normales de Termux siguen siendo shells simples** (con los colores cargados): nada se inicia solo. Con
 Termux:Boot la sesión se crea en segundo plano tras un reinicio (`rootbridge start --no-attach`). Claude sigue
 **arrancando en modo plan** (según tu `settings.json`); pulsa **Shift+Tab** para cambiar a *bypass permissions* (en un
@@ -199,10 +199,14 @@ los fija Termux y no se pueden cambiar desde aquí.
 la shell de Ubuntu. Solo si Claude Code termina con un código de error, la shell del invitado se queda abierta con un
 aviso, para que el mensaje siga siendo legible (también cuando `claude` no está instalado).
 
-**Actualizaciones de paquetes en el invitado.** Activadas por defecto: al iniciar la sesión de Claude Code,
-`rootbridge-apt` ejecuta `apt-get update` y `apt-get -y upgrade`, como máximo una vez cada 6 h tras un éxito
-(`APT_UPGRADE=6h`; p. ej. `12h` cambia el intervalo, `daily` = 24 h), y nunca bloquea el arranque (sin red, un error o un tiempo de espera agotado solo muestran un
-aviso y Claude Code arranca; el siguiente arranque lo intenta de nuevo). Dos salvaguardas importan en proot-distro con
+**Actualizaciones de paquetes en el invitado.** Activadas por defecto: al iniciar un programa, `rootbridge` inicia también
+`rootbridge-apt` en una sesión de tmux propia (`ubuntu-apt`, visible con `tmux attach -t ubuntu-apt`). Espera dos minutos y a
+las actualizaciones de los programas, y después ejecuta `apt-get update` y `apt-get -y upgrade`, como máximo una vez cada
+6 h tras un éxito (`APT_UPGRADE=6h`; p. ej. `12h` cambia el intervalo, `daily` = 24 h). Nunca retrasa el arranque y sigue
+cuando el programa termina o tras `rootbridge stop`. Solo la descarga tiene
+un límite de tiempo (`APT_TIMEOUT`, 600 s): dpkg nunca se interrumpe a medias. Lo que una ejecución interrumpida (reinicio,
+Termux cerrado) dejó a medio instalar se repara primero. Si una ejecución no tuvo éxito, el siguiente arranque de un
+programa lo avisa. Dos salvaguardas importan en proot-distro con
 Ubuntu 26.04: dpkg recibe `-o DPkg::Path` incluyendo `/usr/local/bin`, porque los coreutils de uutils necesitan allí los
 enlaces simbólicos con nombres GNU (si no, los scripts de mantenimiento abortan con «Security violation»), y los
 paquetes de coreutils (`APT_HOLD`) se mantienen retenidos, porque actualizar el propio binario multicall rompe el
@@ -287,11 +291,11 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   un `/etc/codex/requirements.toml` propio no se toca) le dice a Codex cuando has rechazado.
 * **Inicio de sesión.** `rootbridge codex-login` ejecuta `codex login` con el traspaso al navegador (`--device-auth` si no
   hay navegador). `rootbridge status` muestra si Codex, su inicio de sesión, el plugin y el hook están en su sitio.
-* **Ambos se mantienen al día.** Al arrancar cualquiera de las dos ventanas se ejecuta `rootbridge-apt` y luego
+* **Ambos se mantienen al día.** Al arrancar cualquiera de las dos ventanas se ejecuta
   `rootbridge-update`: `claude update` y `codex update`, cada uno como mucho una vez cada 6 h
   tras un éxito (`CLAUDE_UPDATE` / `CODEX_UPDATE` = `6h|<N>h|daily|always|off`, marcas en `/var/lib/termux-rootbridge/`;
   `--codex-update M`, `--no-codex-update`). Si dos sesiones arrancan a la vez, esperan su turno (bloqueo), y un paso fallido
-  nunca detiene el arranque. `nodejs` y `git` son paquetes de `apt`, así que `rootbridge-apt` los mantiene al día.
+  nunca detiene el arranque. `nodejs` y `git` son paquetes de `apt`, así que `rootbridge-apt` (en segundo plano, ver arriba) los mantiene al día.
 * **Actualizar el plugin manualmente.** El arranque no actualiza automáticamente el marketplace ni el plugin. Cuando sea
   necesario, ejecuta `/root/.local/bin/claude plugin marketplace update openai-codex` y después
   `/root/.local/bin/claude plugin update codex@openai-codex` en Ubuntu y reinicia Claude Code.
@@ -509,7 +513,7 @@ Termux: `~/.config/termux-rootbridge/config` (se interpreta como datos, nunca se
 (todos los lee `install.sh`).
 Invitado: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (segundos para
-la actualización, por defecto 600), `APT_HOLD` (paquetes retenidos en la actualización), `CLAUDE_UPDATE` (`6h`, `<N>h`,
+la descarga de los paquetes, por defecto 600), `APT_HOLD` (paquetes retenidos en la actualización), `CLAUDE_UPDATE` (`6h`, `<N>h`,
 `daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `EFFORT_AUTO` (`off` o `effort-router`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
 
 `NOFILE_LIMIT` (por defecto `2048`, `0` = dejar el límite como está) es el límite de descriptores de archivo con el que

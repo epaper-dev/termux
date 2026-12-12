@@ -118,9 +118,9 @@ Ein alter Standard `WORKDIR=/root/workspace` wird auf `/root/work` umgestellt, w
 Danach Claude Code über das Widget **Claude** starten oder in einer Termux-Shell `claude` eingeben (Alias für
 `rootbridge attach claude`). `codex` öffnet die Codex-Sitzung, `ubuntu` eine normale Ubuntu-Shell.
 Nach einer Installation die Kurzbefehle mit `source ~/.bashrc` laden oder ein neues Termux-Fenster öffnen.
-Der erste Claude-Start legt die Sitzung an: Daemon starten, Pakete des Gasts aktualisieren
-(`apt-get update` + `upgrade`, höchstens alle 6 Stunden, siehe unten), `claude update` ausführen (ebenfalls höchstens alle 6
-Stunden) und Claude Code starten; spätere Starts hängen sich nur an. **Normale Termux-Fenster bleiben reine Shells** (mit geladenen Farben),
+Der erste Claude-Start legt die Sitzung an: Daemon starten, `claude update` ausführen (höchstens alle 6 Stunden) und
+Claude Code starten; die Pakete des Gasts werden danach im Hintergrund aktualisiert (siehe unten). Spätere Starts hängen
+sich nur an. **Normale Termux-Fenster bleiben reine Shells** (mit geladenen Farben),
 nichts startet von selbst. Mit Termux:Boot wird die Sitzung nach einem Neustart im Hintergrund angelegt
 (`rootbridge start --no-attach`). Claude **startet im Bypass-Modus** (mit `--autonomous no`: im Modus deiner
 `settings.json`); mit **Umschalt+Tab** wechselst du den Modus (am Handy mit der Taste **S-TAB**, die der Installer der
@@ -216,12 +216,15 @@ und benötigt weder eine Anmeldung noch einen API-Aufruf.
 `rootbridge attach` kehrt zurück, und das über das Widget **Claude** geöffnete Termux-Fenster schließt sich mit. Du landest nicht in der
 Ubuntu-Shell. Nur wenn Claude Code mit einem Fehlercode endet, bleibt die Gast-Shell mit einem Hinweis offen, damit die Meldung lesbar bleibt (ebenso, wenn `claude` nicht installiert ist).
 
-**Paket-Updates im Gast.** Standardmäßig an: Beim Start der Claude-Code-Sitzung führt `rootbridge-apt`
-`apt-get update` und `apt-get -y upgrade` aus, höchstens einmal in 6 h nach einem Erfolg (`APT_UPGRADE=6h`; `12h` usw. ändern den Abstand, `daily` = 24 h), und
-blockiert den Start nie (kein Netz, ein Fehler oder ein Timeout geben nur einen Hinweis aus, Claude Code startet, der
-nächste Start versucht es erneut). Für `apt-get upgrade` gelten standardmäßig 600 Sekunden
-(10 Minuten, `APT_TIMEOUT` in `/etc/termux-rootbridge.conf`). Der Installer setzt den früheren Standard 1800
-wieder auf 600; andere eingestellte Werte bleiben erhalten. Zwei Schutzmaßnahmen sind unter proot-distro mit Ubuntu 26.04 wichtig: dpkg bekommt
+**Paket-Updates im Gast.** Standardmäßig an: Beim Start eines Programms startet `rootbridge` auch `rootbridge-apt` in einer
+eigenen tmux-Sitzung (`ubuntu-apt`, ansehen mit `tmux attach -t ubuntu-apt`). Es wartet zwei Minuten und die Updates der
+Programme ab und führt dann `apt-get update` und `apt-get -y upgrade` aus, höchstens einmal in 6 h nach einem Erfolg
+(`APT_UPGRADE=6h`; `12h` usw. ändern den Abstand, `daily` = 24 h). Es verzögert den Start nie und läuft weiter, wenn das Programm
+endet oder nach `rootbridge stop`. Ein Zeitlimit gilt nur für das Herunterladen
+(`APT_TIMEOUT` in `/etc/termux-rootbridge.conf`, 600 s): dpkg wird nie mittendrin abgebrochen. Was ein unterbrochener Lauf
+(Neustart, Termux beendet) halb installiert hinterlassen hat, wird zuerst repariert. War ein Lauf nicht erfolgreich, meldet
+das der nächste Start eines Programms. Der Installer setzt den früheren Standard `APT_TIMEOUT=1800` auf 600; andere Werte
+bleiben erhalten. Zwei Schutzmaßnahmen sind unter proot-distro mit Ubuntu 26.04 wichtig: dpkg bekommt
 `-o DPkg::Path` mit `/usr/local/bin`, weil die uutils-coreutils dort die GNU-benannten Symlinks brauchen (sonst brechen
 Maintainer-Skripte mit „Security violation“ ab), und die coreutils-Pakete (`APT_HOLD`) werden zurückgehalten, weil ein
 Upgrade des Multicall-Binarys den Gast kaputt macht. Log: `/var/log/termux-rootbridge-apt.log` im Gast – jeder Lauf
@@ -314,11 +317,11 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   `/etc/codex/requirements.toml` bleibt unberührt) sagt Codex, wenn du abgelehnt hast.
 * **Anmeldung.** `rootbridge codex-login` führt `codex login` mit der Browser-Übergabe aus (`--device-auth`, wenn es keinen
   Browser gibt). `rootbridge status` zeigt, ob Codex, seine Anmeldung, das Plugin und der Hook da sind.
-* **Beide bleiben aktuell.** Der Start eines der beiden Fenster ruft `rootbridge-apt` und danach `rootbridge-update` auf:
+* **Beide bleiben aktuell.** Der Start eines der beiden Fenster ruft `rootbridge-update` auf:
   `claude update` und `codex update`, jeweils höchstens alle 6 h nach einem Erfolg (`CLAUDE_UPDATE` /
   `CODEX_UPDATE` = `6h|<N>h|daily|always|off`, Stempel in `/var/lib/termux-rootbridge/`; `--codex-update M`,
   `--no-codex-update`). Starten zwei Sitzungen gleichzeitig, kommen sie nacheinander dran (Sperre), und ein fehlgeschlagener
-  Schritt hält den Start nie auf. `nodejs` und `git` sind `apt`-Pakete, `rootbridge-apt` hält sie also aktuell.
+  Schritt hält den Start nie auf. `nodejs` und `git` sind `apt`-Pakete, `rootbridge-apt` (im Hintergrund, siehe oben) hält sie also aktuell.
 * **Plugin manuell aktualisieren.** Beim Start gibt es kein automatisches Marketplace- oder Plugin-Update. Führe bei Bedarf
   im Ubuntu-Gast zuerst `/root/.local/bin/claude plugin marketplace update openai-codex` und danach
   `/root/.local/bin/claude plugin update codex@openai-codex` aus. Starte Claude Code anschließend neu.

@@ -67,7 +67,7 @@
 #                     (other arguments stay; a new line also gets --continue) and, unless you set it
 #                     yourself, remoteControlAtStartup=true in ~/.claude/settings.json
 #   --apt-upgrade M   APT_UPGRADE in /etc/termux-rootbridge.conf: rootbridge-apt runs apt-get
-#                     update + upgrade at the start of the Claude Code session (6h = at most once
+#                     update + upgrade after a tool has started (6h = at most once
 #                     every 6 hours, <N>h = every N hours (1-999), daily = 24h, always, off).
 #                     Without the option an existing value stays and a missing one becomes "6h".
 #   --claude-update M CLAUDE_UPDATE in /etc/termux-rootbridge.conf: rootbridge-claude runs

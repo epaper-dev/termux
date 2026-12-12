@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # rootbridge-claude - guest entry point (started by `rootbridge start`):
-#   1. apt-get update + upgrade (rootbridge-apt, at most once every 6 h by default, never blocks the start)
-#   2. rootbridge-update: claude update and codex update (CLAUDE_UPDATE / CODEX_UPDATE, at most
+#   1. rootbridge-update: claude update and codex update (CLAUDE_UPDATE / CODEX_UPDATE, at most
 #      once every 6 h by default, never blocks the start). Starting Claude Code also updates Codex and the other way
 #      round (rootbridge-codex does the same): the two review each other.
-#   3. with Articulino installed but no voice recorded: the offer to record it (rootbridge-speak --offer-record)
-#   4. Claude Code with autonomous mode available
+#   2. with Articulino installed but no voice recorded: the offer to record it (rootbridge-speak --offer-record)
+#   3. Claude Code with autonomous mode available
 #
 # The start mode comes from settings.json (the installer sets bypassPermissions with --autonomous yes);
 # Shift+Tab switches between the modes, "bypass permissions" included, because
@@ -34,7 +33,7 @@ if [ -z "$claude_bin" ]; then
     exec bash -l
 fi
 
-# apt-get update + upgrade, claude update, codex update (APT_UPGRADE / CLAUDE_UPDATE / CODEX_UPDATE, see rootbridge-update)
+# claude update, codex update (CLAUDE_UPDATE / CODEX_UPDATE, see rootbridge-update)
 run_maintenance
 
 # Vorlesen (--voice): after a new installation Articulino has no voice yet; ask for the recording on this terminal

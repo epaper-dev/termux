@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: automatic apt-get update + upgrade at the start of the Claude Code session.
+# Test: automatic apt-get update + upgrade after a tool has started.
 #   1. guest/bin/rootbridge-apt with stub apt-get/apt-mark/dpkg/dpkg-query/timeout (real apt is
 #      never started: the stubs stay in front of PATH, ROOTBRIDGE_APT_KEEP_PATH)
 #   2. guest installer: script, config keys, --apt-upgrade, uninstall
@@ -29,6 +29,12 @@ echo "stub apt-get: $*"
 for a in "$@"; do
     case "$a" in
         update) exit "${STUB_UPDATE_RC:-0}" ;;
+        install) exit "${STUB_REPAIR_RC:-0}" ;;
+        --download-only) exit "${STUB_DOWNLOAD_RC:-0}" ;;
+    esac
+done
+for a in "$@"; do
+    case "$a" in
         upgrade) exit "${STUB_UPGRADE_RC:-0}" ;;
     esac
 done
@@ -91,16 +97,19 @@ check "update kommt vor upgrade"                      1 "$([ "$(line_of 'apt-get
 check "upgrade mit -y"                                1 "$(calls 'apt-get -y .* upgrade$')"
 check "upgrade mit DPkg::Path inkl. /usr/local/bin"   1 "$(calls 'apt-get .*DPkg::Path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin .* upgrade$')"
 check "upgrade mit --force-confold"                   1 "$(calls 'apt-get .*--force-confold .* upgrade$')"
-check "noninteractive gesetzt"                        2 "$(calls '^env DEBIAN_FRONTEND=noninteractive LISTCHANGES=none')"
+check "noninteractive gesetzt"                        4 "$(calls '^env DEBIAN_FRONTEND=noninteractive LISTCHANGES=none')"
 check "Netz-Timeouts beim update"                     1 "$(calls 'apt-get .*Acquire::http::Timeout=15 .* update$')"
-check "Timeouts: 120 s update, 600 s upgrade"         "timeout 120|timeout 600" "$(grep '^timeout ' "$STUB_LOG" | tr '\n' '|' | sed 's/|$//')"
+check "Timeouts nur für update (120 s) und Download (600 s)" "timeout 120|timeout 600" "$(grep '^timeout ' "$STUB_LOG" | tr '\n' '|' | sed 's/|$//')"
+check "Reparatur vor dem Download vor dem upgrade"     "dpkg --force-confold --force-confdef --configure -a|install|download|upgrade" \
+    "$(sed -n 's/^dpkg .*--configure -a$/&/p; s/^apt-get .* -f install --no-remove$/install/p; s/^apt-get .* upgrade --download-only$/download/p; s/^apt-get .* upgrade$/upgrade/p' "$STUB_LOG" | paste -sd'|')"
+check "kein Fehler-Vermerk nach Erfolg"               nein "$([ -e "$T/state/apt-last-failure" ] && echo ja || echo nein)"
 check "vier coreutils-Pakete auf hold"                4 "$(calls '^apt-mark hold ')"
 check "hold: rust-coreutils"                          1 "$(calls '^apt-mark hold rust-coreutils$')"
 check "Stempel geschrieben"                           ja "$(stamp_exists)"
 check "Stempel ist eine Zahl"                         1 "$([[ "$(cat "$T/state/apt-last-success")" =~ ^[0-9]{9,12}$ ]] && echo 1 || echo 0)"
 reset_state; mkconf "APT_UPGRADE=daily"
 run_apt < "$CONF"
-check "apt-get liest nie vom Terminal (stdin /dev/null)" 2 "$(calls '^stdin /dev/null$')"
+check "apt-get liest nie vom Terminal (stdin /dev/null)" 4 "$(calls '^stdin /dev/null$')"
 reset_state; mkconf "APT_UPGRADE=daily"
 run_apt
 check "Log: ein Lauf-Kopf"                            1 "$(grep -c '^=== .* apt (mode=daily)$' "$T/apt.log")"
@@ -218,13 +227,39 @@ check "upgrade schlägt fehl: Meldung nennt das Log"   1 "$(out_has 'upgrade feh
 check "upgrade schlägt fehl: Log-Meldung"             1 "$(grep -c '^apt: upgrade fehlgeschlagen' "$T/apt.log")"
 check "upgrade schlägt fehl: Ende-Zeile mit Grund"    1 "$(grep -c '^=== .* Ende: upgrade-fehlgeschlagen$' "$T/apt.log")"
 
+check "upgrade schlägt fehl: Fehler-Vermerk"          upgrade-fehlgeschlagen "$(cat "$T/state/apt-last-failure")"
+
+run_apt STUB_DOWNLOAD_RC=124
+check "Download schlägt fehl: kein upgrade"           0 "$(calls 'apt-get .* upgrade$')"
+check "Download schlägt fehl: Fehler-Vermerk"         download-fehlgeschlagen "$(cat "$T/state/apt-last-failure")"
+run_apt STUB_REPAIR_RC=100
+check "Reparatur schlägt fehl: kein Download, kein upgrade" 0 "$(calls 'apt-get .* upgrade')"
+check "Reparatur schlägt fehl: Fehler-Vermerk"        reparatur-fehlgeschlagen "$(cat "$T/state/apt-last-failure")"
+mkconf "APT_UPGRADE=off"; run_apt
+check "off: der Fehler-Vermerk bleibt"                ja "$([ -e "$T/state/apt-last-failure" ] && echo ja || echo nein)"
+mkconf "APT_UPGRADE=daily"
+
+# --- --background waits first, but only when a run is due
+printf '#!/bin/bash\necho "sleep $*" >> "$STUB_LOG"\n' > "$T/stubs/sleep"; chmod +x "$T/stubs/sleep"
+background() {
+    : > "$STUB_LOG"
+    env PATH="$T/stubs:$PATH" ROOTBRIDGE_APT_KEEP_PATH=1 ROOTBRIDGE_APT_ALLOW_NONROOT=1 ROOTBRIDGE_CONF="$CONF" \
+        ROOTBRIDGE_APT_STATE_DIR="$T/state" ROOTBRIDGE_APT_LOG="$T/apt.log" ROOTBRIDGE_APT_UU_DIR="$T" bash "$APT" --background > "$T/out.txt" 2>&1
+}
+reset_state; background
+check "--background: wartet 120 s vor dem update"     "sleep 120" "$(grep -m 1 -E '^(sleep|apt-get)' "$STUB_LOG")"
+background
+check "--background, nicht fällig: wartet nicht"      0 "$(calls '^sleep ')"
+rm "$T/stubs/sleep"
+reset_state
+
 run_apt "STUB_AUDIT=iF  foo  1.0  broken"
 check "dpkg --audit meldet etwas: Exit 0"             0 "$RC"
 check "dpkg --audit meldet etwas: kein Stempel"       nein "$(stamp_exists)"
 check "dpkg --audit meldet etwas: Warnung"            1 "$(out_has 'WARNUNG')"
 check "dpkg --audit meldet etwas: Log-Warnung"        1 "$(grep -c '^apt: WARNUNG' "$T/apt.log")"
 check "dpkg --audit meldet etwas: Ende-Zeile mit Grund" 1 "$(grep -c '^=== .* Ende: dpkg-audit-warnung$' "$T/apt.log")"
-check "drei Fehlläufe: nie 'Ende: ok'"                0 "$(grep -c 'Ende: ok' "$T/apt.log")"
+check "Fehlläufe: nie 'Ende: ok'"                0 "$(grep -c 'Ende: ok' "$T/apt.log")"
 
 # --- holds
 reset_state; mkconf "APT_UPGRADE=daily"
@@ -290,12 +325,6 @@ if [ "$(id -u)" -ne 0 ]; then
     check "ohne root: kein apt-get"                   0 "$(calls '^apt-get ')"
     check "ohne root: Hinweis"                        1 "$(out_has 'braucht root')"
 fi
-
-# --- rootbridge-claude calls run_maintenance, which runs it before `claude update`, and never lets it stop the start
-rc_apt="$(grep -n 'rootbridge-apt ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
-rc_upd="$(grep -n 'rootbridge-update ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
-check "run_maintenance: apt vor claude update"      1 "$([ -n "$rc_apt" ] && [ -n "$rc_upd" ] && [ "$rc_apt" -lt "$rc_upd" ] && echo 1 || echo 0)"
-check "run_maintenance: Fehler von apt egal (|| true)" 1 "$(grep -c 'rootbridge-apt || true' "$ROOTBRIDGE_GUEST_LIB")"
 
 # ------------------------------------------------------ 2. guest installer
 gconf() { printf '%s' "$1/etc/termux-rootbridge.conf"; }

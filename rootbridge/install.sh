@@ -137,7 +137,7 @@
 #   4. migrates the old popup based bridge (v1) away
 #   5. installs the guest part (hooks, androidsu, managed settings, Claude Code
 #      theme "Auto epaper" = custom:epaper, colour-blind friendly, follows light/dark) via proot-distro. The guest runs apt-get update + upgrade
-#      at the start of the Claude Code session, at most once every 6 h (--apt-upgrade 12h
+#      in the background after a tool has started, at most once every 6 h (--apt-upgrade 12h
 #      or daily = 24 h changes the distance, --no-apt-upgrade turns it off, --apt-upgrade
 #      always runs it at every start; the choice is stored in the Termux config as
 #      APT_UPGRADE and reused by every later install). A value already in
@@ -398,7 +398,7 @@ SESSION=ubuntu
 # SU_ARGS=-mm -c      # global mount namespace (Magisk), if paths look empty
 AUTOSTART_DELAY=3
 # REMOTE_NAME=android   # name in the Remote Control view (claude.ai/code); default android, change with install.sh --remote-name
-# APT_UPGRADE=6h        # apt-get update + upgrade in the guest at session start: 6h (<N>h = every N hours) | daily (= 24h) | always | off; set with install.sh --apt-upgrade / --no-apt-upgrade
+# APT_UPGRADE=6h        # apt-get update + upgrade in the guest after a tool started: 6h (<N>h = every N hours) | daily (= 24h) | always | off; set with install.sh --apt-upgrade / --no-apt-upgrade
 # CLAUDE_UPDATE=6h      # claude update in the guest at session start: 6h (<N>h = every N hours) | daily (= 24h) | always | off; set with install.sh --claude-update / --no-claude-update
 # CODEX_UPDATE=6h       # codex update at session start: same values; set with install.sh --codex-update / --no-codex-update
 # TOOL_CLAUDE=on        # on | off: Claude Code is part of this installation; set with install.sh --claude / --no-claude

@@ -4,6 +4,16 @@
 
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
+### Changed
+* **The package upgrade runs in the background, after the tool.** `rootbridge` starts `rootbridge-apt` in a tmux session of
+  its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
+
+### Fixed
+* **An apt upgrade is no longer left half done.** The 600 s of `APT_TIMEOUT` stopped dpkg in the middle of unpacking on a
+  slow e-reader (`perl-base` half installed), and every later run failed. The limit now counts for the download only, a
+  half done installation is repaired first, and a run that did not succeed is reported at the next start. Tests:
+  `tests/test_apt_upgrade.sh`.
+
 ### Added
 * **A headset that is plugged in is found within seconds** (before: up to a minute, one root call per try). The root
   lookup of `keyreader.py` now waits for the device itself and ends with its reader. Test: `tests/test_sidekey.py`

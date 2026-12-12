@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # rootbridge-opencode - guest entry point of the OpenCode window (started by `rootbridge attach opencode`, the widget
 # "OpenCode"):
-#   1. apt-get update + upgrade (rootbridge-apt, at most once every 6 h by default, never blocks the start)
-#   2. rootbridge-update: the update of the installed tools (CLAUDE_UPDATE / CODEX_UPDATE / OPENCODE_UPDATE, at most
+#   1. rootbridge-update: the update of the installed tools (CLAUDE_UPDATE / CODEX_UPDATE / OPENCODE_UPDATE, at most
 #      once every 6 h by default, never blocks the start)
-#   3. OpenCode, in the working directory (earlier conversations: /sessions; --continue is not used, it shows an empty
+#   2. OpenCode, in the working directory (earlier conversations: /sessions; --continue is not used, it shows an empty
 #      conversation when the folder has none yet)
 #
 # OPENCODE_ARGS in /etc/termux-rootbridge.conf adds options, for example OPENCODE_ARGS="--model anthropic/claude-sonnet-5-5".
@@ -30,7 +29,7 @@ if [ -z "$opencode_bin" ]; then
     exec bash -l
 fi
 
-# apt-get update + upgrade and the updates of the tools (see rootbridge-update)
+# the updates of the tools (see rootbridge-update)
 run_maintenance
 
 read -r -a extra <<< "$(conf_get OPENCODE_ARGS || true)"
