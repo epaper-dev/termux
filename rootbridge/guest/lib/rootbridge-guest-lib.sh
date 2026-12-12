@@ -71,11 +71,17 @@ enter_workdir() {
     cd "$(conf_get WORKDIR || echo /root/work)" 2>/dev/null || cd /root || exit 1
 }
 
-# run_maintenance: apt-get update + upgrade, then the updates of the tools (rootbridge-update). Each step decides by
-# itself whether it is due, and none of them blocks the start.
+# run_maintenance: the updates of the tools (rootbridge-update); they never block the start. The packages are upgraded
+# by rootbridge-apt in a tmux session of its own (started by `rootbridge`): in this guest session it would end with the
+# tool (proot --kill-on-exit). Here only a last run that did not succeed is reported.
 run_maintenance() {
-    if command -v rootbridge-apt >/dev/null 2>&1; then rootbridge-apt || true; fi
+    local state="${ROOTBRIDGE_STATE_DIR:-/var/lib/termux-rootbridge}"
     if command -v rootbridge-update >/dev/null 2>&1; then rootbridge-update || true; fi
+    # a run that is alive holds apt.lock: its marker is not a failure yet
+    if [ -s "$state/apt-last-failure" ] && ! { command -v flock >/dev/null 2>&1 && ! flock -n "$state/apt.lock" true 2>/dev/null; }; then
+        echo "WARNUNG: apt: $(head -n 1 "$state/apt-last-failure") - siehe /var/log/termux-rootbridge-apt.log"
+        sleep 5
+    fi
 }
 
 # after_tool NAME COMMAND CODE: after the tool ended. A clean end (quit = 0, Ctrl+C = 130) ends the script, so the tmux

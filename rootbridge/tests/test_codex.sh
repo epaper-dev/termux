@@ -381,7 +381,6 @@ mv -f "$UB/flock.real" "$UB/flock"
 # =========================================================================== 3. rootbridge-codex
 CB="$T/cbin"; mkdir -p "$CB" "$T/cwork"
 for c in bash sed tail cat env; do r="$(command -v "$c")" && ln -sf "$r" "$CB/$c"; done
-printf '#!/bin/bash\necho "apt" >> "$STUB_LOG"\nexit "${STUB_APT_RC:-0}"\n' > "$CB/rootbridge-apt"
 printf '#!/bin/bash\necho "update" >> "$STUB_LOG"\nexit "${STUB_UPD_RC:-0}"\n' > "$CB/rootbridge-update"
 cat > "$CB/codex" <<'EOF'
 #!/bin/bash
@@ -389,7 +388,7 @@ echo "codex $* | cwd=$PWD | BROWSER=${BROWSER:-}" >> "$STUB_LOG"
 exit "${STUB_CODEX_RC:-0}"
 EOF
 printf '#!/bin/bash\necho "bash $*" >> "$STUB_LOG"\nexit 0\n' > "$CB/bashstub"   # `exec bash -l` after an error
-chmod +x "$CB/rootbridge-apt" "$CB/rootbridge-update" "$CB/codex" "$CB/bashstub"
+chmod +x "$CB/rootbridge-update" "$CB/codex" "$CB/bashstub"
 mkdir -p "$T/cpath"; ln -sf "$CB/bashstub" "$T/cpath/bash"
 CLOG="$T/c.log"; CCONF="$T/c.conf"
 crun() {   # crun [VAR=value ...]
@@ -401,17 +400,17 @@ crun() {   # crun [VAR=value ...]
 printf 'WORKDIR=%s\nCODEX_ARGS="--model gpt-test"\n' "$T/cwork" > "$CCONF"
 crun
 check "rootbridge-codex: Exit 0 nach sauberem Ende"        0 "$CRC"
-check "rootbridge-codex: erster Start ohne Unterhaltung: Codex ohne resume" "apt|update|codex --model gpt-test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open" "$(paste -sd'|' "$CLOG")"
+check "rootbridge-codex: erster Start ohne Unterhaltung: Codex ohne resume" "update|codex --model gpt-test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open" "$(paste -sd'|' "$CLOG")"
 mkdir -p "$T/chome/sessions/2026/11/24"; : > "$T/chome/sessions/2026/11/24/rollout-2026-11-24T10-00-00-abc.jsonl"
 crun
-check "rootbridge-codex: mit früherer Unterhaltung: Codex macht dort weiter" "apt|update|codex resume --last --model gpt-test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open" "$(paste -sd'|' "$CLOG")"
+check "rootbridge-codex: mit früherer Unterhaltung: Codex macht dort weiter" "update|codex resume --last --model gpt-test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open" "$(paste -sd'|' "$CLOG")"
 check "rootbridge-codex: kein 'bash -l' nach sauberem Ende" 0 "$(count "$CLOG" '^bash')"
 crun STUB_CODEX_RC=130
 check "rootbridge-codex: Ctrl+C beendet das Fenster"       "0 0" "$CRC $(count "$CLOG" '^bash')"
 crun STUB_CODEX_RC=3
 check "rootbridge-codex: Fehler lässt die Shell offen"     "1" "$(count "$CLOG" '^bash -l')"
-crun STUB_APT_RC=1 STUB_UPD_RC=1
-check "rootbridge-codex: Fehler von apt/update egal, Codex startet" 1 "$(count "$CLOG" '^codex')"
+crun STUB_UPD_RC=1
+check "rootbridge-codex: Fehler von update egal, Codex startet" 1 "$(count "$CLOG" '^codex')"
 # the fallback is the guest's /root; a CI runner has none, or one it may not enter
 if [ -d /root ] && [ -x /root ]; then
     printf 'WORKDIR=/gibt/es/nicht\n' > "$CCONF"; crun
@@ -424,11 +423,11 @@ check "rootbridge-codex ohne codex: Hinweis und Shell"     "1 1" "$(count "$T/c.
 mv "$CB/codex.off" "$CB/codex"
 
 # =========================================================================== 4. rootbridge-claude
-check "run_maintenance ruft rootbridge-update (nach apt)" 1 "$(count "$ROOTBRIDGE_GUEST_LIB" '^    if command -v rootbridge-update .*rootbridge-update || true; fi$')"
-ra="$(grep -n 'rootbridge-apt ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"; ru="$(grep -n 'rootbridge-update ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
+check "run_maintenance ruft rootbridge-update" 1 "$(count "$ROOTBRIDGE_GUEST_LIB" '^    if command -v rootbridge-update .*rootbridge-update || true; fi$')"
+ru="$(grep -n 'rootbridge-update ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
 rm_="$(grep -n '^run_maintenance$' "$CLAUDEBIN" | head -n 1 | cut -d: -f1)"
 rl="$(grep -n 'exec "\$claude_bin" --allow-dangerously-skip-permissions' "$CLAUDEBIN" | head -n 1 | cut -d: -f1)"
-check "rootbridge-claude: apt < update (run_maintenance) < Start von Claude" ja "$([ -n "$ra" ] && [ -n "$ru" ] && [ -n "$rm_" ] && [ -n "$rl" ] && [ "$ra" -lt "$ru" ] && [ "$rm_" -lt "$rl" ] && echo ja || echo nein)"
+check "rootbridge-claude: update (run_maintenance) < Start von Claude" ja "$([ -n "$ru" ] && [ -n "$rm_" ] && [ -n "$rl" ] && [ "$rm_" -lt "$rl" ] && echo ja || echo nein)"
 check "rootbridge-claude: update_claude steckt nicht mehr darin" 0 "$(count "$CLAUDEBIN" '^update_claude')"
 FUNCS="$(cat "$ROOTBRIDGE_GUEST_LIB")"; EXPORT_LINE="$(grep 'export CODEX_PRECOMMIT=off' "$CLAUDEBIN")"
 printf 'CODEX_PRECOMMIT=off\n' > "$T/cl.conf"

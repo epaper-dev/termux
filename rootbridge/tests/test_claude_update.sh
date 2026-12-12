@@ -2,7 +2,7 @@
 # Test: `claude update` at the start of the Claude Code session runs at most once a day (CLAUDE_UPDATE).
 #   1. update_claude() from guest/bin/rootbridge-update (with the helpers it uses) and a stub `claude`
 #      (the main part of the script never runs: it would start the real `claude update`; the functions are
-#      cut out of it). rootbridge-claude only calls rootbridge-update, after rootbridge-apt.
+#      cut out of it). rootbridge-claude only calls rootbridge-update.
 #   2. guest installer: config key, --claude-update, uninstall
 #   3. install.sh with a fake HOME/PREFIX and a stub proot-distro: --claude-update / --no-claude-update,
 #      stored in the Termux config
@@ -206,9 +206,6 @@ check "claude update mit NOFILE_LIMIT=1024"           1 "$(grep -c "hard=$(w 102
 # --- how the script uses it
 check "genau eine Kopfzeile 'claude update'"          1 "$(grep -c '^    echo "== claude update"$' "$SCRIPT")"
 check "update_claude wird genau einmal aufgerufen"    1 "$(grep -c '&& update_claude$' "$SCRIPT")"
-rc_apt="$(grep -n 'rootbridge-apt ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
-rc_upd="$(grep -n 'rootbridge-update ||' "$ROOTBRIDGE_GUEST_LIB" | head -n 1 | cut -d: -f1)"
-check "apt läuft vor claude update (run_maintenance)" 1 "$([ -n "$rc_apt" ] && [ -n "$rc_upd" ] && [ "$rc_apt" -lt "$rc_upd" ] && echo 1 || echo 0)"
 check "kein ungeschützter claude update-Aufruf mehr"  1 "$(grep -c '"\$claude_bin" update ); then' "$SCRIPT")"
 
 # ------------------------------------------------------ 2. guest installer

@@ -127,19 +127,29 @@ tool_cmd() {
     printf 'proot-distro login %s %s -- %s/rootbridge-%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1"
 }
 
+# apt_start: the package upgrade of the guest (rootbridge-apt decides whether it is due), in a tmux session of its own: it
+# runs on when the tool ends (that ends all processes of its guest session), and `rootbridge stop` leaves it alone
+# (a stopped dpkg leaves packages half installed). No wake lock of its own: Termux has only one, shared with whatever
+# else holds it (Termux:Boot takes it).
+apt_start() {
+    tmux has-session -t "=$SESSION-apt" 2>/dev/null && return 0
+    tmux new-session -d -s "$SESSION-apt" "$(tool_cmd apt) --background" \
+        || echo "Warnung: das Paket-Update konnte nicht gestartet werden" >&2
+}
+
 # session_create [tool]: a new session whose first window runs the tool (does nothing if it exists)
 session_create() {
     local tool="${1:-}"
     [ -n "$tool" ] || tool="$(default_tool)"
     command -v tmux >/dev/null 2>&1 || die "tmux fehlt (pkg install tmux)"
     session_exists "$tool" && return 0
-    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")"
+    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" && apt_start
 }
 
 # window_ensure <tool>: the window of that tool in its running session (a window that ended cleanly is gone)
 window_ensure() {
-    tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" \
-        || tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")"
+    tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" && return 0
+    tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
 }
 
 cmd_attach() {
@@ -204,7 +214,7 @@ cmd_start() {
 }
 
 # A plain guest shell in THIS terminal: no tmux, and no Claude Code session in the background
-# (session_create would start rootbridge-claude: apt, `claude update`, Claude Code). Only the
+# (session_create would start rootbridge-claude: `claude update`, Claude Code, and apt). Only the
 # daemon is started, so that `androidsu` works in the shell.
 cmd_shell() {
     command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
@@ -218,6 +228,9 @@ cmd_stop() {
     for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")"; done
     daemon_stop
     echo "Session und Daemon gestoppt."
+    if tmux has-session -t "=$SESSION-apt" 2>/dev/null; then
+        echo "Das Paket-Update läuft noch zu Ende (ansehen: tmux attach -t $SESSION-apt)."
+    fi
 }
 
 # guest_has <path as seen from Termux>: a file of the guest. The tools in ~/.local/bin are links with an

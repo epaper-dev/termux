@@ -68,7 +68,14 @@ done
 rm -f "$T/maint.log"
 rc="$(MAINT_LOG="$T/maint.log" PATH="$T/bin:$PATH" bash -c '. "$1"; run_maintenance; echo $?' _ "$LIB")"
 check "run_maintenance: Fehler der Schritte stoppen nichts" 0 "$rc"
-check "run_maintenance: erst apt, dann update"              "rootbridge-apt rootbridge-update" "$(paste -sd' ' "$T/maint.log")"
+check "run_maintenance: nur update, apt läuft für sich"     "rootbridge-update" "$(paste -sd' ' "$T/maint.log")"
+echo upgrade-fehlgeschlagen > "$T/apt-last-failure"
+out="$(MAINT_LOG="$T/maint.log" PATH="$T/bin:$PATH" ROOTBRIDGE_STATE_DIR="$T" bash -c '. "$1"; run_maintenance' _ "$LIB")"
+check "run_maintenance: meldet den fehlgeschlagenen apt-Lauf" 1 "$(grep -c '^WARNUNG: apt: upgrade-fehlgeschlagen' <<< "$out")"
+( exec 8> "$T/apt.lock"; flock -n 8; sleep 3 ) & sleep 1
+out="$(MAINT_LOG="$T/maint.log" PATH="$T/bin:$PATH" ROOTBRIDGE_STATE_DIR="$T" bash -c '. "$1"; run_maintenance' _ "$LIB")"
+check "run_maintenance: ein lebender Lauf ist kein Fehler"    0 "$(grep -c '^WARNUNG' <<< "$out")"
+wait
 rm -f "$T/maint.log"
 rc="$(MAINT_LOG="$T/maint.log" PATH="/usr/bin:/bin" bash -c '. "$1"; run_maintenance; echo $?' _ "$LIB")"
 check "run_maintenance: ohne die Skripte kein Fehler"       0 "$rc"

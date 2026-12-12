@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # rootbridge-update - brings the AI tools of the guest up to date: Claude Code (`claude update`), Codex
 # (`codex update`), OpenCode (its official installer, when a newer version is out). Started by rootbridge-claude, rootbridge-codex and
-# rootbridge-opencode at the start of a session, after rootbridge-apt, so starting any one updates ALL of them
+# rootbridge-opencode at the start of a session, so starting any one updates ALL of them
 # (they review each other: they should be current at the same time). Can also be run by hand.
 # It never blocks the start: every problem is reported and the exit code is always 0.
 #

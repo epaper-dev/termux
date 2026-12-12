@@ -120,9 +120,9 @@ stays). Before, the folder was never created, so a fresh installation started Cl
 Then start Claude Code with the **Claude** widget, or type `claude` (alias for `rootbridge attach claude`) in a Termux
 shell. `codex` opens the Codex session; `ubuntu` opens a plain Ubuntu shell. After installation, run `source ~/.bashrc`
 or open a new Termux window to load the shortcuts.
-The first Claude start creates the session: it starts the daemon, updates the guest's packages (`apt-get update` +
-`upgrade`, at most once every 6 hours, see below), runs `claude update` (likewise) and starts Claude Code; later
-starts just attach to it.
+The first Claude start creates the session: it starts the daemon, runs `claude update` (at most once every 6 hours) and
+starts Claude Code; the guest's packages are updated in the background afterwards (see below). Later starts just attach
+to it.
 **Ordinary Termux windows stay plain shells** (with the colours loaded), nothing starts by itself. With Termux:Boot the
 session is created in the background after a reboot (`rootbridge start --no-attach`). Claude **starts in bypass
 mode** (with `--autonomous no`: in the mode of your `settings.json`); press **Shift+Tab** to switch modes (on a phone use the **S-TAB** key
@@ -201,9 +201,12 @@ only tells you which key to add by hand (template: `termux/extra-keys.snippet`).
 returns, and the Termux window opened by the **Claude** widget closes with it. You do not land in the Ubuntu shell. Only if Claude Code
 ends with an error code does the guest shell stay open, with a note, so the message stays readable (also when `claude` is not installed).
 
-**Package updates in the guest.** On by default: when the Claude Code session starts, `rootbridge-apt` runs
-`apt-get update` and `apt-get -y upgrade` — at most once per 6 h after a success (`APT_UPGRADE=6h`; `12h` and so on set another distance, `daily` = 24 h), never blocking
-the start (no network, an error or a timeout just print a note and Claude Code starts; the next start tries again). Two
+**Package updates in the guest.** On by default: when a tool starts, `rootbridge` also starts `rootbridge-apt` in a tmux
+session of its own (`ubuntu-apt`, `tmux attach -t ubuntu-apt` shows it). It waits two minutes and for the tool updates, then
+runs `apt-get update` and `apt-get -y upgrade` — at most once per 6 h after a success (`APT_UPGRADE=6h`; `12h` and so on set
+another distance, `daily` = 24 h). It never delays the start and runs on when the tool ends or after `rootbridge stop`. Only the download has a time limit (`APT_TIMEOUT`, 600 s): dpkg is never stopped in the middle.
+What an interrupted run (reboot, Termux ended) left half installed is repaired first. After a run that did not succeed, the
+next start of a tool says so. Two
 safeguards matter on proot-distro with Ubuntu 26.04: dpkg gets `-o DPkg::Path` including `/usr/local/bin`, because the
 uutils coreutils need the GNU-named symlinks there (otherwise maintainer scripts abort with "Security violation"), and
 the coreutils packages (`APT_HOLD`) are held back, because upgrading the multicall binary itself breaks the guest. Log:
@@ -287,11 +290,11 @@ a new window.
   needed in Codex' `/hooks`; an `/etc/codex/requirements.toml` of your own stays untouched) tells Codex when you said no.
 * **Login.** `rootbridge codex-login` runs `codex login` with the browser hand-off (`--device-auth` when there is no
   browser). `rootbridge status` shows whether Codex, its login, the plugin and the hook are in place.
-* **Both stay current.** Starting either window runs `rootbridge-apt` and then `rootbridge-update`: `claude update`,
+* **Both stay current.** Starting either window runs `rootbridge-update`: `claude update`,
   `codex update`, each at most once per 6 h after a success (`CLAUDE_UPDATE` / `CODEX_UPDATE` =
   `6h|<N>h|daily|always|off`, stamps in `/var/lib/termux-rootbridge/`; `--codex-update M`, `--no-codex-update`). Two
   sessions starting at once take turns (lock), and a failing step never stops the start. `nodejs` and `git` are `apt`
-  packages, so `rootbridge-apt` keeps them current.
+  packages, so `rootbridge-apt` (in the background, see above) keeps them current.
 * **Update the plugin manually.** Startup does not update the marketplace or plugin automatically. When needed, run
   `/root/.local/bin/claude plugin marketplace update openai-codex` followed by
   `/root/.local/bin/claude plugin update codex@openai-codex` in the Ubuntu guest, then restart Claude Code.
@@ -500,7 +503,7 @@ Termux: `~/.config/termux-rootbridge/config` (parsed as data, never executed): `
 `ASK_TIMEOUT`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
 Guest: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (seconds for the
-upgrade, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `EFFORT_AUTO` (`off` or `effort-router`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
+download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `EFFORT_AUTO` (`off` or `effort-router`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
 
 `NOFILE_LIMIT` (default `2048`, `0` = leave the limit alone) is the file-descriptor limit Claude Code is started with.
 Claude Code closes every descriptor up to that limit after each fork, and under proot every `close()` is a trapped

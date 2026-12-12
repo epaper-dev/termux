@@ -151,7 +151,6 @@ check "update OPENCODE_UPDATE=off: kein Upgrade"           0 "$(count "$ULOG" '^
 # =========================================================================== 3. rootbridge-opencode
 CB="$T/cbin"; mkdir -p "$CB" "$T/cwork" "$T/cpath"
 for c in bash sed tail cat env; do r="$(command -v "$c")" && ln -sf "$r" "$CB/$c"; done
-printf '#!/bin/bash\necho "apt" >> "$STUB_LOG"\n' > "$CB/rootbridge-apt"
 printf '#!/bin/bash\necho "update" >> "$STUB_LOG"\n' > "$CB/rootbridge-update"
 cat > "$CB/opencode" <<'EOF'
 #!/bin/bash
@@ -170,7 +169,7 @@ crun() {   # crun [VAR=value ...]
 }
 printf 'WORKDIR=%s\nOPENCODE_ARGS="--model anthropic/test"\n' "$T/cwork" > "$CCONF"
 crun
-check "rootbridge-opencode: apt, update, dann OpenCode"   "apt|update|opencode --model anthropic/test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open | AUTOUPDATE=1" "$(paste -sd'|' "$CLOG")"
+check "rootbridge-opencode: update, dann OpenCode"        "update|opencode --model anthropic/test | cwd=$T/cwork | BROWSER=/usr/local/bin/rootbridge-open | AUTOUPDATE=1" "$(paste -sd'|' "$CLOG")"
 check "rootbridge-opencode: sauberes Ende ohne Shell"     "0 0" "$CRC $(count "$CLOG" '^bash')"
 crun STUB_OC_RC=3
 check "rootbridge-opencode: Fehler lässt die Shell offen" 1 "$(count "$CLOG" '^bash -l')"
@@ -214,11 +213,14 @@ check "attach opencode ohne OpenCode: abgelehnt"           "1 1" "$RC $(count "$
 printf 'TOOL_OPENCODE=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" attach opencode
 check "attach opencode: eigene Sitzung"                    1 "$(calls '^tmux new-session -d -s ubuntu-opencode -n opencode proot-distro login ubuntu '"$ISO"' -- /usr/local/bin/rootbridge-opencode$')"
+APT_SESSION="^tmux new-session -d -s ubuntu-apt proot-distro login ubuntu $ISO -- /usr/local/bin/rootbridge-apt --background\$"
+check "attach: apt in eigener Sitzung, ohne Wake-Lock"   1 "$(calls "$APT_SESSION")"
 printf 'TOOL_CLAUDE=off\nTOOL_CODEX=off\nTOOL_OPENCODE=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" attach
 check "attach (nur OpenCode): Standard ist OpenCode"       1 "$(calls '^tmux new-session -d -s ubuntu-opencode -n opencode')"
 rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" stop
 check "stop: beendet auch die OpenCode-Sitzung"            1 "$(calls '^tmux kill-session -t =ubuntu-opencode$')"
+check "stop: lässt apt zu Ende laufen und sagt es"         "0 1" "$(calls 'kill-session .*ubuntu-apt') $(count "$T/out.txt" 'Paket-Update läuft noch')"
 G="$T/prefix/var/lib/proot-distro/containers/ubuntu/rootfs"
 mkdir -p "$G/root/.opencode/bin" "$G/root/.local/share/opencode" "$G/etc/claude-code" "$G/usr/local/bin"
 printf '#!/bin/bash\n' > "$G/root/.opencode/bin/opencode"; chmod +x "$G/root/.opencode/bin/opencode"
