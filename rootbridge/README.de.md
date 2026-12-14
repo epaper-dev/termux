@@ -73,7 +73,7 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
 * Gast: `python3`, coreutils mit `sha256sum`, `od`, `timeout`
 * Claude Code ≥ 2.1.295
 * Codex (standardmäßig an, `--no-codex` lässt es weg): `install.sh` installiert es mit dem offiziellen Installer; das
-  Claude-Code-Plugin und die Pre-Commit-Review brauchen außerdem `git` und `nodejs` (≥ 18.18) im Gast, Codex braucht
+  Claude-Code-Plugin braucht außerdem `git` und `nodejs` (≥ 18.18) im Gast (die Pre-Commit-Review nur `git`), Codex braucht
   `bubblewrap` (`bwrap`). Der Installer richtet diese Pakete per `apt` ein.
 
 ## Installation
@@ -328,8 +328,12 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   1560 s, `onFailure: "block"`) Codex jeden `git commit` von Claude Code prüfen. Eine erste Zeile `ALLOW` lässt den Commit
   durch; `BLOCK` oder keine klare Antwort hält ihn an und gibt Codex' Befunde an Claude, das sie behebt und erneut committet.
   Es ist eine strikte Schleife: Nach einem `BLOCK` kommt derselbe Diff nie durch, nur ein geänderter Diff, den Codex danach
-  freigibt; ein freigegebener Diff wird gemerkt. Fail-closed: Ohne Codex-Anmeldung, Plugin oder `node`, oder wenn Codex oder `git`
-  scheitert, wird der Commit blockiert. Notausgang, nur für dich: `rootbridge codex-off` / `codex-on` (Claude Code neu
+  freigibt; ein freigegebener Diff wird gemerkt. Fail-closed: Ohne Codex oder seine Anmeldung, oder wenn Codex oder `git`
+  scheitert, wird der Commit blockiert. Codex prüft mit `codex exec` **ohne jedes Werkzeug** (keine Shell, keine Patches,
+  kein Dateizugriff, kein Web, keine MCP-Server; `~/.codex/config.toml` wird nicht gelesen), weil seine Sandbox ihn unter
+  proot nicht am Schreiben hindert. Die Änderung steht in der Anfrage: die Diffs (staged und unstaged), neue Dateien und,
+  soweit sie in 600.000 Zeichen passen, die geänderten Dateien. Eine größere Änderung, eine neue Datei, die sich nicht
+  zeigen lässt (Link, über 1 MB), oder ein Werkzeugaufruf von Codex blockiert den Commit. Notausgang, nur für dich: `rootbridge codex-off` / `codex-on` (Claude Code neu
   starten) oder `CODEX_PRECOMMIT=off` in der Umgebung, mit der Claude Code startet. **Bis du dich bei Codex angemeldet hast,
   ist jeder Commit von Claude Code blockiert.** Der Hook zerlegt den Befehl wie eine Shell und prüft ein `git commit`, das ausgeführt wird (auch nach `cd`, mit
   `git -C`, hinter `sudo` / `env` / `time`, in `bash -c '…'` und `$(…)`); Text in Anführungszeichen oder Heredocs zählt nicht.
@@ -342,7 +346,7 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   werden bei der Behebung berücksichtigt. Beim Start sagt die Prüfung „Codex prüft den Commit“ an (nicht bei ausgeschaltetem Vorlesen): Sie dauert, und der Hinweistext vor dem Commit wird erst danach vorgelesen. Die Prüfung sieht den Arbeitsbaum, wie er beim
   Start des Befehls ist: Was derselbe Befehl vor dem Commit noch ändert (`sed -i … && git commit -a`, ein Build-Skript),
   ist nicht erfasst.
-  Codex prüft mit Effort `high` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
+  Codex prüft mit Effort `xhigh` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
   darüber, denn der eigene Abbruch von Claude Code beendet einen Hook ohne Urteil). Jeder `git`-Aufruf hat ein Zeitlimit und
   eine Größenkappe, das Log ist privat (0600), wird rotiert und enthält keine Befehlsargumente, und was an Claude geht,
   wird von Steuerzeichen befreit, gekürzt und als Fremdtext gekennzeichnet. Pro Gerät lassen sich in der Umgebung, mit der
@@ -351,8 +355,8 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   `CODEX_PRECOMMIT_MODEL` (Standard: das neueste Sol-Modell mit dieser Stufe aus Codex' eigener Modellliste
   `~/.codex/models_cache.json`, sonst `gpt-6.1-sol`) setzen; das Hook-Timeout in den
   Managed Settings ist zusammen mit dem Budget anzuheben.
-* **Daten.** Der Diff und alles, was Codex im Arbeitsbaum liest, gehen an OpenAI, unter dem Konto, mit dem du dich angemeldet
-  hast. Die Sandbox von Codex beschränkt das Schreiben, nicht das Lesen: Es kann mehr vom Gast lesen als das Repository.
+* **Daten.** Der Diff, die geänderten Dateien und die neuen Dateien, die der Commit aufnehmen kann, gehen an OpenAI, unter
+  dem Konto, mit dem du dich angemeldet hast. Bei der Prüfung liest Codex nichts darüber hinaus.
 
 ## OpenCode als drittes Werkzeug
 

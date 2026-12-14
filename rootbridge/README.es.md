@@ -78,7 +78,7 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
 * Paquetes del invitado: `python3` (hooks), coreutils con `sha256sum`, `od`, `timeout`
 * Claude Code ≥ 2.1.295 (`onFailure: "block"` para los hooks)
 * Codex (activado por defecto, `--no-codex` lo omite): `install.sh` lo instala con el instalador oficial; el plugin de
-  Claude Code y la revisión previa al commit necesitan además `git` y `nodejs` (≥ 18.18) en el invitado, y Codex necesita
+  Claude Code necesita además `git` y `nodejs` (≥ 18.18) en el invitado (la revisión previa al commit solo `git`), y Codex necesita
   `bubblewrap` (`bwrap`). El instalador configura estos paquetes con `apt`.
 
 ## Instalación
@@ -302,8 +302,12 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   tiempo límite 1560 s, `onFailure: "block"`) hace que Codex revise cada `git commit` de Claude Code. Una primera línea `ALLOW`
   deja pasar el commit; `BLOCK`, o ninguna respuesta clara, lo detiene y entrega los hallazgos de Codex a Claude, que los
   corrige y vuelve a hacer commit. Es un bucle estricto: tras un `BLOCK` el mismo diff nunca pasa, solo un diff modificado
-  que Codex apruebe después; un diff aprobado se recuerda. Falla cerrado: sin inicio de sesión de Codex, plugin o `node`, o
-  si Codex o `git` falla, el commit se bloquea. Interruptor de emergencia, solo para ti: `rootbridge codex-off` / `codex-on`
+  que Codex apruebe después; un diff aprobado se recuerda. Falla cerrado: sin Codex o sin su inicio de sesión, o si Codex o
+  `git` falla, el commit se bloquea. Codex revisa con `codex exec` **sin ninguna herramienta** (sin shell, parches, acceso a
+  archivos, web ni servidores MCP; no se lee `~/.codex/config.toml`), porque bajo proot su sandbox no le impide escribir. El
+  cambio va en la petición: los diffs (staged y unstaged), los archivos nuevos y, mientras quepan en 600.000 caracteres, los
+  archivos cambiados. Un cambio mayor, un archivo nuevo que no se puede mostrar (un enlace, más de 1 MB) o una llamada a una
+  herramienta de Codex bloquea el commit. Interruptor de emergencia, solo para ti: `rootbridge codex-off` / `codex-on`
   (reinicia Claude Code) o `CODEX_PRECOMMIT=off` en el entorno con el que arranca Claude Code. **Mientras no hayas iniciado
   sesión en Codex, todos los commits de Claude Code quedan bloqueados.** El hook descompone el comando como una shell y revisa un `git commit` que se ejecuta (también tras `cd`, con
   `git -C`, tras `sudo` / `env` / `time`, dentro de `bash -c '…'` y `$(…)`); el texto entre comillas o en heredocs no cuenta.
@@ -314,7 +318,7 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   error silenciado); lo menor llega como notas tras `ALLOW`. La revisión ve el árbol de trabajo tal como está al empezar
   el comando: lo que el mismo comando cambia antes del commit (`sed -i … && git commit -a`, un script de compilación) no
   queda cubierto.
-  Codex revisa con esfuerzo `high` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
+  Codex revisa con esfuerzo `xhigh` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
   1560 s, queda por encima, porque el corte propio de Claude Code termina un hook sin veredicto). Cada llamada a `git` tiene
   un límite de tiempo y de tamaño, el registro es privado (0600), se rota y no contiene argumentos de comandos, y lo que
   llega a Claude se limpia de caracteres de control, se acorta y se marca como texto ajeno. Por dispositivo, el entorno con
@@ -323,8 +327,8 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   `CODEX_PRECOMMIT_MODEL` (por defecto: el modelo Sol más nuevo con ese nivel de la lista de modelos de Codex
   `~/.codex/models_cache.json`, si no `gpt-6.1-sol`); sube el tiempo límite del hook en
   los Managed Settings junto con el presupuesto.
-* **Datos.** El diff y lo que Codex lea en el árbol de trabajo van a OpenAI, con la cuenta con la que iniciaste sesión. El
-  sandbox de Codex restringe la escritura, no la lectura: puede leer más del invitado que el repositorio.
+* **Datos.** El diff, los archivos cambiados y los archivos nuevos que el commit puede incorporar van a OpenAI, con la cuenta
+  con la que iniciaste sesión. Durante la revisión Codex no lee nada más.
 
 ## OpenCode como tercera herramienta
 

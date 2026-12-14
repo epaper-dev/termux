@@ -15,6 +15,10 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **Codex reviews the commits again.** Under proot the sandbox of Codex did not start in a Debian guest, so Codex saw
+  nothing, still answered `ALLOW` and the hook counted it. The review now runs `codex exec` without any tool (the sandbox
+  would not keep it from writing under proot) and gets the change in the request; a change it cannot be shown, or a tool
+  call, blocks the commit. It no longer needs the Codex plugin or `node`. Tests: `tests/test_codex_precommit.py`.
 * **An apt upgrade is no longer left half done.** The 600 s of `APT_TIMEOUT` stopped dpkg in the middle of unpacking on a
   slow e-reader (`perl-base` half installed), and every later run failed. The limit now counts for the download only, a
   half done installation is repaired first, and a run that did not succeed is reported at the next start. Tests:

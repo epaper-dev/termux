@@ -75,7 +75,7 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
 * Guest packages: `python3` (the guest's own, for the hooks), coreutils with `sha256sum`, `od`, `timeout`
 * Claude Code ≥ 2.1.295 (`onFailure: "block"` for hooks)
 * Codex (on by default, `--no-codex` leaves it out): `install.sh` installs it with the official installer; the Claude Code
-  plugin and the pre-commit review also need `git` and `nodejs` (≥ 18.18) in the guest, and Codex needs `bubblewrap`
+  plugin also needs `git` and `nodejs` (≥ 18.18) in the guest (the pre-commit review needs only `git`), and Codex needs `bubblewrap`
   (`bwrap`). The installer sets up these packages with `apt`.
 
 ## Install
@@ -301,7 +301,11 @@ a new window.
   `onFailure: "block"`) lets Codex review every `git commit` of Claude Code. A first line `ALLOW` lets the commit through;
   `BLOCK`, or no clear answer, stops it and hands Codex's findings to Claude, which fixes them and commits again. It is a
   strict loop: after a `BLOCK` the same diff never passes, only a changed diff that Codex then approves; an approved diff is
-  remembered. It fails closed: without Codex login, plugin or `node`, or when Codex or `git` fails, the commit is blocked.
+  remembered. It fails closed: without Codex or its login, or when Codex or `git` fails, the commit is blocked.
+  Codex reviews with `codex exec` **without any tool** (no shell, patches, file access, web or MCP servers;
+  `~/.codex/config.toml` is not read), because under proot its sandbox does not keep it from writing. The change is in the
+  request: the staged and unstaged diff, new files and, as far as they fit into 600,000 characters, the changed files. A
+  larger change, a new file that cannot be shown (a link, over 1 MB) or a tool call of Codex blocks the commit.
   Emergency switch, for you only: `rootbridge codex-off` / `codex-on` (restart Claude Code), or `CODEX_PRECOMMIT=off` in the
   environment Claude Code starts with. **Until you have logged in to Codex, every commit of Claude Code is blocked.** The
   hook takes the command apart like a shell and reviews a `git commit` that is run (also after `cd`, with `git -C`,
@@ -312,15 +316,15 @@ a new window.
   (a crash, a hang, data loss, broken functionality, a swallowed error), and only when it is confident; everything else, real
   edge cases too, comes as notes after `ALLOW`. Codex's suggested fixes go to Claude with the block and are weighed when fixing. When the review starts it says "Codex prüft den Commit" aloud (not with reading aloud off): it takes a while, and the note before the commit is read only after it. The review sees the working tree as it is when the command
   starts: what the same command changes before the commit (`sed -i … && git commit -a`, a build script) is not covered.
-  Codex reviews at effort `high` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
+  Codex reviews at effort `xhigh` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
   above it, because Claude Code's own cut-off ends a hook without a verdict). Every `git` call has a time limit and a size
   cap, the log is private (0600) and rotated and holds no command arguments, and what goes to Claude is cleaned of control
   characters, capped and marked as foreign text. Per device, the environment Claude Code starts with can set
   `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5), `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) and
   `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `xhigh`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
   that effort in Codex' own model list `~/.codex/models_cache.json`, else `gpt-6.1-sol`); raise the hook timeout in the managed settings together with the budget.
-* **Data.** The diff and whatever Codex reads in the working tree go to OpenAI, under the account you logged in with.
-  Codex's sandbox restricts writing, not reading: it can read more of the guest than the repository.
+* **Data.** The diff, the changed files and the new files the commit can bring in go to OpenAI, under the account you
+  logged in with. Codex reads nothing else during the review.
 
 ## OpenCode as a third tool
 
