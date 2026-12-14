@@ -424,7 +424,9 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   **In your own voice:** `setup-guest.sh` also installs Articulino (`/opt/articulino`, about 230 MB); record your voice in the guest
   with `rootbridge-speak --record` (speak calmly for about 10 s). From then on a small server (`speak-server.py`, about 500 MB while it
   runs, it ends after 30 minutes without a text) reads with your voice; the first text after its start takes about 9 s longer; sending a prompt therefore starts it in the background (and keeps a running one), so it is ready when the answer comes. Without
-  a recording, or when Articulino is missing, Piper reads; the setup installs Piper only then (one already there stays). When the recording is missing (after a new installation, say), the start of
+  a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`) or when you said "nie" to the recording
+  (one already there stays; after "nie" it comes with the next `bash install.sh --setup`, which the answer names); until
+  the recording nothing is read. When the recording is missing (after a new installation, say), the start of
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes

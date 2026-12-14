@@ -1101,6 +1101,8 @@ rm -f "$T/gstubs/rec"
 gs --codex no --voice maybe
 check "setup-guest --voice maybe: abgelehnt"               1 "$SRC_RC"
 printf '#!/bin/bash\nexit 0\n' > "$T/gstubs/rec"; chmod +x "$T/gstubs/rec"
+# Piper only when Articulino is missing or you said "nie" to the recording: the tests of Piper with "nie"
+NEVER="$T/ghome/.local/share/rootbridge/voice-never"; mkdir -p "${NEVER%/*}"; : > "$NEVER"
 gs --codex no
 check "setup-guest: Piper und Stimme da, nichts zu tun"   "0 0 1" "$SRC_RC $(count "$ILOG" '.') $(count "$T/setup.log" 'piper ist schon installiert')"
 # no Piper: a venv, pip install piper-tts, then the voice. python3 is a stub: -m venv fails with STUB_NO_VENV, else makes pip and python3
@@ -1156,16 +1158,18 @@ gs --codex no
 check "setup-guest ohne Articulino: venv und huggingface_hub" "0 1 1" "$SRC_RC $(count "$ILOG" "^python3 -m venv $ART$") $(count "$ILOG" '^pip install -q huggingface_hub$')"
 check "setup-guest ohne Articulino: lädt die feste Revision" 1 "$(count "$ILOG" " eigenhand/Articulino-DE-EN-Realtime-Stream-TTS-ONNX a760ce8d513534111c7679751869fa4c45ef0e54 $ART/.download$")"
 check "setup-guest: Articulino scheitert, Hinweis, kein Modell, weiter mit Piper" "0 1 nein nein" "$SRC_RC $(count "$T/setup.log" 'Articulino ließ sich nicht installieren') $(has "$ART/model") $(has "$ART/.download")"
-# your voice recorded and Articulino there: no Piper
-mkdir -p "$T/ghome/.local/share/rootbridge"; echo x > "$T/ghome/.local/share/rootbridge/voice.wav"
-articulino_present; rm -rf "$PIPER"
+# Articulino there and no "nie" (also before the recording): no Piper
+rm -f "$NEVER"; articulino_present; rm -rf "$PIPER"
 gs --codex no
-check "setup-guest mit Stimme und Articulino: kein Piper" "0 1 0 nein" "$SRC_RC $(count "$T/setup.log" 'Piper wird nicht gebraucht') $(count "$ILOG" 'venv') $(has "$PIPER/bin/piper")"
+check "setup-guest mit Articulino, ohne nie: kein Piper"   "0 1 0 nein" "$SRC_RC $(count "$T/setup.log" 'Piper wird nicht gebraucht') $(count "$ILOG" 'venv') $(has "$PIPER/bin/piper")"
+# ... reading only (no microphone, so no voice can be recorded): Piper reads
+gs --codex no --voice no --speak yes
+check "setup-guest nur Vorlesen, mit Articulino: Piper"    "0 1" "$SRC_RC $(count "$ILOG" "^python3 -m venv $PIPER$")"
+rm -rf "$PIPER"
 # ... but Articulino fails: Piper reads
 rm -rf "$ART"
 gs --codex no
-check "setup-guest mit Stimme, Articulino scheitert: Piper" "0 1 1" "$SRC_RC $(count "$T/setup.log" 'Articulino ließ sich nicht installieren') $(count "$ILOG" "^python3 -m venv $PIPER$")"
-rm -f "$T/ghome/.local/share/rootbridge/voice.wav"
+check "setup-guest: Articulino scheitert, ohne nie: Piper" "0 1 1" "$SRC_RC $(count "$T/setup.log" 'Articulino ließ sich nicht installieren') $(count "$ILOG" "^python3 -m venv $PIPER$")"
 rm -rf "$ART"
 gs --codex no --voice no
 check "setup-guest --voice no: kein Articulino"            "0 0" "$SRC_RC $(count "$ILOG" 'articulino')"

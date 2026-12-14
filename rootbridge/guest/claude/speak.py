@@ -4,7 +4,7 @@
 Reads text aloud through PulseAudio in Termux, the same way the microphone of /voice comes in: in your own voice with
 Articulino (speak-server.py keeps it loaded) when setup-guest.sh installed it and you recorded the voice (--record), else
 with Piper (a local neural voice, de_DE-kerstin-medium); Piper also reads when the server does not come up, if it is
-installed (setup-guest.sh installs it only while Articulino or your voice is missing). Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
+installed (setup-guest.sh installs it only when Articulino is missing or you said "nie" to the recording). Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
 the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
@@ -440,7 +440,11 @@ def launch(parts, first=0, end=None, replace=None):
         return None
     for what, path in (("Piper", PIPER_PYTHON), ("die Stimme", VOICE)):
         if not articulino_installed() and not os.path.exists(path):   # Piper only stands in for Articulino
-            error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
+            if (os.path.exists(os.path.join(ARTICULINO, "bin", "python3")) and os.path.isdir(os.path.join(ARTICULINO, "model"))
+                    and os.path.exists(SERVER) and not os.path.exists(VOICE_SAMPLE) and not os.path.exists(NEVER_RECORD)):
+                error = "Deine Stimme für Articulino fehlt noch: rootbridge-speak --record"
+            else:
+                error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
             log(error)
             return error
     # The player reads when no older ticket of a live player is left; a stop after the start changes speak-stopped
@@ -919,6 +923,10 @@ def record():
               file=sys.stderr)
         return 1
     os.replace(tmp, VOICE_SAMPLE)
+    try:   # an earlier "nie" no longer holds (setup-guest.sh keeps Piper for it)
+        os.remove(NEVER_RECORD)
+    except OSError:
+        pass
     print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (VOICE_SAMPLE, seconds))
     return 0
 
@@ -930,7 +938,8 @@ def offer_record():
     if (os.path.exists(VOICE_SAMPLE) or os.path.exists(NEVER_RECORD) or os.path.exists(NO_MICROPHONE)
             or not os.path.isdir(os.path.join(ARTICULINO, "model")) or not sys.stdin.isatty()):
         return 0
-    print("Articulino ist installiert, aber deine Stimme fehlt noch; bis dahin liest Piper vor.")
+    print("Articulino ist installiert, aber deine Stimme fehlt noch; bis dahin wird nichts vorgelesen"
+          + (" (außer mit Piper)." if os.path.exists(PIPER_PYTHON) else "."))
     print("Jetzt aufnehmen (etwa 10 s ruhig sprechen)? j = ja / Enter = nein, beim nächsten Start / nie: ", end="", flush=True)
     try:
         # nobody may be watching (Termux:Boot, rootbridge start --no-attach): Claude Code starts after OFFER_SECONDS
@@ -948,6 +957,8 @@ def offer_record():
         os.makedirs(os.path.dirname(NEVER_RECORD), exist_ok=True)
         open(NEVER_RECORD, "w").close()
         print("Ich frage nicht mehr. Später aufnehmen: rootbridge-speak --record")
+        if not os.path.exists(PIPER_PYTHON):
+            print("Ohne deine Stimme liest Piper vor; es kommt mit: bash install.sh --setup (in Termux)")
     elif answer in ("j", "ja", "y", "yes"):   # only an explicit yes opens the microphone
         try:
             record()

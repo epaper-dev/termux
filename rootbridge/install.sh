@@ -80,8 +80,8 @@
 #   `rootbridge voice grant` once. The choice is stored in the Termux config (VOICE).
 # --speak / --no-speak: reading Claude's answers aloud, on by default (needs Claude Code), asked apart from --voice: PulseAudio
 #   in Termux and sox in the guest (it plays), Articulino for your own voice (/opt/articulino; record it in the guest:
-#   rootbridge-speak --record) and, only while that voice or Articulino is missing, Piper with the voice
-#   de_DE-kerstin-medium (/opt/piper), a Stop hook that reads
+#   rootbridge-speak --record; until then nothing is read) and, only when Articulino is missing, without --voice or after
+#   "nie" to the recording, Piper with the voice de_DE-kerstin-medium (/opt/piper), a Stop hook that reads
 #   Claude's answers (without code, tables and URLs) one after another and pauses while you speak (`ptt start`, /voice), the
 #   voice commands ("Welche Sprachbefehle gibt es"), `rootbridge voice speak on|off|toggle|stop` and the widgets "Vorlesen"
 #   (on/off) and "Stopp" in ~/.shortcuts/tasks. Stored as SPEAK; a config from before it follows VOICE.
@@ -1384,8 +1384,9 @@ if [ "$DO_GUEST" = 1 ]; then
             # Articulino (your own voice): its model comes last, so it stands for the whole step; a failed download is
             # tried again with the next installation
             [ -s "$GROOT/opt/articulino/model/int8/voice.onnx" ] || return 1
-            # Piper reads only while your voice is not recorded yet (setup-guest.sh installs it only then)
-            if ! [ -s "$GROOT$h/.local/share/rootbridge/voice.wav" ]; then
+            # Piper reads only without a microphone or when you said "nie" to recording your voice (setup-guest.sh
+            # installs it only then)
+            if [ "$VOICE_ON" != yes ] || [ -e "$GROOT$h/.local/share/rootbridge/voice-never" ]; then
                 [ -e "$GROOT/opt/piper/bin/piper" ] || return 1
                 local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
                 [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
@@ -1686,7 +1687,7 @@ if [ "$USE_CODEX" = yes ] && [ "$USE_BYPASS" = yes ]; then
     say "Codex läuft ohne eigene Sandbox (unter proot scheitert sie; aus mit --no-codex-bypass). Android-Root bekommt es nur, wenn du die Rückfrage in Termux bestätigst."
 fi
 if [ "$SPEAK_ON" = yes ]; then
-    say "Vorlesen: Claudes Antworten liest Piper vor, mit deiner eigenen Stimme nach 'rootbridge-speak --record' im Gast; aus/an mit dem Widget 'Vorlesen' oder 'rootbridge voice speak off|on', sofort still mit 'Stopp'; beim Sprechen (ptt, /voice) pausiert es. Sprachbefehle: 'Welche Sprachbefehle gibt es'."
+    say "Vorlesen: Claudes Antworten liest Articulino mit deiner Stimme vor, sobald sie aufgenommen ist ('rootbridge-speak --record' im Gast, der erste Start fragt danach; Piper nur ohne Articulino oder Mikrofon); aus/an mit dem Widget 'Vorlesen' oder 'rootbridge voice speak off|on', sofort still mit 'Stopp'; beim Sprechen (ptt, /voice) pausiert es. Sprachbefehle: 'Welche Sprachbefehle gibt es'."
 fi
 if [ "$VOICE_ON" = yes ]; then
     say "Sprache: /voice in Claude Code (Alt+K; ptt folgt dem Modus hold oder tap); 'ptt start' / 'ptt stop' bedienen die Taste für dich (rootbridge voice status prüft das Mikrofon)."

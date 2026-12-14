@@ -13,7 +13,8 @@
 #   4. Articulino for the speech output in your own voice (with Claude Code and voice): a venv (ARTICULINO_DIR) with its
 #      runtime package and the int8 model of a fixed revision, checked against its SHA256SUMS. When it fails (network),
 #      the setup goes on and Piper reads; the next setup tries again. The voice: rootbridge-speak --record
-#   5. Piper, only while Articulino or your voice is missing: pip package piper-tts in a venv (PIPER_DIR) and the
+#   5. Piper, only when Articulino is missing, there is no microphone (--voice no) or you said "nie" to recording your
+#      voice: pip package piper-tts in a venv (PIPER_DIR) and the
 #      German voice de_DE-kerstin-medium (only what is missing; python3-venv from apt when venv cannot be made)
 # The hooks and Codex plugin declaration are written by install-guest.sh. Claude Code fetches the plugin at
 # session start; setup never invokes `claude plugin ...`.
@@ -45,7 +46,7 @@ PIPER_VOICE_NAME=de_DE-kerstin-medium   # speak.py reads this voice (German; --l
 ARTICULINO_DIR="${ARTICULINO_DIR:-/opt/articulino}"
 ARTICULINO_REPO=eigenhand/Articulino-DE-EN-Realtime-Stream-TTS-ONNX
 ARTICULINO_REV=a760ce8d513534111c7679751869fa4c45ef0e54   # 2026-10-15; a new one: check its SHA256SUMS and listen first
-VOICE_SAMPLE="$HOME_DIR/.local/share/rootbridge/voice.wav"   # your voice for Articulino (rootbridge-speak --record)
+NEVER_RECORD="$HOME_DIR/.local/share/rootbridge/voice-never"   # "nie" to recording your voice for Articulino
 CLAUDE_ON=yes; CODEX_ON=yes; OPENCODE_ON=no; VOICE_ON=yes; SPEAK_ON=""; LANGUAGE=de
 
 say() { printf '%s\n' "$*"; }
@@ -108,7 +109,8 @@ fi
 if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
     # Articulino and Piper go into a venv; the python3 of Ubuntu and Debian makes one only with python3-venv. Tried for
     # real: Debian's python3 has the ensurepip module, but without the package its venv fails ("ensurepip is not available")
-    if { [ ! -x "$ARTICULINO_DIR/bin/python3" ] || { [ ! -x "$PIPER_DIR/bin/piper" ] && [ ! -s "$VOICE_SAMPLE" ]; }; } \
+    if { ! articulino_ready \
+            || { [ ! -x "$PIPER_DIR/bin/piper" ] && { [ -e "$NEVER_RECORD" ] || [ "$VOICE_ON" != yes ]; }; }; } \
             && ! python3 -m venv "$TMPDIR_SETUP/venv-probe" >/dev/null 2>&1; then
         pkgs="$pkgs python3-venv"
     fi
@@ -222,12 +224,13 @@ snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], allo
 fi
 
 # ------------------------------------------------------------------ 5. Piper (speech output while Articulino cannot read)
-# Only needed while Articulino or your voice is missing (a fresh guest: the voice is recorded after the setup). A Piper
-# that is there stays.
-if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ] && articulino_ready && [ -s "$VOICE_SAMPLE" ]; then
-    say "== Gast: Piper wird nicht gebraucht (Articulino liest mit deiner Stimme)"
+# Only needed when Articulino is missing (a failed download), without a microphone (--voice no: no voice can be recorded)
+# or when you never want to record your voice. Until the recording (the first start of Claude Code asks for it) nothing is
+# read. A Piper that is there stays.
+if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ] && articulino_ready && [ "$VOICE_ON" = yes ] && ! [ -e "$NEVER_RECORD" ]; then
+    say "== Gast: Piper wird nicht gebraucht (Articulino liest, sobald deine Stimme aufgenommen ist)"
 elif [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
-    say "== Gast: Piper (Vorlesen, bis Articulino mit deiner Stimme liest)"
+    say "== Gast: Piper (Vorlesen ohne Articulino oder ohne deine Stimme)"
     if [ -x "$PIPER_DIR/bin/piper" ]; then
         say "  piper ist schon installiert"
     else
