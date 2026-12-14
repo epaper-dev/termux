@@ -5,6 +5,10 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **Piper only while Articulino cannot read.** `setup-guest.sh` installs Articulino first and Piper only when Articulino
+  or your recorded voice is missing (a fresh guest, a failed download); `install.sh` no longer counts Piper as part of a
+  complete guest once the voice is recorded, and `speak.py` reads with Articulino without Piper. A Piper that is there
+  stays. Tests: `tests/test_voice.sh`, `tests/test_speak.py`.
 * **No ShellCheck in the guest any more.** `setup-guest.sh` no longer installs `shellcheck`, and `install.sh` no longer
   counts it as part of a complete guest; the scripts are checked in the CI. An installed one stays.
 * **The package upgrade runs in the background, after the tool.** `rootbridge` starts `rootbridge-apt` in a tmux session of

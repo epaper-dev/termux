@@ -79,8 +79,9 @@
 #   permission for Termux needs root: on a terminal the installer asks for it (the root manager prompts), otherwise run
 #   `rootbridge voice grant` once. The choice is stored in the Termux config (VOICE).
 # --speak / --no-speak: reading Claude's answers aloud, on by default (needs Claude Code), asked apart from --voice: PulseAudio
-#   in Termux and sox in the guest (it plays), Piper with the voice de_DE-kerstin-medium in the guest (/opt/piper) and
-#   Articulino for your own voice (/opt/articulino; record it in the guest: rootbridge-speak --record), a Stop hook that reads
+#   in Termux and sox in the guest (it plays), Articulino for your own voice (/opt/articulino; record it in the guest:
+#   rootbridge-speak --record) and, only while that voice or Articulino is missing, Piper with the voice
+#   de_DE-kerstin-medium (/opt/piper), a Stop hook that reads
 #   Claude's answers (without code, tables and URLs) one after another and pauses while you speak (`ptt start`, /voice), the
 #   voice commands ("Welche Sprachbefehle gibt es"), `rootbridge voice speak on|off|toggle|stop` and the widgets "Vorlesen"
 #   (on/off) and "Stopp" in ~/.shortcuts/tasks. Stored as SPEAK; a config from before it follows VOICE.
@@ -1380,13 +1381,16 @@ if [ "$DO_GUEST" = 1 ]; then
             [ -e "$GROOT/usr/bin/rec" ] || return 1      # sox: Claude Code records through it, the guest plays through it
         fi
         if [ "$SPEAK_ON" = yes ]; then
-            [ -e "$GROOT/opt/piper/bin/piper" ] || return 1   # Piper reads the answers aloud
-            local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
-            [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
-            [ -s "$GROOT/opt/piper/voices/$voice.onnx.json" ] || return 1
             # Articulino (your own voice): its model comes last, so it stands for the whole step; a failed download is
             # tried again with the next installation
             [ -s "$GROOT/opt/articulino/model/int8/voice.onnx" ] || return 1
+            # Piper reads only while your voice is not recorded yet (setup-guest.sh installs it only then)
+            if ! [ -s "$GROOT$h/.local/share/rootbridge/voice.wav" ]; then
+                [ -e "$GROOT/opt/piper/bin/piper" ] || return 1
+                local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
+                [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
+                [ -s "$GROOT/opt/piper/voices/$voice.onnx.json" ] || return 1
+            fi
         fi
         if [ "$USE_CLAUDE" = yes ] && [ "$USE_CODEX" = yes ]; then
             { [ -e "$GROOT/usr/bin/node" ] || [ -e "$GROOT/usr/bin/nodejs" ]; } || return 1
@@ -1603,7 +1607,7 @@ if [ "$LANGUAGE_SET" = 1 ]; then
     cfg_set LANGUAGE "$LANGUAGE" "Sprache: $LANGUAGE"
 fi
 if [ "$DO_GUEST" = 1 ] && [ "$SPEAK_ON" = yes ] && [ "$LANGUAGE" = en ] && [ -n "${GROOT:-}" ] \
-        && ! [ -s "$GROOT/opt/piper/voices/en_US-lessac-medium.onnx" ]; then
+        && [ -e "$GROOT/opt/piper/bin/piper" ] && ! [ -s "$GROOT/opt/piper/voices/en_US-lessac-medium.onnx" ]; then
     say "Hinweis: die englische Piper-Stimme fehlt im Gast (Piper liest bis dahin deutsch). Laden mit:  bash install.sh"
 fi
 # the choice of the tools, now that they are installed (see the questions)

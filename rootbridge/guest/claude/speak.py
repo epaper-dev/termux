@@ -3,7 +3,8 @@
 
 Reads text aloud through PulseAudio in Termux, the same way the microphone of /voice comes in: in your own voice with
 Articulino (speak-server.py keeps it loaded) when setup-guest.sh installed it and you recorded the voice (--record), else
-with Piper (a local neural voice, de_DE-kerstin-medium); Piper also reads when the server does not come up. Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
+with Piper (a local neural voice, de_DE-kerstin-medium); Piper also reads when the server does not come up, if it is
+installed (setup-guest.sh installs it only while Articulino or your voice is missing). Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
 the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
@@ -407,7 +408,7 @@ def text_parts(text):
 
 def start(text):
     """Read text in a detached process after what is being read now (the hook and the caller do not wait).
-    Returns an error message when Piper or the voice is missing, else None."""
+    Returns an error message when neither Articulino with your voice nor Piper with its voice is there, else None."""
     return launch(text_parts(text))
 
 
@@ -438,7 +439,7 @@ def launch(parts, first=0, end=None, replace=None):
     if first >= end:
         return None
     for what, path in (("Piper", PIPER_PYTHON), ("die Stimme", VOICE)):
-        if not os.path.exists(path):
+        if not articulino_installed() and not os.path.exists(path):   # Piper only stands in for Articulino
             error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
             log(error)
             return error
@@ -852,6 +853,9 @@ def run(ticket, mark):
                 if not audio:
                     log("Articulino lieferte kein Audio (siehe oben), es liest Piper")
             if not audio:
+                if not os.path.exists(PIPER_PYTHON):   # setup-guest.sh installs Piper only while Articulino cannot read
+                    log("Articulino las nicht, und Piper ist nicht installiert (bash install.sh --setup in Termux)")
+                    return
                 engine, rate = "piper", sample_rate()
                 worker = subprocess.Popen([PIPER_PYTHON, "-I", os.path.abspath(__file__), PIPER_WORKER_ARG, VOICE],
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)

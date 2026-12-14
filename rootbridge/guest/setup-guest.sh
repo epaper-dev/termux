@@ -10,11 +10,11 @@
 #   3. Codex with the official standalone installer (only when there is no codex yet)
 #   3b. OpenCode 2 with its official installer into ~/.opencode/bin (only with --opencode yes and when there is none yet,
 #       or an OpenCode 1, which the installer of OpenCode 2 replaces)
-#   4. Piper for the speech output (with Claude Code and voice): pip package piper-tts in a venv (PIPER_DIR) and the
+#   4. Articulino for the speech output in your own voice (with Claude Code and voice): a venv (ARTICULINO_DIR) with its
+#      runtime package and the int8 model of a fixed revision, checked against its SHA256SUMS. When it fails (network),
+#      the setup goes on and Piper reads; the next setup tries again. The voice: rootbridge-speak --record
+#   5. Piper, only while Articulino or your voice is missing: pip package piper-tts in a venv (PIPER_DIR) and the
 #      German voice de_DE-kerstin-medium (only what is missing; python3-venv from apt when venv cannot be made)
-#   5. Articulino for the speech output in your own voice (with Piper): a venv (ARTICULINO_DIR) with its runtime package
-#      and the int8 model of a fixed revision, checked against its SHA256SUMS. Optional: when it fails (network), the
-#      setup goes on and Piper reads; the next setup tries again. The voice: rootbridge-speak --record
 # The hooks and Codex plugin declaration are written by install-guest.sh. Claude Code fetches the plugin at
 # session start; setup never invokes `claude plugin ...`.
 # Idempotent: with everything in place it changes nothing and does not touch the network.
@@ -22,7 +22,7 @@
 #   setup-guest.sh [--claude yes|no] [--codex yes|no] [--voice yes|no] [--speak yes|no]       (all default to yes)
 #                  [--opencode yes|no]                                                         (default no)
 #     --voice: sox with the PulseAudio plugin (apt-get), which Claude Code's /voice records through; only with Claude Code
-#     --speak: reading aloud (default: as --voice): sox (it plays), Piper (step 4) and Articulino (step 5)
+#     --speak: reading aloud (default: as --voice): sox (it plays), Articulino (step 4) and Piper (step 5)
 #     --language de|en: the Piper voice (de_DE-kerstin-medium or en_US-lessac-medium; default de)
 #
 #   CLAUDE_INSTALL_URL        installer script of Claude Code (default https://claude.ai/install.sh)
@@ -45,6 +45,7 @@ PIPER_VOICE_NAME=de_DE-kerstin-medium   # speak.py reads this voice (German; --l
 ARTICULINO_DIR="${ARTICULINO_DIR:-/opt/articulino}"
 ARTICULINO_REPO=eigenhand/Articulino-DE-EN-Realtime-Stream-TTS-ONNX
 ARTICULINO_REV=a760ce8d513534111c7679751869fa4c45ef0e54   # 2026-10-15; a new one: check its SHA256SUMS and listen first
+VOICE_SAMPLE="$HOME_DIR/.local/share/rootbridge/voice.wav"   # your voice for Articulino (rootbridge-speak --record)
 CLAUDE_ON=yes; CODEX_ON=yes; OPENCODE_ON=no; VOICE_ON=yes; SPEAK_ON=""; LANGUAGE=de
 
 say() { printf '%s\n' "$*"; }
@@ -77,6 +78,7 @@ claude_present() { [ -x "$HOME_DIR/.local/bin/claude" ] || command -v claude >/d
 # the codex in ~/.local/bin is a link with an absolute target (the standalone package under ~/.codex)
 codex_present() { [ -x "$HOME_DIR/.local/bin/codex" ] || [ -L "$HOME_DIR/.local/bin/codex" ] || command -v codex >/dev/null 2>&1; }
 opencode_present() { [ -x "$HOME_DIR/.opencode/bin/opencode" ]; }
+articulino_ready() { [ -x "$ARTICULINO_DIR/bin/python3" ] && [ -s "$ARTICULINO_DIR/model/int8/voice.onnx" ]; }
 # opencode_major: the major version of the installed opencode ("1 2.4.2" style output: the last word counts)
 opencode_major() { local v; v="$("$HOME_DIR/.opencode/bin/opencode" --version 2>/dev/null | tail -n 1)" || true; v="${v##* }"; v="${v#v}"; printf '%s' "${v%%.*}"; }
 
@@ -104,9 +106,10 @@ if [ "$CLAUDE_ON" = yes ] && { [ "$VOICE_ON" = yes ] || [ "$SPEAK_ON" = yes ]; }
     guest_has rec || pkgs="$pkgs sox libsox-fmt-pulse"   # rec records for /voice, play reads aloud
 fi
 if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
-    # Piper goes into a venv; the python3 of Ubuntu and Debian makes one only with python3-venv. Tried for real: Debian's
-    # python3 has the ensurepip module, but without the package its venv fails ("ensurepip is not available")
-    if [ ! -x "$PIPER_DIR/bin/piper" ] && ! python3 -m venv "$TMPDIR_SETUP/venv-probe" >/dev/null 2>&1; then
+    # Articulino and Piper go into a venv; the python3 of Ubuntu and Debian makes one only with python3-venv. Tried for
+    # real: Debian's python3 has the ensurepip module, but without the package its venv fails ("ensurepip is not available")
+    if { [ ! -x "$ARTICULINO_DIR/bin/python3" ] || { [ ! -x "$PIPER_DIR/bin/piper" ] && [ ! -s "$VOICE_SAMPLE" ]; }; } \
+            && ! python3 -m venv "$TMPDIR_SETUP/venv-probe" >/dev/null 2>&1; then
         pkgs="$pkgs python3-venv"
     fi
 fi
@@ -187,40 +190,10 @@ if [ "$OPENCODE_ON" = yes ]; then
     fi
 fi
 
-# ------------------------------------------------------------------ 4. Piper (speech output)
-if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
-    say "== Gast: Piper (Vorlesen)"
-    if [ -x "$PIPER_DIR/bin/piper" ]; then
-        say "  piper ist schon installiert"
-    else
-        say "  pip install piper-tts in $PIPER_DIR"
-        { python3 -m venv "$PIPER_DIR" && "$PIPER_DIR/bin/pip" install -q piper-tts; } \
-            || die "Piper ließ sich nicht installieren (Netz?). Erneut starten: bash install.sh --setup (ohne Vorlesen: --no-speak)"
-    fi
-    voice="$PIPER_DIR/voices/$PIPER_VOICE_NAME"
-    if [ -s "$voice.onnx" ] && [ -s "$voice.onnx.json" ]; then
-        say "  Stimme $PIPER_VOICE_NAME ist da"
-    else
-        # into a fresh staging folder first (Piper's downloader keeps a partial file it finds), checked, then both moved
-        # into place: an interrupted download never looks like a voice
-        say "  lade die Stimme $PIPER_VOICE_NAME"
-        stage="$PIPER_DIR/voices/.download"
-        rm -rf "$stage"; mkdir -p "$stage"
-        "$PIPER_DIR/bin/python3" -m piper.download_voices --download-dir "$stage" "$PIPER_VOICE_NAME" \
-            && [ -s "$stage/$PIPER_VOICE_NAME.onnx" ] \
-            && "$PIPER_DIR/bin/python3" -I -c 'import json, sys; int(json.load(open(sys.argv[1]))["audio"]["sample_rate"])' \
-                "$stage/$PIPER_VOICE_NAME.onnx.json" \
-            || { rm -rf "$stage"; die "Die Stimme $PIPER_VOICE_NAME ließ sich nicht laden (Netz?). Erneut starten: bash install.sh --setup"; }
-        mv -f "$stage/$PIPER_VOICE_NAME.onnx.json" "$voice.onnx.json"
-        mv -f "$stage/$PIPER_VOICE_NAME.onnx" "$voice.onnx"
-        rm -rf "$stage"
-    fi
-fi
-
-# ------------------------------------------------------------------ 5. Articulino (speech output in your own voice)
+# ------------------------------------------------------------------ 4. Articulino (speech output in your own voice)
 if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
     say "== Gast: Articulino (Vorlesen mit deiner Stimme)"
-    if [ -x "$ARTICULINO_DIR/bin/python3" ] && [ -s "$ARTICULINO_DIR/model/int8/voice.onnx" ]; then
+    if articulino_ready; then
         say "  Articulino ist schon installiert"
     else
         # the model into a staging folder, checked against its SHA256SUMS, installed from there, then moved into place:
@@ -245,5 +218,39 @@ snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], allo
             rm -rf "$stage"
             say "  Articulino ließ sich nicht installieren (Netz?); es liest Piper. Erneut: bash install.sh --setup"
         fi
+    fi
+fi
+
+# ------------------------------------------------------------------ 5. Piper (speech output while Articulino cannot read)
+# Only needed while Articulino or your voice is missing (a fresh guest: the voice is recorded after the setup). A Piper
+# that is there stays.
+if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ] && articulino_ready && [ -s "$VOICE_SAMPLE" ]; then
+    say "== Gast: Piper wird nicht gebraucht (Articulino liest mit deiner Stimme)"
+elif [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
+    say "== Gast: Piper (Vorlesen, bis Articulino mit deiner Stimme liest)"
+    if [ -x "$PIPER_DIR/bin/piper" ]; then
+        say "  piper ist schon installiert"
+    else
+        say "  pip install piper-tts in $PIPER_DIR"
+        { python3 -m venv "$PIPER_DIR" && "$PIPER_DIR/bin/pip" install -q piper-tts; } \
+            || die "Piper ließ sich nicht installieren (Netz?). Erneut starten: bash install.sh --setup (ohne Vorlesen: --no-speak)"
+    fi
+    voice="$PIPER_DIR/voices/$PIPER_VOICE_NAME"
+    if [ -s "$voice.onnx" ] && [ -s "$voice.onnx.json" ]; then
+        say "  Stimme $PIPER_VOICE_NAME ist da"
+    else
+        # into a fresh staging folder first (Piper's downloader keeps a partial file it finds), checked, then both moved
+        # into place: an interrupted download never looks like a voice
+        say "  lade die Stimme $PIPER_VOICE_NAME"
+        stage="$PIPER_DIR/voices/.download"
+        rm -rf "$stage"; mkdir -p "$stage"
+        "$PIPER_DIR/bin/python3" -m piper.download_voices --download-dir "$stage" "$PIPER_VOICE_NAME" \
+            && [ -s "$stage/$PIPER_VOICE_NAME.onnx" ] \
+            && "$PIPER_DIR/bin/python3" -I -c 'import json, sys; int(json.load(open(sys.argv[1]))["audio"]["sample_rate"])' \
+                "$stage/$PIPER_VOICE_NAME.onnx.json" \
+            || { rm -rf "$stage"; die "Die Stimme $PIPER_VOICE_NAME ließ sich nicht laden (Netz?). Erneut starten: bash install.sh --setup"; }
+        mv -f "$stage/$PIPER_VOICE_NAME.onnx.json" "$voice.onnx.json"
+        mv -f "$stage/$PIPER_VOICE_NAME.onnx" "$voice.onnx"
+        rm -rf "$stage"
     fi
 fi

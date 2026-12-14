@@ -759,6 +759,16 @@ echo x > "$GROOT/opt/articulino/model/int8/voice.onnx"
 rm -f "$H/.config/termux-rootbridge/config"
 ROOTBRIDGE_GUEST_HOME=/root irun --setup
 check "Gast komplett: setup-guest.sh läuft nicht"          0 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+# your voice recorded: Articulino reads, Piper is not needed
+rm -rf "${GROOT:?}/opt/piper"
+mkdir -p "$GROOT/root/.local/share/rootbridge"; echo x > "$GROOT/root/.local/share/rootbridge/voice.wav"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup
+check "Gast mit Stimme, ohne Piper: setup-guest.sh läuft nicht" 0 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+rm -f "$GROOT/root/.local/share/rootbridge/voice.wav"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup
+check "Gast ohne Stimme und ohne Piper: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
 rm -rf "${GROOT:?}/usr/bin" "${GROOT:?}/root"
 
 # The widget "Claude Neu" is gone: ours of an earlier install is removed (with a copy), a script of the user stays.
