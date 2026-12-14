@@ -118,7 +118,7 @@ check "Ohne Tasten: ungültige Zeile übergangen"      "1 0" "$(count 'Zeile 4 �
 H="$T/home-weak"; mkdir -p "$H"; a9_props; weak
 dinst $'\n\nn\nn\nn\n'
 check "Schwach: Grund genannt"                       1 "$(count 'Vorlesen auf diesem Gerät: nicht geeignet: 1 Kerne')"
-check "Schwach: Enter heißt nein"                    "off 1" "$(cget SPEAK) $(count 'Antworten vorlesen lassen (Piper, auf Wunsch mit deiner eigenen Stimme)? \[j/N\]')"
+check "Schwach: Enter heißt nein"                    "off 1" "$(cget SPEAK) $(count 'Antworten vorlesen lassen (auf Wunsch mit deiner eigenen Stimme)? \[j/N\]')"
 strong
 
 # --- the suggested Remote Control name (asked only on a real terminal)
