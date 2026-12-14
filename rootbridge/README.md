@@ -171,7 +171,7 @@ guest cannot load one (module loading is shut). It can still listen to what Term
 practice only the reading aloud itself; Android apps such as music players do not play through it.
 
 Options: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`, `--no-widgets`, `--no-extra-keys`, `--autonomous yes|no|ask`, `--model NAME|none`, `--remote-name NAME`,
-`--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex`, `--no-codex-bypass` (`--codex-bypass` turns Codex' sandbox-less mode back on), `--no-guidelines` (the code quality blocks in the guest's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` are on by default; your own text in those files stays, `--guidelines` turns them on again; stored as `GUIDELINES`; `--claude` / `--codex` turn a tool on again, see [Codex next to Claude Code](#codex-next-to-claude-code)). The installer is idempotent, backs up what it changes, and
+`--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex`, `--cross-session` / `--no-cross-session` (see [Messages from your other sessions](#messages-from-your-other-sessions)), `--no-codex-bypass` (`--codex-bypass` turns Codex' sandbox-less mode back on), `--no-guidelines` (the code quality blocks in the guest's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` are on by default; your own text in those files stays, `--guidelines` turns them on again; stored as `GUIDELINES`; `--claude` / `--codex` turn a tool on again, see [Codex next to Claude Code](#codex-next-to-claude-code)). The installer is idempotent, backs up what it changes, and
 migrates the old v1 popup bridge if it finds one.
 
 **Widgets.** With the Termux:Widget app you get three shortcuts: **Claude** (attach to the Claude Code session), **Codex** (its own Termux window with its own tmux session `ubuntu-codex`, see
@@ -354,6 +354,14 @@ one commit, from the managed settings (a marketplace declared inline in the sett
 Claude classifies each request and invokes one of the skills `effort-low` to `effort-max`, which sets the effort for that
 turn. It costs about 1 to 3 s and a few tokens per request; the plugin logs the turns (`~/.claude/effort-router/usage`,
 report with the skill `effort-report`). It does not pick a model: Claude Code cannot switch it per request.
+
+## Messages from your other sessions
+
+`install.sh --cross-session` (off by default; with Claude Code the installer asks once, stored as `CROSS_SESSION`,
+`--no-cross-session` turns it off again) lets your other Claude Code sessions, also on other machines, send messages to
+this one without asking: `crossSessionInbound: "accept"` and `isolatePeerMachines: false` in `~/.claude/settings.json`.
+Claude Code otherwise holds such messages for your approval while this session bypasses permissions. A message can steer
+this session, so turn it on only if you trust all of those sessions. Root requests still ask you.
 
 ## Daily use
 

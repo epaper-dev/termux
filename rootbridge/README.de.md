@@ -170,7 +170,7 @@ braucht, steht in der Frage dabei. Bei **nur Vorlesen** öffnet PulseAudio kein 
 (Module lassen sich nicht nachladen). Mithören kann er aber, was Termux-Programme über PulseAudio abspielen, also praktisch
 nur das eigene Vorlesen; Android-Apps wie Musik-Player spielen nicht darüber.
 
-Optionen: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`, `--no-widgets`, `--no-extra-keys`, `--autonomous yes|no|ask`, `--model NAME|none`, `--remote-name NAME`,
+Optionen: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`, `--no-widgets`, `--no-extra-keys`, `--autonomous yes|no|ask`, `--model NAME|none`, `--remote-name NAME`, `--cross-session` / `--no-cross-session` (siehe [Nachrichten anderer Sitzungen](#nachrichten-anderer-sitzungen)),
 `--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex` (`--claude` / `--codex` schalten ein Programm wieder an, siehe [Codex neben Claude Code](#codex-neben-claude-code)). Der Installer ist idempotent, sichert Geändertes und migriert die
 alte v1-Popup-Bridge.
 
@@ -388,6 +388,15 @@ Marketplace direkt in den Einstellungen; nichts davon liegt in diesem Repository
 einen der Skills `effort-low` bis `effort-max` auf, der den Effort für diese Runde setzt. Das kostet je Anfrage etwa 1 bis
 3 s und ein paar Tokens; das Plugin führt ein Protokoll der Runden (`~/.claude/effort-router/usage`, Bericht mit dem Skill
 `effort-report`). Ein Modell wählt es nicht, das kann Claude Code nicht je Anfrage wechseln.
+
+## Nachrichten anderer Sitzungen
+
+`install.sh --cross-session` (standardmäßig aus; mit Claude Code fragt der Installer einmal, gespeichert als
+`CROSS_SESSION`, `--no-cross-session` schaltet es wieder ab) lässt deine anderen Claude-Code-Sitzungen, auch auf anderen
+Rechnern, ohne Rückfrage Nachrichten an diese schicken: `crossSessionInbound: "accept"` und `isolatePeerMachines: false`
+in `~/.claude/settings.json`. Sonst hält Claude Code solche Nachrichten zurück, bis du sie freigibst, solange diese
+Sitzung im Bypass-Modus läuft. Eine Nachricht kann diese Sitzung steuern: schalte es nur ein, wenn du all diesen
+Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 
 ## Bedienung
 

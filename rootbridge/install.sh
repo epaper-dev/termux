@@ -10,7 +10,7 @@
 #                   [--codex-update 6h|<N>h|daily|always|off | --no-codex-update] [--codex-bypass | --no-codex-bypass]
 #                   [--opencode | --no-opencode] [--opencode-update 6h|<N>h|daily|always|off | --no-opencode-update]
 #                   [--reviewers codex|opencode|codex,opencode] [--effort-auto effort-router|off | --no-effort-auto]
-#                   [--guidelines | --no-guidelines]
+#                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
 #                   [--voice | --no-voice] [--speak | --no-speak] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
 #                   [--device ID|none] [--distro ubuntu|debian]
@@ -68,6 +68,11 @@
 #   needs Claude Code). effort-router (github.com/cfitzgerald-pd/effort-router, pinned to one commit, loaded by Claude Code
 #   as a plugin; nothing of it is copied): Claude classifies each request and raises or lowers the effort for that turn, at
 #   about 1-3 s more per request. Asked once on a terminal and stored (EFFORT_AUTO).
+# --cross-session / --no-cross-session: messages of your other Claude Code sessions, also on other machines, reach this one
+#   without asking (off by default; needs Claude Code): crossSessionInbound "accept" and isolatePeerMachines false in the
+#   guest's ~/.claude/settings.json. They can then steer this session, also while it bypasses permissions (Claude Code would
+#   otherwise hold them for your approval). Asked once on a terminal and stored (CROSS_SESSION); --no-cross-session takes
+#   both values out again while they still are exactly these.
 # --guidelines / --no-guidelines: code quality guidelines for the agents, on by default: a marked block in the guest's
 #   ~/.claude/CLAUDE.md (with Claude Code), ~/.codex/AGENTS.md (with Codex) and ~/.config/opencode/AGENTS.md (with
 #   OpenCode); your own text in those files stays and
@@ -167,6 +172,7 @@ OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
 USE_OPENCODE=no; USE_OPENCODE_SET=0   # OpenCode, the third tool (off unless chosen)
 REVIEWERS=""; REVIEWERS_SET=0         # who reviews the commits of Claude Code: codex | opencode | codex,opencode
 EFFORT_AUTO=off; EFFORT_AUTO_SET=0    # the effort of each request chosen automatically: off | effort-router
+USE_CROSS_SESSION=no; USE_CROSS_SESSION_SET=0   # messages of your other sessions without asking (off unless chosen)
 USE_CLAUDE=yes; USE_CLAUDE_SET=0; USE_CODEX=yes; USE_CODEX_SET=0   # which tools: yes | no
 USE_VOICE=yes; USE_VOICE_SET=0; USE_SIDEKEY=no; USE_SIDEKEY_SET=0   # voice dictation / side key as push to talk
 USE_SPEAK=yes; USE_SPEAK_SET=0     # reading Claude's answers aloud
@@ -227,6 +233,8 @@ while [ $# -gt 0 ]; do
             case "$2" in effort-router|off) EFFORT_AUTO="$2" ;; *) echo "--effort-auto: ungültiger Wert '$2' (erlaubt: effort-router, off)" >&2; exit 2 ;; esac
             EFFORT_AUTO_SET=1; shift ;;
         --no-effort-auto) EFFORT_AUTO=off; EFFORT_AUTO_SET=1 ;;
+        --cross-session) USE_CROSS_SESSION=yes; USE_CROSS_SESSION_SET=1 ;;
+        --no-cross-session) USE_CROSS_SESSION=no; USE_CROSS_SESSION_SET=1 ;;
         --claude) USE_CLAUDE=yes; USE_CLAUDE_SET=1 ;;
         --no-claude) USE_CLAUDE=no; USE_CLAUDE_SET=1 ;;
         --codex) USE_CODEX=yes; USE_CODEX_SET=1 ;;
@@ -408,6 +416,7 @@ AUTOSTART_DELAY=3
 # OPENCODE_UPDATE=6h    # OpenCode update at session start: same values; set with install.sh --opencode-update / --no-opencode-update
 # REVIEWERS=codex       # codex | opencode | codex,opencode: who reviews the commits of Claude Code; install.sh --reviewers
 # EFFORT_AUTO=off       # off | effort-router: the effort of each request chosen automatically; install.sh --effort-auto
+# CROSS_SESSION=off     # on | off: messages of your other Claude Code sessions (also on other machines) without asking; install.sh --cross-session / --no-cross-session
 # GUIDELINES=on         # on | off: code quality block in the guest's CLAUDE.md / AGENTS.md; set with install.sh --guidelines / --no-guidelines
 # CODEX_BYPASS=on       # on | off: Codex without its own sandbox (CODEX_ARGS in the guest config); set with install.sh --codex-bypass / --no-codex-bypass
 # VOICE=on              # on | off: voice dictation for Claude Code (PulseAudio, microphone); set with install.sh --voice / --no-voice
@@ -628,6 +637,15 @@ if [ "$USE_CLAUDE" = yes ] && [ "$EFFORT_AUTO_SET" != 1 ] && [ -z "$(cfg_get EFF
     ask_key v EFFORT_AUTO_SET EFFORT_AUTO no \
         "Effort automatisch wählen (effort-router: Claude stuft jede Anfrage selbst ein und denkt bei schweren länger, bei leichten kürzer; je Anfrage 1-3 s mehr)?"
     [ "$v" = yes ] && EFFORT_AUTO=effort-router
+fi
+# Messages of your other sessions without asking: the option, else the stored choice, else asked once (default no). Only
+# with Claude Code.
+if [ "$USE_CROSS_SESSION_SET" != 1 ] && [ "$(cfg_get CROSS_SESSION)" = on ]; then
+    USE_CROSS_SESSION=yes; say "  Nachrichten anderer Sitzungen: an (aus der Konfig; ab mit --no-cross-session)"
+fi
+if [ "$USE_CLAUDE" = yes ]; then
+    ask_key USE_CROSS_SESSION USE_CROSS_SESSION_SET CROSS_SESSION no \
+        "Nachrichten deiner anderen Claude-Code-Sitzungen, auch auf anderen Rechnern, ohne Rückfrage annehmen (sie können diese Sitzung dann steuern, auch im Bypass-Modus)?"
 fi
 # stored at the end, once the chosen tools are installed: the launchers (rootbridge attach) go by it, and a run that fails
 # half way must not switch them to a tool that is not there yet (the question then comes again)
@@ -1407,7 +1425,7 @@ if [ "$DO_GUEST" = 1 ]; then
     fi
     GUEST_ARGS=(--src /var/tmp/termux-rootbridge-install --autonomous "$AUTONOMOUS" --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" --codex-bypass "$USE_BYPASS" --guidelines "$USE_GUIDE")
     if [ -n "$REVIEWERS" ]; then GUEST_ARGS+=(--reviewers "$REVIEWERS"); fi
-    GUEST_ARGS+=(--effort-auto "$EFFORT_AUTO")
+    GUEST_ARGS+=(--effort-auto "$EFFORT_AUTO" --cross-session "$USE_CROSS_SESSION")
     if [ -n "$REMOTE_NAME" ]; then GUEST_ARGS+=(--remote-name "$REMOTE_NAME"); fi
     if [ "$LANGUAGE_SET" = 1 ]; then GUEST_ARGS+=(--set-language); fi   # chosen in this run: Claude Code's setting follows
     if [ "$MODEL_SET" = 1 ]; then GUEST_ARGS+=(--model "$MODEL"); fi
@@ -1423,7 +1441,7 @@ if [ "$DO_GUEST" = 1 ]; then
         key="${line%%=*}"; val="${line#*=}"
         val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
         case "$key" in
-            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|EFFORT_AUTO|SPEAK_SHORT)
+            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|EFFORT_AUTO|CROSS_SESSION|SPEAK_SHORT)
                 [[ "$val" =~ ^[A-Za-z0-9_.:@,+-]*$ ]] ;;
             *)
                 probe="$(mktemp "$STAGE_DIR/probe.XXXXXX")"   # in the private folder, not in TMPDIR
@@ -1626,6 +1644,9 @@ if [ "$REVIEWERS_SET" = 1 ]; then
 fi
 if [ "$EFFORT_AUTO_SET" = 1 ]; then
     cfg_set EFFORT_AUTO "$EFFORT_AUTO" "Effort-Wahl: $EFFORT_AUTO"
+fi
+if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
+    cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
 # start the daemon with the new code: without it nothing reads aloud and no root request gets through until the next session

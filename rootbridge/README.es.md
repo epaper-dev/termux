@@ -166,7 +166,7 @@ por PulseAudio, en la práctica solo la propia lectura; las apps de Android, com
 
 Opciones: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`, `--no-widgets`, `--no-extra-keys`, `--autonomous yes|no|ask`,
 `--remote-name NAME`, `--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`,
-`--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex` (`--claude` / `--codex` vuelven a activar una herramienta, ver [Codex junto a Claude Code](#codex-junto-a-claude-code)). El instalador es idempotente, hace copia de seguridad de lo que modifica y migra el antiguo puente
+`--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex` (`--claude` / `--codex` vuelven a activar una herramienta, ver [Codex junto a Claude Code](#codex-junto-a-claude-code)), `--cross-session` / `--no-cross-session` (ver [Mensajes de tus otras sesiones](#mensajes-de-tus-otras-sesiones)). El instalador es idempotente, hace copia de seguridad de lo que modifica y migra el antiguo puente
 con ventana emergente de la v1 si lo encuentra.
 
 **Widgets.** Con la app Termux:Widget tienes tres accesos directos: **Claude** (conectarse a la sesión de Claude Code), **Codex** (la ventana de Codex, ver
@@ -360,6 +360,15 @@ marketplace declarado en la propia configuración; nada de él está en este rep
 invoca una de las skills `effort-low` a `effort-max`, que fija el esfuerzo para ese turno. Cuesta de 1 a 3 s y unos pocos
 tokens por petición; el plugin registra los turnos (`~/.claude/effort-router/usage`, informe con la skill `effort-report`).
 No elige modelo: Claude Code no puede cambiarlo por petición.
+
+## Mensajes de tus otras sesiones
+
+`install.sh --cross-session` (desactivado por defecto; con Claude Code el instalador pregunta una vez, se guarda como
+`CROSS_SESSION`, `--no-cross-session` lo desactiva) permite que tus otras sesiones de Claude Code, también en otros
+equipos, envíen mensajes a esta sin preguntar: `crossSessionInbound: "accept"` e `isolatePeerMachines: false` en
+`~/.claude/settings.json`. Si no, Claude Code retiene esos mensajes hasta que los apruebas mientras esta sesión omite
+los permisos. Un mensaje puede dirigir esta sesión: actívalo solo si confías en todas esas sesiones. Las peticiones de
+root te siguen preguntando.
 
 ## Uso diario
 
