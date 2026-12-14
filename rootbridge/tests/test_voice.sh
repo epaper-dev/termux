@@ -1169,6 +1169,8 @@ rm -rf "$PIPER"
 # ... or when you ask for it
 gs --codex no --piper yes
 check "setup-guest --piper yes, mit Articulino: Piper"      "0 1" "$SRC_RC $(count "$ILOG" "^python3 -m venv $PIPER$")"
+gs --codex no --piper maybe
+check "setup-guest --piper maybe: abgelehnt"               1 "$SRC_RC"
 # ... a Piper that is there gets the voice of the language
 gs --codex no --language en
 check "setup-guest, Piper da, --language en: lädt die Stimme" "0 1" "$SRC_RC $(count "$ILOG" 'piper.download_voices .* en_US-lessac-medium$')"

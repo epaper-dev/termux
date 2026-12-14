@@ -73,6 +73,7 @@ done
 case "$VOICE_ON" in yes|no) ;; *) die "--voice: erlaubt ist yes oder no" ;; esac
 SPEAK_ON="${SPEAK_ON:-$VOICE_ON}"
 case "$SPEAK_ON" in yes|no) ;; *) die "--speak: erlaubt ist yes oder no" ;; esac
+case "$PIPER_ON" in yes|no) ;; *) die "--piper: erlaubt ist yes oder no" ;; esac
 case "$LANGUAGE" in de) ;; en) PIPER_VOICE_NAME=en_US-lessac-medium ;; *) die "--language: erlaubt ist de oder en" ;; esac
 
 TMPDIR_SETUP="$(mktemp -d)"
@@ -113,7 +114,7 @@ if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
     # Articulino and Piper go into a venv; the python3 of Ubuntu and Debian makes one only with python3-venv. Tried for
     # real: Debian's python3 has the ensurepip module, but without the package its venv fails ("ensurepip is not available")
     if { ! articulino_ready \
-            || { [ ! -x "$PIPER_DIR/bin/piper" ] && { [ -e "$NEVER_RECORD" ] || [ "$VOICE_ON" != yes ]; }; }; } \
+            || { [ ! -x "$PIPER_DIR/bin/piper" ] && { [ -e "$NEVER_RECORD" ] || [ "$VOICE_ON" != yes ] || [ "$PIPER_ON" = yes ]; }; }; } \
             && ! python3 -m venv "$TMPDIR_SETUP/venv-probe" >/dev/null 2>&1; then
         pkgs="$pkgs python3-venv"
     fi
