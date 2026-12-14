@@ -8,7 +8,9 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
 * **Piper only when Articulino cannot read.** `setup-guest.sh` installs Articulino first and Piper only when Articulino
   is missing (a failed download), without the microphone (`--no-voice`) or when you said "nie" to recording your voice (then with the next `bash install.sh --setup`, which the answer names); until the recording, which the first start
   of Claude Code asks for, nothing is read. `install.sh` no longer counts Piper as part of a complete guest once the voice can be recorded, and
-  `speak.py` reads with Articulino without Piper. A Piper that is there stays. Tests: `tests/test_voice.sh`, `tests/test_speak.py`.
+  `speak.py` reads with Articulino without Piper. A Piper that is there stays and gets the voice of the chosen language;
+  `bash install.sh --piper` adds it beside Articulino. After a restore that brought "nie" back, the guest is set up
+  again, so Piper is there at once. A first sentence without audio no longer drops the whole answer. Tests: `tests/test_voice.sh`, `tests/test_speak.py`.
 * **No ShellCheck in the guest any more.** `setup-guest.sh` no longer installs `shellcheck`, and `install.sh` no longer
   counts it as part of a complete guest; the scripts are checked in the CI. An installed one stays.
 * **The package upgrade runs in the background, after the tool.** `rootbridge` starts `rootbridge-apt` in a tmux session of
@@ -29,7 +31,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   Code, stored as `CROSS_SESSION`): the guest's `~/.claude/settings.json` gets `crossSessionInbound: "accept"` and
   `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the
   approval that Claude Code asks for while a session bypasses permissions. `--no-cross-session` takes both out again
-  while they still are exactly these. Test: `tests/test_cross_session.sh`
+  while they still are exactly these, and so does `uninstall.sh`. Test: `tests/test_cross_session.sh`
 * **A headset that is plugged in is found within seconds** (before: up to a minute, one root call per try). The root
   lookup of `keyreader.py` now waits for the device itself and ends with its reader. Test: `tests/test_sidekey.py`
 * **OpenCode 2.** `setup-guest.sh` installs OpenCode 2 (`opencode.ai/v2/install`) and replaces an OpenCode 1 with it;

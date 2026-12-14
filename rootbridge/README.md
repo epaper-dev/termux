@@ -436,7 +436,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   **In your own voice:** `setup-guest.sh` also installs Articulino (`/opt/articulino`, about 230 MB); record your voice in the guest
   with `rootbridge-speak --record` (speak calmly for about 10 s). From then on a small server (`speak-server.py`, about 500 MB while it
   runs, it ends after 30 minutes without a text) reads with your voice; the first text after its start takes about 9 s longer; sending a prompt therefore starts it in the background (and keeps a running one), so it is ready when the answer comes. Without
-  a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`) or when you said "nie" to the recording
+  a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`), when you said "nie" to the recording or with `bash install.sh --piper`
   (one already there stays; after "nie" it comes with the next `bash install.sh --setup`, which the answer names); until
   the recording nothing is read. When the recording is missing (after a new installation, say), the start of
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
@@ -539,7 +539,7 @@ out for `-p`, `--version` and `--help`.
 | Login hook (19 tests: response shapes, URL rules, modes) | — |
 | Installers: staging root, idempotence, v1 migration, uninstall | — |
 | OpenCode as a third tool: guest installer, `REVIEWERS`, `rootbridge-update`, session and status, `install.sh --opencode` / `--reviewers`; OpenCode as the reviewer and both together (stub `opencode`) | `opencode run` and `/connect` on a device; the permissions of the review agent in a real session |
-| Codex next to Claude Code: install options and the stored choice, update steps with stamps and lock, tmux windows, `codex-login` / `codex-off` / `status`, the pre-commit review loop (stub `node`) | `codex-login` and the **Codex** widget on a device; `claude plugin update`, `codex update` and `onFailure: "block"` after a crash of the hook; `bwrap` on other devices |
+| Codex next to Claude Code: install options and the stored choice, update steps with stamps and lock, tmux windows, `codex-login` / `codex-off` / `status`, the pre-commit review loop (stub `codex`) | `codex-login` and the **Codex** widget on a device; `claude plugin update`, `codex update` and `onFailure: "block"` after a crash of the hook; `bwrap` on other devices |
 | Voice and side key: install options and the stored choice, `default.pa` (ours, yours, update with backup), `rootbridge voice`, the guest settings and key binding without overwriting yours, `sox` and Piper only with Claude Code, reading aloud (switch, stopping a real process, widgets, hooks; `tests/test_speak.py` with stubs for `piper` / `play`, the Articulino server and `articulino_onnx`), uninstall (stubs for `pulseaudio` / `pactl` / `su` / `pkg`) | the microphone with real hardware, Piper's and Articulino's sound on the speaker, the download of Articulino, `pm grant` with real root (Magisk prompt), `sidekey-ptt` on the real key, Android's microphone permission after a new installation of Termux |
 
 Confirmed on a device (Hisense A9, 2026-11-04): installer, colours and theme, apt upgrade, `claude update`, the

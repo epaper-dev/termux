@@ -107,6 +107,14 @@ ginstall "$S5" --cross-session no
 check "Gast danach: entfernt und als aus gemerkt"          'off - -' "$(gval "$S5" CROSS_SESSION) $(cross "$S5")"
 
 # without Claude Code: nothing written, nothing stored
+S5="$T/stage5"
+ginstall "$S5" --cross-session yes
+ginstall "$S5" --uninstall
+check "Gast Deinstallation: beide Werte wieder raus"       '0 - -' "$GRC $(cross "$S5")"
+ginstall "$S5" --cross-session yes
+setkey "$S5" crossSessionInbound '"ask"'
+ginstall "$S5" --uninstall
+check "Gast Deinstallation: ein geänderter Wert bleibt"    '"ask" -' "$(cross "$S5")"
 S4="$T/stage4"
 ginstall "$S4" --claude no --cross-session yes
 check "Gast ohne Claude Code: nichts"                      '0 - - -' "$GRC $(gval "$S4" CROSS_SESSION) $(cross "$S4")"

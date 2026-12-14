@@ -764,6 +764,14 @@ rm -rf "${GROOT:?}/opt/piper"
 rm -f "$H/.config/termux-rootbridge/config"
 ROOTBRIDGE_GUEST_HOME=/root irun --setup
 check "Gast mit Articulino, ohne Piper: setup-guest.sh läuft nicht" 0 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup --piper
+check "Gast mit Articulino, ohne Piper, --piper: setup-guest.sh läuft mit --piper yes" 1 "$(grep 'setup-guest.sh' "$ILOG" | grep -c -- '--piper yes')"
+mkdir -p "$GROOT/opt/piper/bin"; printf '#!/bin/bash\n' > "$GROOT/opt/piper/bin/piper"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup --language en
+check "Gast mit Piper ohne englische Stimme, --language en: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+rm -rf "${GROOT:?}/opt/piper"
 mkdir -p "$GROOT/root/.local/share/rootbridge"; : > "$GROOT/root/.local/share/rootbridge/voice-never"
 rm -f "$H/.config/termux-rootbridge/config"
 ROOTBRIDGE_GUEST_HOME=/root irun --setup

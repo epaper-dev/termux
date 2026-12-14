@@ -440,8 +440,7 @@ def launch(parts, first=0, end=None, replace=None):
         return None
     for what, path in (("Piper", PIPER_PYTHON), ("die Stimme", VOICE)):
         if not articulino_installed() and not os.path.exists(path):   # Piper only stands in for Articulino
-            if (os.path.exists(os.path.join(ARTICULINO, "bin", "python3")) and os.path.isdir(os.path.join(ARTICULINO, "model"))
-                    and os.path.exists(SERVER) and not os.path.exists(VOICE_SAMPLE) and not os.path.exists(NEVER_RECORD)):
+            if articulino_there() and not os.path.exists(VOICE_SAMPLE) and not os.path.exists(NEVER_RECORD):
                 error = "Deine Stimme für Articulino fehlt noch: rootbridge-speak --record"
             else:
                 error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
@@ -511,10 +510,15 @@ def connect():
         return None
 
 
-def articulino_installed():
-    """Articulino, its model, your voice and the server script are there."""
+def articulino_there():
+    """Articulino, its model and the server script are there."""
     return (os.path.exists(os.path.join(ARTICULINO, "bin", "python3")) and os.path.isdir(os.path.join(ARTICULINO, "model"))
-            and os.path.exists(VOICE_SAMPLE) and os.path.exists(SERVER))
+            and os.path.exists(SERVER))
+
+
+def articulino_installed():
+    """articulino_there() and your voice."""
+    return articulino_there() and os.path.exists(VOICE_SAMPLE)
 
 
 def warm_server():
@@ -855,14 +859,16 @@ def run(ticket, mark):
             if conn:
                 audio = articulino(conn, parts[first])
                 if not audio:
-                    log("Articulino lieferte kein Audio (siehe oben), es liest Piper")
+                    log("Articulino lieferte kein Audio (siehe oben)")
             if not audio:
-                if not os.path.exists(PIPER_PYTHON):   # setup-guest.sh installs Piper only while Articulino cannot read
-                    log("Articulino las nicht, und Piper ist nicht installiert (bash install.sh --setup in Termux)")
-                    return
-                engine, rate = "piper", sample_rate()
-                worker = subprocess.Popen([PIPER_PYTHON, "-I", os.path.abspath(__file__), PIPER_WORKER_ARG, VOICE],
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+                if os.path.exists(PIPER_PYTHON):
+                    engine, rate = "piper", sample_rate()
+                    worker = subprocess.Popen([PIPER_PYTHON, "-I", os.path.abspath(__file__), PIPER_WORKER_ARG, VOICE],
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+                else:   # setup-guest.sh installs Piper only while Articulino cannot read, or when you ask for it
+                    log("Piper ist nicht installiert (bash install.sh --piper in Termux)")
+                    if not conn:   # nothing to read with; with its server, Articulino goes on with the next sentences
+                        return
             items = queue.Queue(maxsize=2)
             threading.Thread(target=produce, args=(items, parts, first, end, audio, worker, mark), daemon=True).start()
             played = play_parts(items, parts, rate, err, env, engine)

@@ -11,7 +11,7 @@
 #                   [--opencode | --no-opencode] [--opencode-update 6h|<N>h|daily|always|off | --no-opencode-update]
 #                   [--reviewers codex|opencode|codex,opencode] [--effort-auto effort-router|off | --no-effort-auto]
 #                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
-#                   [--voice | --no-voice] [--speak | --no-speak] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
+#                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
 #                   [--device ID|none] [--distro ubuntu|debian]
 #
@@ -90,6 +90,7 @@
 #   Claude's answers (without code, tables and URLs) one after another and pauses while you speak (`ptt start`, /voice), the
 #   voice commands ("Welche Sprachbefehle gibt es"), `rootbridge voice speak on|off|toggle|stop` and the widgets "Vorlesen"
 #   (on/off) and "Stopp" in ~/.shortcuts/tasks. Stored as SPEAK; a config from before it follows VOICE.
+# --piper: install Piper beside Articulino, for when Articulino does not read (the message then names it).
 # --sidekey / --no-sidekey: the side key of the Hisense A9 as push to talk (hold = record, release = stop): installs sidekey-ptt,
 #   which keeps a root `cat` on /dev/input/event2 running, and starts it with the session. Off by default, stored as SIDEKEY.
 #   Set the long press of the E-Ink app to "Nothing". A bridge until the E-Ink app does it itself.
@@ -176,6 +177,7 @@ USE_CROSS_SESSION=no; USE_CROSS_SESSION_SET=0   # messages of your other session
 USE_CLAUDE=yes; USE_CLAUDE_SET=0; USE_CODEX=yes; USE_CODEX_SET=0   # which tools: yes | no
 USE_VOICE=yes; USE_VOICE_SET=0; USE_SIDEKEY=no; USE_SIDEKEY_SET=0   # voice dictation / side key as push to talk
 USE_SPEAK=yes; USE_SPEAK_SET=0     # reading Claude's answers aloud
+WANT_PIPER=no                     # --piper: Piper beside Articulino
 LANGUAGE=""; LANGUAGE_SET=0        # de | en: Claude Code's language, the texts in CLAUDE.md, the voice that reads aloud
 USE_HOMEKEY=no; USE_HOMEKEY_SET=0; USE_HEADSET=no; USE_HEADSET_SET=0   # long press on Home / on the headset key as push to talk
 HOMEKEY_OFF_OPT=0   # --no-home-key given: the assistant role is taken back in any case
@@ -251,6 +253,7 @@ while [ $# -gt 0 ]; do
             LANGUAGE="$2"; LANGUAGE_SET=1; shift ;;
         --speak) USE_SPEAK=yes; USE_SPEAK_SET=1 ;;
         --no-speak) USE_SPEAK=no; USE_SPEAK_SET=1 ;;
+        --piper) WANT_PIPER=yes ;;
         --sidekey) USE_SIDEKEY=yes; USE_SIDEKEY_SET=1 ;;
         --no-sidekey) USE_SIDEKEY=no; USE_SIDEKEY_SET=1 ;;
         --home-key) USE_HOMEKEY=yes; USE_HOMEKEY_SET=1 ;;
@@ -727,7 +730,7 @@ if [ "$USE_CLAUDE" = yes ] && [ "$(perf_get FIT_SPEAK)" != yes ] && [ -n "$(perf
     [ "$(perf_get FIT_SPEAK)" = tight ] || speak_default=no
 fi
 if [ "$USE_CLAUDE" = yes ]; then
-    ask_key USE_SPEAK USE_SPEAK_SET SPEAK "$speak_default" "Vorlesen: Claudes Antworten vorlesen lassen (Piper, auf Wunsch mit deiner eigenen Stimme)?"
+    ask_key USE_SPEAK USE_SPEAK_SET SPEAK "$speak_default" "Vorlesen: Claudes Antworten vorlesen lassen (auf Wunsch mit deiner eigenen Stimme)?"
     ask_key USE_VOICE USE_VOICE_SET VOICE yes "Spracheingabe: Claude Code per Mikrofon diktieren (/voice, Push to Talk)?"
 fi
 # reading aloud undecided (a config from before it, no terminal): as voice dictation, which it was part of
@@ -1403,8 +1406,9 @@ if [ "$DO_GUEST" = 1 ]; then
             # tried again with the next installation
             [ -s "$GROOT/opt/articulino/model/int8/voice.onnx" ] || return 1
             # Piper reads only without a microphone or when you said "nie" to recording your voice (setup-guest.sh
-            # installs it only then)
-            if [ "$VOICE_ON" != yes ] || [ -e "$GROOT$h/.local/share/rootbridge/voice-never" ]; then
+            # installs it only then, or with --piper); a Piper that is there needs the voice of this language too
+            if [ "$VOICE_ON" != yes ] || [ "$WANT_PIPER" = yes ] || [ -e "$GROOT/opt/piper/bin/piper" ] \
+                    || [ -e "$GROOT$h/.local/share/rootbridge/voice-never" ]; then
                 [ -e "$GROOT/opt/piper/bin/piper" ] || return 1
                 local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
                 [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
@@ -1416,13 +1420,17 @@ if [ "$DO_GUEST" = 1 ]; then
         fi
         return 0
     }
-    if [ "$DO_SETUP" = 1 ] && ! guest_ready; then
-        say "  Gast: Voraussetzungen und Werkzeuge einrichten (Claude Code: $USE_CLAUDE, Codex: $USE_CODEX, OpenCode: $USE_OPENCODE)"
-        proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/setup-guest.sh \
-            --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" \
-            || die "Die Einrichtung im Gast ist fehlgeschlagen. Erneut starten: bash install.sh"
-        SETUP_DID=1
-    fi
+    set_up_guest() {
+        if [ "$DO_SETUP" = 1 ] && ! guest_ready; then
+            say "  Gast: Voraussetzungen und Werkzeuge einrichten (Claude Code: $USE_CLAUDE, Codex: $USE_CODEX, OpenCode: $USE_OPENCODE)"
+            proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/setup-guest.sh \
+                --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" \
+                --piper "$WANT_PIPER" \
+                || die "Die Einrichtung im Gast ist fehlgeschlagen. Erneut starten: bash install.sh"
+            SETUP_DID=1
+        fi
+    }
+    set_up_guest
     GUEST_ARGS=(--src /var/tmp/termux-rootbridge-install --autonomous "$AUTONOMOUS" --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" --codex-bypass "$USE_BYPASS" --guidelines "$USE_GUIDE")
     if [ -n "$REVIEWERS" ]; then GUEST_ARGS+=(--reviewers "$REVIEWERS"); fi
     GUEST_ARGS+=(--effort-auto "$EFFORT_AUTO" --cross-session "$USE_CROSS_SESSION")
@@ -1540,6 +1548,7 @@ if [ "$DO_GUEST" = 1 ]; then
             done
             say "  Codex-Sandbox: bleibt an (aus der Sicherung)"
         fi
+        set_up_guest   # again: a restored "nie" to recording your voice needs Piper
     fi
     proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/install-guest.sh "${GUEST_ARGS[@]}"
     rm -rf "$STAGE"

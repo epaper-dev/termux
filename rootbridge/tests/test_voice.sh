@@ -1166,6 +1166,13 @@ check "setup-guest mit Articulino, ohne nie: kein Piper"   "0 1 0 nein" "$SRC_RC
 gs --codex no --voice no --speak yes
 check "setup-guest nur Vorlesen, mit Articulino: Piper"    "0 1" "$SRC_RC $(count "$ILOG" "^python3 -m venv $PIPER$")"
 rm -rf "$PIPER"
+# ... or when you ask for it
+gs --codex no --piper yes
+check "setup-guest --piper yes, mit Articulino: Piper"      "0 1" "$SRC_RC $(count "$ILOG" "^python3 -m venv $PIPER$")"
+# ... a Piper that is there gets the voice of the language
+gs --codex no --language en
+check "setup-guest, Piper da, --language en: lädt die Stimme" "0 1" "$SRC_RC $(count "$ILOG" 'piper.download_voices .* en_US-lessac-medium$')"
+rm -rf "$PIPER"
 # ... but Articulino fails: Piper reads
 rm -rf "$ART"
 gs --codex no

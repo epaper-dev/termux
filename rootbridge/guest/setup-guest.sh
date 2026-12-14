@@ -21,9 +21,11 @@
 # Idempotent: with everything in place it changes nothing and does not touch the network.
 #
 #   setup-guest.sh [--claude yes|no] [--codex yes|no] [--voice yes|no] [--speak yes|no]       (all default to yes)
+#                  [--piper yes|no]                                                            (default no)
 #                  [--opencode yes|no]                                                         (default no)
 #     --voice: sox with the PulseAudio plugin (apt-get), which Claude Code's /voice records through; only with Claude Code
 #     --speak: reading aloud (default: as --voice): sox (it plays), Articulino (step 4) and Piper (step 5)
+#     --piper: Piper also where Articulino reads
 #     --language de|en: the Piper voice (de_DE-kerstin-medium or en_US-lessac-medium; default de)
 #
 #   CLAUDE_INSTALL_URL        installer script of Claude Code (default https://claude.ai/install.sh)
@@ -47,7 +49,7 @@ ARTICULINO_DIR="${ARTICULINO_DIR:-/opt/articulino}"
 ARTICULINO_REPO=eigenhand/Articulino-DE-EN-Realtime-Stream-TTS-ONNX
 ARTICULINO_REV=a760ce8d513534111c7679751869fa4c45ef0e54   # 2026-10-15; a new one: check its SHA256SUMS and listen first
 NEVER_RECORD="$HOME_DIR/.local/share/rootbridge/voice-never"   # "nie" to recording your voice for Articulino
-CLAUDE_ON=yes; CODEX_ON=yes; OPENCODE_ON=no; VOICE_ON=yes; SPEAK_ON=""; LANGUAGE=de
+CLAUDE_ON=yes; CODEX_ON=yes; OPENCODE_ON=no; VOICE_ON=yes; SPEAK_ON=""; PIPER_ON=no; LANGUAGE=de
 
 say() { printf '%s\n' "$*"; }
 die() { echo "setup-guest.sh: $*" >&2; exit 1; }
@@ -59,6 +61,7 @@ while [ $# -gt 0 ]; do
         --opencode) [ $# -ge 2 ] || die "--opencode braucht yes oder no"; OPENCODE_ON="$2"; shift 2 ;;
         --voice)  [ $# -ge 2 ] || die "--voice braucht yes oder no";  VOICE_ON="$2";  shift 2 ;;
         --speak)  [ $# -ge 2 ] || die "--speak braucht yes oder no";  SPEAK_ON="$2";  shift 2 ;;
+        --piper)  [ $# -ge 2 ] || die "--piper braucht yes oder no";  PIPER_ON="$2";  shift 2 ;;
         --language) [ $# -ge 2 ] || die "--language braucht de oder en"; LANGUAGE="$2"; shift 2 ;;
         *) echo "setup-guest.sh: unbekannte Option: $1" >&2; exit 2 ;;
     esac
@@ -224,10 +227,11 @@ snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], allo
 fi
 
 # ------------------------------------------------------------------ 5. Piper (speech output while Articulino cannot read)
-# Only needed when Articulino is missing (a failed download), without a microphone (--voice no: no voice can be recorded)
-# or when you never want to record your voice. Until the recording (the first start of Claude Code asks for it) nothing is
-# read. A Piper that is there stays.
-if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ] && articulino_ready && [ "$VOICE_ON" = yes ] && ! [ -e "$NEVER_RECORD" ]; then
+# Only needed when Articulino is missing (a failed download), without a microphone (--voice no: no voice can be recorded),
+# when you never want to record your voice, or when you ask for it (--piper yes). Until the recording (the first start of
+# Claude Code asks for it) nothing is read. A Piper that is there stays and gets the voice of this language.
+if [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ] && articulino_ready && [ "$VOICE_ON" = yes ] && [ "$PIPER_ON" = no ] \
+        && ! [ -e "$NEVER_RECORD" ] && ! [ -x "$PIPER_DIR/bin/piper" ]; then
     say "== Gast: Piper wird nicht gebraucht (Articulino liest, sobald deine Stimme aufgenommen ist)"
 elif [ "$CLAUDE_ON" = yes ] && [ "$SPEAK_ON" = yes ]; then
     say "== Gast: Piper (Vorlesen ohne Articulino oder ohne deine Stimme)"

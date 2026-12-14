@@ -518,9 +518,15 @@ if [ "$UNINSTALL" = 1 ]; then
             grep -q '[^[:space:]]' "$ROOT$HOME_DIR/$gf" || rm -f "$ROOT$HOME_DIR/$gf"
         fi
     done
+    # what CROSS_SESSION set goes again (a value you changed stays): the config that says so is removed below
+    if [ "$CROSS_OLD" = on ]; then
+        settings_queue crossSessionInbound '"accept"' remove
+        settings_queue isolatePeerMachines false remove
+        settings_apply
+    fi
     rm -f "$ROOT$CONF"
     strip_block "$ROOT$HOME_DIR/.bashrc"
-    say "Fertig. ($ROOT$HOME_DIR/.claude/settings.json bleibt unverändert.)"
+    say "Fertig. (Deine Einstellungen in $ROOT$HOME_DIR/.claude/settings.json bleiben.)"
     exit 0
 fi
 

@@ -559,6 +559,13 @@ class TestPlayer(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: self.logged("Piper ist nicht installiert")))
         self.assertIsNone(self.out_file("play.in"))
 
+    def test_without_piper_articulino_goes_on_after_a_first_sentence_without_audio(self):
+        env = self.articulino()
+        self.run_speak(["Eins. Zwei. Drei."], STUB_SERVER_MUTE="Eins",
+                       RB_SPEAK_PIPER_PYTHON=os.path.join(self.tmp.name, "kein-piper"), **env)
+        self.assertTrue(self.wait_for(lambda: self.out_file("play.in") == "PCM:Zwei.PCM:Drei."), self.out_file("play.in"))
+        self.assertTrue(self.logged("bash install.sh --piper"))
+
     def test_piper_reads_when_the_server_sends_no_audio(self):
         env = self.articulino()
         self.run_speak(["Hallo."], STUB_SERVER_SILENT="1", **env)
