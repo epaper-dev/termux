@@ -48,7 +48,7 @@ dinst() {
     printf '%s' "$answers" | env HOME="$H" PREFIX="$P" PATH="$T/stubs:$PATH" ROOTBRIDGE_ALLOW_GUEST=1 BRIDGE_DIR="$H/.rootbridge" \
         ROOTBRIDGE_FORCE_INTERACTIVE="${TTY-1}" STUB_LOG="$LOG" RB_BACKUP_DIR="$T/backup" RB_STORAGE_CHECK="$T/storage" \
         bash "$INSTALL" --no-deps-check --no-migrate --no-boot --no-extra-keys --no-colors --autonomous no \
-        --claude --no-codex --no-opencode --no-effort-auto --phantom-killer-on --language de --no-voice --no-speak --remote-name x "$@" > "$T/install.log" 2>&1
+        --claude --no-codex --no-opencode --no-effort-auto --no-cross-session --phantom-killer-on --language de --no-voice --no-speak --remote-name x "$@" > "$T/install.log" 2>&1
     IRC=$?
 }
 cget() { sed -n "s/^$1=//p" "$H/.config/termux-rootbridge/config" | tail -n 1; }
@@ -109,6 +109,8 @@ check "Wechsel: Installer läuft"                    0 "$IRC"
 check "Wechsel: Sitzungen beendet, Sicherung des alten Gasts" "1 1" "$(calls '^rootbridge stop') $(calls "^rootbridge backup $T/backup-ubuntu$")"
 check "Wechsel: Debian schon da, keine zweite Installation; zurück in den neuen Gast" "0 1" \
       "$(calls 'proot-distro install') $(calls "^rootbridge restore $T/backup-ubuntu guest=$ROOTFS/debian/rootfs$")"
+check "Umstellen: nach der Wiederherstellung noch einmal einrichten, falls etwas fehlt" "2 ja" \
+      "$(calls 'setup-guest.sh') $( [ "$(grep -n 'setup-guest.sh' "$LOG" | tail -n 1 | cut -d: -f1)" -gt "$(line_of 'rootbridge restore')" ] && echo ja || echo nein)"
 check "Wechsel: Sicherung vor der Wiederherstellung" ja \
       "$(b="$(line_of 'rootbridge backup')"; r="$(line_of 'rootbridge restore')"
          [ -n "$b" ] && [ -n "$r" ] && [ "$b" -lt "$r" ] && echo ja || echo nein)"

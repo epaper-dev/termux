@@ -3,7 +3,8 @@
 
 Reads text aloud through PulseAudio in Termux, the same way the microphone of /voice comes in: in your own voice with
 Articulino (speak-server.py keeps it loaded) when setup-guest.sh installed it and you recorded the voice (--record), else
-with Piper (a local neural voice, de_DE-kerstin-medium); Piper also reads when the server does not come up. Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
+with Piper (a local neural voice, de_DE-kerstin-medium); Piper also reads when the server does not come up, if it is
+installed (setup-guest.sh installs it only when Articulino is missing or you said "nie" to the recording). Claude's answers are read by the Stop hook, its short notes between tool calls ("Ich baue jetzt ...") by
 the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
@@ -407,7 +408,7 @@ def text_parts(text):
 
 def start(text):
     """Read text in a detached process after what is being read now (the hook and the caller do not wait).
-    Returns an error message when Piper or the voice is missing, else None."""
+    Returns an error message when neither Articulino with your voice nor Piper with its voice is there, else None."""
     return launch(text_parts(text))
 
 
@@ -438,8 +439,11 @@ def launch(parts, first=0, end=None, replace=None):
     if first >= end:
         return None
     for what, path in (("Piper", PIPER_PYTHON), ("die Stimme", VOICE)):
-        if not os.path.exists(path):
-            error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
+        if not articulino_installed() and not os.path.exists(path):   # Piper only stands in for Articulino
+            if articulino_there() and not os.path.exists(VOICE_SAMPLE) and not os.path.exists(NEVER_RECORD):
+                error = "Deine Stimme für Articulino fehlt noch: rootbridge-speak --record"
+            else:
+                error = "%s fehlt: %s (bash install.sh --setup in Termux)" % (what, path)
             log(error)
             return error
     # The player reads when no older ticket of a live player is left; a stop after the start changes speak-stopped
@@ -506,10 +510,15 @@ def connect():
         return None
 
 
-def articulino_installed():
-    """Articulino, its model, your voice and the server script are there."""
+def articulino_there():
+    """Articulino, its model and the server script are there."""
     return (os.path.exists(os.path.join(ARTICULINO, "bin", "python3")) and os.path.isdir(os.path.join(ARTICULINO, "model"))
-            and os.path.exists(VOICE_SAMPLE) and os.path.exists(SERVER))
+            and os.path.exists(SERVER))
+
+
+def articulino_installed():
+    """articulino_there() and your voice."""
+    return articulino_there() and os.path.exists(VOICE_SAMPLE)
 
 
 def warm_server():
@@ -850,11 +859,16 @@ def run(ticket, mark):
             if conn:
                 audio = articulino(conn, parts[first])
                 if not audio:
-                    log("Articulino lieferte kein Audio (siehe oben), es liest Piper")
+                    log("Articulino lieferte kein Audio (siehe oben)")
             if not audio:
-                engine, rate = "piper", sample_rate()
-                worker = subprocess.Popen([PIPER_PYTHON, "-I", os.path.abspath(__file__), PIPER_WORKER_ARG, VOICE],
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+                if os.path.exists(PIPER_PYTHON):
+                    engine, rate = "piper", sample_rate()
+                    worker = subprocess.Popen([PIPER_PYTHON, "-I", os.path.abspath(__file__), PIPER_WORKER_ARG, VOICE],
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+                else:   # setup-guest.sh installs Piper only while Articulino cannot read, or when you ask for it
+                    log("Piper ist nicht installiert (bash install.sh --piper in Termux)")
+                    if not conn:   # nothing to read with; with its server, Articulino goes on with the next sentences
+                        return
             items = queue.Queue(maxsize=2)
             threading.Thread(target=produce, args=(items, parts, first, end, audio, worker, mark), daemon=True).start()
             played = play_parts(items, parts, rate, err, env, engine)
@@ -915,6 +929,10 @@ def record():
               file=sys.stderr)
         return 1
     os.replace(tmp, VOICE_SAMPLE)
+    try:   # an earlier "nie" no longer holds (setup-guest.sh keeps Piper for it)
+        os.remove(NEVER_RECORD)
+    except OSError:
+        pass
     print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (VOICE_SAMPLE, seconds))
     return 0
 
@@ -926,7 +944,8 @@ def offer_record():
     if (os.path.exists(VOICE_SAMPLE) or os.path.exists(NEVER_RECORD) or os.path.exists(NO_MICROPHONE)
             or not os.path.isdir(os.path.join(ARTICULINO, "model")) or not sys.stdin.isatty()):
         return 0
-    print("Articulino ist installiert, aber deine Stimme fehlt noch; bis dahin liest Piper vor.")
+    print("Articulino ist installiert, aber deine Stimme fehlt noch; bis dahin wird nichts vorgelesen"
+          + (" (außer mit Piper)." if os.path.exists(PIPER_PYTHON) else "."))
     print("Jetzt aufnehmen (etwa 10 s ruhig sprechen)? j = ja / Enter = nein, beim nächsten Start / nie: ", end="", flush=True)
     try:
         # nobody may be watching (Termux:Boot, rootbridge start --no-attach): Claude Code starts after OFFER_SECONDS
@@ -944,6 +963,8 @@ def offer_record():
         os.makedirs(os.path.dirname(NEVER_RECORD), exist_ok=True)
         open(NEVER_RECORD, "w").close()
         print("Ich frage nicht mehr. Später aufnehmen: rootbridge-speak --record")
+        if not os.path.exists(PIPER_PYTHON):
+            print("Ohne deine Stimme liest Piper vor; es kommt mit: bash install.sh --setup (in Termux)")
     elif answer in ("j", "ja", "y", "yes"):   # only an explicit yes opens the microphone
         try:
             record()

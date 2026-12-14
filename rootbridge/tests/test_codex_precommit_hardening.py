@@ -1,5 +1,5 @@
 """Tests für die Härtung des Codex-Pre-Commit-Hooks: Zeitlimits, Byte-Kappe, privates Log, bereinigte Ausgabe,
-einstellbare Werte. Nutzt den Aufbau von test_codex_precommit.py (Stub-node, Wegwerf-Repos)."""
+einstellbare Werte. Nutzt den Aufbau von test_codex_precommit.py (Stub-codex, Wegwerf-Repos)."""
 import hashlib
 import io
 import json
@@ -30,7 +30,7 @@ class Hardening(unittest.TestCase):
     write = base.HookTest.write
     hook_env = base.HookTest.hook_env
     run_hook = base.HookTest.run_hook
-    node_calls = base.HookTest.node_calls
+    codex_calls = base.HookTest.codex_calls
     state_files = base.HookTest.state_files
 
     def state_dir(self):
@@ -111,7 +111,7 @@ class Hardening(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("Zeitlimit", r.stderr)
         self.assertLess(elapsed, 15)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_the_budget_counts_from_the_start_of_the_hook_not_from_the_codex_call(self):
         # Verbrauchen git und Vorbereitung schon Zeit, bleibt für Codex weniger: Sonst überschritte die Summe das
@@ -125,7 +125,7 @@ class Hardening(unittest.TestCase):
             code = module.main()
         self.assertEqual(code, 2)
         self.assertIn("Zeitbudget", buffer.getvalue())
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_run_bytes_kills_the_process_and_raises_on_timeout(self):
         module = load_module()
@@ -214,7 +214,7 @@ class Hardening(unittest.TestCase):
                    "the cut-off of Claude Code's hook\nEOF\n)\"")
         r = self.run_hook(command=command, cwd=self.repo, reply="ALLOW: ok")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
         root = subprocess.run([base.tool("git"), "rev-parse", "--show-toplevel"], cwd=other, capture_output=True,
                               text=True, check=True).stdout.strip()
         remembered = hashlib.sha256(root.encode()).hexdigest()[:16]
@@ -301,18 +301,20 @@ class Hardening(unittest.TestCase):
             with self.subTest(effort):
                 self.run_hook(reply="BLOCK: x", CODEX_PRECOMMIT_EFFORT=effort)    # BLOCK merkt sich nichts: jede Runde ruft Codex
                 with open(self.prompt_file + ".args") as fh:
-                    self.assertEqual(fh.read().split(), ["task", "--json", "--effort", effort, "--model", "gpt-6.1-sol"])
+                    args = fh.read().split()
+                self.assertIn(f'model_reasoning_effort="{effort}"', args)
+                self.assertEqual(args[args.index("-m") + 1], "gpt-6.1-sol")
 
     def test_the_attempts_setting_limits_the_retries(self):
         r = self.run_hook(FAKE_FAIL="1", CODEX_PRECOMMIT_ATTEMPTS="1")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
         self.assertIn("1 Versuchen", r.stderr)
 
     def test_the_emergency_switch_still_works_and_is_logged_without_arguments(self):
         r = self.run_hook(command="git commit -m SECRETTOKEN-1", reply="BLOCK: no", CODEX_PRECOMMIT="off")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
         with open(os.path.join(self.state_dir(), "hook.log")) as fh:
             content = fh.read()
         self.assertIn("CODEX_PRECOMMIT=off", content)

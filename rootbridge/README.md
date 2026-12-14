@@ -72,11 +72,10 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
   check again after reinstalling one of these apps. This switch is separate from the permission to run in the background.
 * Termux packages: `tmux proot-distro python coreutils util-linux termux-api` and the Termux:API app: the dialog that asks
   you for every root request (without it every request is refused), the browser hand-off and the clipboard
-* Guest packages: `python3` (the guest's own, for the hooks), coreutils with `sha256sum`, `od`, `timeout`, `shellcheck` (for the
-  agents' shell scripts; `install.sh` installs it with `apt`)
+* Guest packages: `python3` (the guest's own, for the hooks), coreutils with `sha256sum`, `od`, `timeout`
 * Claude Code ≥ 2.1.295 (`onFailure: "block"` for hooks)
 * Codex (on by default, `--no-codex` leaves it out): `install.sh` installs it with the official installer; the Claude Code
-  plugin and the pre-commit review also need `git` and `nodejs` (≥ 18.18) in the guest, and Codex needs `bubblewrap`
+  plugin also needs `git` and `nodejs` (≥ 18.18) in the guest (the pre-commit review needs only `git`), and Codex needs `bubblewrap`
   (`bwrap`). The installer sets up these packages with `apt`.
 
 ## Install
@@ -172,7 +171,7 @@ guest cannot load one (module loading is shut). It can still listen to what Term
 practice only the reading aloud itself; Android apps such as music players do not play through it.
 
 Options: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`, `--no-widgets`, `--no-extra-keys`, `--autonomous yes|no|ask`, `--model NAME|none`, `--remote-name NAME`,
-`--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex`, `--no-codex-bypass` (`--codex-bypass` turns Codex' sandbox-less mode back on), `--no-guidelines` (the code quality blocks in the guest's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` are on by default; your own text in those files stays, `--guidelines` turns them on again; stored as `GUIDELINES`; `--claude` / `--codex` turn a tool on again, see [Codex next to Claude Code](#codex-next-to-claude-code)). The installer is idempotent, backs up what it changes, and
+`--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex`, `--cross-session` / `--no-cross-session` (see [Messages from your other sessions](#messages-from-your-other-sessions)), `--no-codex-bypass` (`--codex-bypass` turns Codex' sandbox-less mode back on), `--no-guidelines` (the code quality blocks in the guest's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` are on by default; your own text in those files stays, `--guidelines` turns them on again; stored as `GUIDELINES`; `--claude` / `--codex` turn a tool on again, see [Codex next to Claude Code](#codex-next-to-claude-code)). The installer is idempotent, backs up what it changes, and
 migrates the old v1 popup bridge if it finds one.
 
 **Widgets.** With the Termux:Widget app you get three shortcuts: **Claude** (attach to the Claude Code session), **Codex** (its own Termux window with its own tmux session `ubuntu-codex`, see
@@ -302,7 +301,11 @@ a new window.
   `onFailure: "block"`) lets Codex review every `git commit` of Claude Code. A first line `ALLOW` lets the commit through;
   `BLOCK`, or no clear answer, stops it and hands Codex's findings to Claude, which fixes them and commits again. It is a
   strict loop: after a `BLOCK` the same diff never passes, only a changed diff that Codex then approves; an approved diff is
-  remembered. It fails closed: without Codex login, plugin or `node`, or when Codex or `git` fails, the commit is blocked.
+  remembered. It fails closed: without Codex or its login, or when Codex or `git` fails, the commit is blocked.
+  Codex reviews with `codex exec` **without any tool** (no shell, patches, file access, web or MCP servers;
+  `~/.codex/config.toml` is not read), because under proot its sandbox does not keep it from writing. The change is in the
+  request: the staged and unstaged diff, new files and, as far as they fit into 600,000 characters, the changed files. A
+  larger change, a new file that cannot be shown (a link, over 1 MB) or a tool call of Codex blocks the commit.
   Emergency switch, for you only: `rootbridge codex-off` / `codex-on` (restart Claude Code), or `CODEX_PRECOMMIT=off` in the
   environment Claude Code starts with. **Until you have logged in to Codex, every commit of Claude Code is blocked.** The
   hook takes the command apart like a shell and reviews a `git commit` that is run (also after `cd`, with `git -C`,
@@ -313,15 +316,15 @@ a new window.
   (a crash, a hang, data loss, broken functionality, a swallowed error), and only when it is confident; everything else, real
   edge cases too, comes as notes after `ALLOW`. Codex's suggested fixes go to Claude with the block and are weighed when fixing. When the review starts it says "Codex prüft den Commit" aloud (not with reading aloud off): it takes a while, and the note before the commit is read only after it. The review sees the working tree as it is when the command
   starts: what the same command changes before the commit (`sed -i … && git commit -a`, a build script) is not covered.
-  Codex reviews at effort `high` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
+  Codex reviews at effort `xhigh` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
   above it, because Claude Code's own cut-off ends a hook without a verdict). Every `git` call has a time limit and a size
   cap, the log is private (0600) and rotated and holds no command arguments, and what goes to Claude is cleaned of control
   characters, capped and marked as foreign text. Per device, the environment Claude Code starts with can set
   `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5), `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) and
   `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `xhigh`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
   that effort in Codex' own model list `~/.codex/models_cache.json`, else `gpt-6.1-sol`); raise the hook timeout in the managed settings together with the budget.
-* **Data.** The diff and whatever Codex reads in the working tree go to OpenAI, under the account you logged in with.
-  Codex's sandbox restricts writing, not reading: it can read more of the guest than the repository.
+* **Data.** The diff, the changed files and the new files the commit can bring in go to OpenAI, under the account you
+  logged in with. Codex reads nothing else during the review.
 
 ## OpenCode as a third tool
 
@@ -355,6 +358,14 @@ one commit, from the managed settings (a marketplace declared inline in the sett
 Claude classifies each request and invokes one of the skills `effort-low` to `effort-max`, which sets the effort for that
 turn. It costs about 1 to 3 s and a few tokens per request; the plugin logs the turns (`~/.claude/effort-router/usage`,
 report with the skill `effort-report`). It does not pick a model: Claude Code cannot switch it per request.
+
+## Messages from your other sessions
+
+`install.sh --cross-session` (off by default; with Claude Code the installer asks once, stored as `CROSS_SESSION`,
+`--no-cross-session` turns it off again) lets your other Claude Code sessions, also on other machines, send messages to
+this one without asking: `crossSessionInbound: "accept"` and `isolatePeerMachines: false` in `~/.claude/settings.json`.
+Claude Code otherwise holds such messages for your approval while this session bypasses permissions. A message can steer
+this session, so turn it on only if you trust all of those sessions. Root requests still ask you.
 
 ## Daily use
 
@@ -425,7 +436,9 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   **In your own voice:** `setup-guest.sh` also installs Articulino (`/opt/articulino`, about 230 MB); record your voice in the guest
   with `rootbridge-speak --record` (speak calmly for about 10 s). From then on a small server (`speak-server.py`, about 500 MB while it
   runs, it ends after 30 minutes without a text) reads with your voice; the first text after its start takes about 9 s longer; sending a prompt therefore starts it in the background (and keeps a running one), so it is ready when the answer comes. Without
-  a recording, or when Articulino is missing, Piper reads. When the recording is missing (after a new installation, say), the start of
+  a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`), when you said "nie" to the recording or with `bash install.sh --piper`
+  (one already there stays; after "nie" it comes with the next `bash install.sh --setup`, which the answer names); until
+  the recording nothing is read. When the recording is missing (after a new installation, say), the start of
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes
@@ -526,7 +539,7 @@ out for `-p`, `--version` and `--help`.
 | Login hook (19 tests: response shapes, URL rules, modes) | — |
 | Installers: staging root, idempotence, v1 migration, uninstall | — |
 | OpenCode as a third tool: guest installer, `REVIEWERS`, `rootbridge-update`, session and status, `install.sh --opencode` / `--reviewers`; OpenCode as the reviewer and both together (stub `opencode`) | `opencode run` and `/connect` on a device; the permissions of the review agent in a real session |
-| Codex next to Claude Code: install options and the stored choice, update steps with stamps and lock, tmux windows, `codex-login` / `codex-off` / `status`, the pre-commit review loop (stub `node`) | `codex-login` and the **Codex** widget on a device; `claude plugin update`, `codex update` and `onFailure: "block"` after a crash of the hook; `bwrap` on other devices |
+| Codex next to Claude Code: install options and the stored choice, update steps with stamps and lock, tmux windows, `codex-login` / `codex-off` / `status`, the pre-commit review loop (stub `codex`) | `codex-login` and the **Codex** widget on a device; `claude plugin update`, `codex update` and `onFailure: "block"` after a crash of the hook; `bwrap` on other devices |
 | Voice and side key: install options and the stored choice, `default.pa` (ours, yours, update with backup), `rootbridge voice`, the guest settings and key binding without overwriting yours, `sox` and Piper only with Claude Code, reading aloud (switch, stopping a real process, widgets, hooks; `tests/test_speak.py` with stubs for `piper` / `play`, the Articulino server and `articulino_onnx`), uninstall (stubs for `pulseaudio` / `pactl` / `su` / `pkg`) | the microphone with real hardware, Piper's and Articulino's sound on the speaker, the download of Articulino, `pm grant` with real root (Magisk prompt), `sidekey-ptt` on the real key, Android's microphone permission after a new installation of Termux |
 
 Confirmed on a device (Hisense A9, 2026-11-04): installer, colours and theme, apt upgrade, `claude update`, the

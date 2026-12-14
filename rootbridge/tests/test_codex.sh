@@ -718,7 +718,7 @@ check "install.sh --codex-update bogus: Gast nicht angefasst" 0 "$(wc -c < "$ILO
 
 # Readiness checks prerequisites; the plugin cache is populated later by Claude Code itself.
 mkdir -p "$GROOT/usr/bin" "$GROOT/etc/ssl/certs" "$GROOT/root/.local/bin"
-for b in python3 curl shellcheck ssh gh; do printf '#!/bin/bash\n' > "$GROOT/usr/bin/$b"; done
+for b in python3 curl ssh gh; do printf '#!/bin/bash\n' > "$GROOT/usr/bin/$b"; done
 echo cert > "$GROOT/etc/ssl/certs/ca-certificates.crt"
 printf '#!/bin/bash\n' > "$GROOT/root/.local/bin/claude"; chmod +x "$GROOT/root/.local/bin/claude"
 rm -f "$H/.config/termux-rootbridge/config"
@@ -746,7 +746,7 @@ check "Gast ohne sox, --no-voice: setup-guest.sh läuft nicht" 0 "$(grep -c 'set
 printf '#!/bin/bash\n' > "$GROOT/usr/bin/rec"
 rm -f "$H/.config/termux-rootbridge/config"
 ROOTBRIDGE_GUEST_HOME=/root irun --setup
-check "Gast ohne Piper, Voice an: setup-guest.sh läuft"   1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+check "Gast ohne Piper und Articulino: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
 mkdir -p "$GROOT/opt/piper/bin" "$GROOT/opt/piper/voices"
 printf '#!/bin/bash\n' > "$GROOT/opt/piper/bin/piper"
 echo x > "$GROOT/opt/piper/voices/de_DE-kerstin-medium.onnx"
@@ -759,6 +759,23 @@ echo x > "$GROOT/opt/articulino/model/int8/voice.onnx"
 rm -f "$H/.config/termux-rootbridge/config"
 ROOTBRIDGE_GUEST_HOME=/root irun --setup
 check "Gast komplett: setup-guest.sh läuft nicht"          0 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+# Articulino there: Piper is not needed (also before the recording), unless you said "nie" to it
+rm -rf "${GROOT:?}/opt/piper"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup
+check "Gast mit Articulino, ohne Piper: setup-guest.sh läuft nicht" 0 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup --piper
+check "Gast mit Articulino, ohne Piper, --piper: setup-guest.sh läuft mit --piper yes" 1 "$(grep 'setup-guest.sh' "$ILOG" | grep -c -- '--piper yes')"
+mkdir -p "$GROOT/opt/piper/bin"; printf '#!/bin/bash\n' > "$GROOT/opt/piper/bin/piper"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup --language en
+check "Gast mit Piper ohne englische Stimme, --language en: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
+rm -rf "${GROOT:?}/opt/piper"
+mkdir -p "$GROOT/root/.local/share/rootbridge"; : > "$GROOT/root/.local/share/rootbridge/voice-never"
+rm -f "$H/.config/termux-rootbridge/config"
+ROOTBRIDGE_GUEST_HOME=/root irun --setup
+check "Gast mit nie zur Aufnahme, ohne Piper: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
 rm -rf "${GROOT:?}/usr/bin" "${GROOT:?}/root"
 
 # The widget "Claude Neu" is gone: ours of an earlier install is removed (with a copy), a script of the user stays.

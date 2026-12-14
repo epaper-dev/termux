@@ -10,8 +10,8 @@
 #                   [--codex-update 6h|<N>h|daily|always|off | --no-codex-update] [--codex-bypass | --no-codex-bypass]
 #                   [--opencode | --no-opencode] [--opencode-update 6h|<N>h|daily|always|off | --no-opencode-update]
 #                   [--reviewers codex|opencode|codex,opencode] [--effort-auto effort-router|off | --no-effort-auto]
-#                   [--guidelines | --no-guidelines]
-#                   [--voice | --no-voice] [--speak | --no-speak] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
+#                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
+#                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
 #                   [--device ID|none] [--distro ubuntu|debian]
 #
@@ -68,6 +68,11 @@
 #   needs Claude Code). effort-router (github.com/cfitzgerald-pd/effort-router, pinned to one commit, loaded by Claude Code
 #   as a plugin; nothing of it is copied): Claude classifies each request and raises or lowers the effort for that turn, at
 #   about 1-3 s more per request. Asked once on a terminal and stored (EFFORT_AUTO).
+# --cross-session / --no-cross-session: messages of your other Claude Code sessions, also on other machines, reach this one
+#   without asking (off by default; needs Claude Code): crossSessionInbound "accept" and isolatePeerMachines false in the
+#   guest's ~/.claude/settings.json. They can then steer this session, also while it bypasses permissions (Claude Code would
+#   otherwise hold them for your approval). Asked once on a terminal and stored (CROSS_SESSION); --no-cross-session takes
+#   both values out again while they still are exactly these.
 # --guidelines / --no-guidelines: code quality guidelines for the agents, on by default: a marked block in the guest's
 #   ~/.claude/CLAUDE.md (with Claude Code), ~/.codex/AGENTS.md (with Codex) and ~/.config/opencode/AGENTS.md (with
 #   OpenCode); your own text in those files stays and
@@ -79,11 +84,13 @@
 #   permission for Termux needs root: on a terminal the installer asks for it (the root manager prompts), otherwise run
 #   `rootbridge voice grant` once. The choice is stored in the Termux config (VOICE).
 # --speak / --no-speak: reading Claude's answers aloud, on by default (needs Claude Code), asked apart from --voice: PulseAudio
-#   in Termux and sox in the guest (it plays), Piper with the voice de_DE-kerstin-medium in the guest (/opt/piper) and
-#   Articulino for your own voice (/opt/articulino; record it in the guest: rootbridge-speak --record), a Stop hook that reads
+#   in Termux and sox in the guest (it plays), Articulino for your own voice (/opt/articulino; record it in the guest:
+#   rootbridge-speak --record; until then nothing is read) and, only when Articulino is missing, without --voice or after
+#   "nie" to the recording, Piper with the voice de_DE-kerstin-medium (/opt/piper), a Stop hook that reads
 #   Claude's answers (without code, tables and URLs) one after another and pauses while you speak (`ptt start`, /voice), the
 #   voice commands ("Welche Sprachbefehle gibt es"), `rootbridge voice speak on|off|toggle|stop` and the widgets "Vorlesen"
 #   (on/off) and "Stopp" in ~/.shortcuts/tasks. Stored as SPEAK; a config from before it follows VOICE.
+# --piper: install Piper beside Articulino, for when Articulino does not read (the message then names it).
 # --sidekey / --no-sidekey: the side key of the Hisense A9 as push to talk (hold = record, release = stop): installs sidekey-ptt,
 #   which keeps a root `cat` on /dev/input/event2 running, and starts it with the session. Off by default, stored as SIDEKEY.
 #   Set the long press of the E-Ink app to "Nothing". A bridge until the E-Ink app does it itself.
@@ -166,9 +173,11 @@ OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
 USE_OPENCODE=no; USE_OPENCODE_SET=0   # OpenCode, the third tool (off unless chosen)
 REVIEWERS=""; REVIEWERS_SET=0         # who reviews the commits of Claude Code: codex | opencode | codex,opencode
 EFFORT_AUTO=off; EFFORT_AUTO_SET=0    # the effort of each request chosen automatically: off | effort-router
+USE_CROSS_SESSION=no; USE_CROSS_SESSION_SET=0   # messages of your other sessions without asking (off unless chosen)
 USE_CLAUDE=yes; USE_CLAUDE_SET=0; USE_CODEX=yes; USE_CODEX_SET=0   # which tools: yes | no
 USE_VOICE=yes; USE_VOICE_SET=0; USE_SIDEKEY=no; USE_SIDEKEY_SET=0   # voice dictation / side key as push to talk
 USE_SPEAK=yes; USE_SPEAK_SET=0     # reading Claude's answers aloud
+WANT_PIPER=no                     # --piper: Piper beside Articulino
 LANGUAGE=""; LANGUAGE_SET=0        # de | en: Claude Code's language, the texts in CLAUDE.md, the voice that reads aloud
 USE_HOMEKEY=no; USE_HOMEKEY_SET=0; USE_HEADSET=no; USE_HEADSET_SET=0   # long press on Home / on the headset key as push to talk
 HOMEKEY_OFF_OPT=0   # --no-home-key given: the assistant role is taken back in any case
@@ -226,6 +235,8 @@ while [ $# -gt 0 ]; do
             case "$2" in effort-router|off) EFFORT_AUTO="$2" ;; *) echo "--effort-auto: ungültiger Wert '$2' (erlaubt: effort-router, off)" >&2; exit 2 ;; esac
             EFFORT_AUTO_SET=1; shift ;;
         --no-effort-auto) EFFORT_AUTO=off; EFFORT_AUTO_SET=1 ;;
+        --cross-session) USE_CROSS_SESSION=yes; USE_CROSS_SESSION_SET=1 ;;
+        --no-cross-session) USE_CROSS_SESSION=no; USE_CROSS_SESSION_SET=1 ;;
         --claude) USE_CLAUDE=yes; USE_CLAUDE_SET=1 ;;
         --no-claude) USE_CLAUDE=no; USE_CLAUDE_SET=1 ;;
         --codex) USE_CODEX=yes; USE_CODEX_SET=1 ;;
@@ -242,6 +253,7 @@ while [ $# -gt 0 ]; do
             LANGUAGE="$2"; LANGUAGE_SET=1; shift ;;
         --speak) USE_SPEAK=yes; USE_SPEAK_SET=1 ;;
         --no-speak) USE_SPEAK=no; USE_SPEAK_SET=1 ;;
+        --piper) WANT_PIPER=yes ;;
         --sidekey) USE_SIDEKEY=yes; USE_SIDEKEY_SET=1 ;;
         --no-sidekey) USE_SIDEKEY=no; USE_SIDEKEY_SET=1 ;;
         --home-key) USE_HOMEKEY=yes; USE_HOMEKEY_SET=1 ;;
@@ -407,6 +419,7 @@ AUTOSTART_DELAY=3
 # OPENCODE_UPDATE=6h    # OpenCode update at session start: same values; set with install.sh --opencode-update / --no-opencode-update
 # REVIEWERS=codex       # codex | opencode | codex,opencode: who reviews the commits of Claude Code; install.sh --reviewers
 # EFFORT_AUTO=off       # off | effort-router: the effort of each request chosen automatically; install.sh --effort-auto
+# CROSS_SESSION=off     # on | off: messages of your other Claude Code sessions (also on other machines) without asking; install.sh --cross-session / --no-cross-session
 # GUIDELINES=on         # on | off: code quality block in the guest's CLAUDE.md / AGENTS.md; set with install.sh --guidelines / --no-guidelines
 # CODEX_BYPASS=on       # on | off: Codex without its own sandbox (CODEX_ARGS in the guest config); set with install.sh --codex-bypass / --no-codex-bypass
 # VOICE=on              # on | off: voice dictation for Claude Code (PulseAudio, microphone); set with install.sh --voice / --no-voice
@@ -628,6 +641,15 @@ if [ "$USE_CLAUDE" = yes ] && [ "$EFFORT_AUTO_SET" != 1 ] && [ -z "$(cfg_get EFF
         "Effort automatisch wählen (effort-router: Claude stuft jede Anfrage selbst ein und denkt bei schweren länger, bei leichten kürzer; je Anfrage 1-3 s mehr)?"
     [ "$v" = yes ] && EFFORT_AUTO=effort-router
 fi
+# Messages of your other sessions without asking: the option, else the stored choice, else asked once (default no). Only
+# with Claude Code.
+if [ "$USE_CROSS_SESSION_SET" != 1 ] && [ "$(cfg_get CROSS_SESSION)" = on ]; then
+    USE_CROSS_SESSION=yes; say "  Nachrichten anderer Sitzungen: an (aus der Konfig; ab mit --no-cross-session)"
+fi
+if [ "$USE_CLAUDE" = yes ]; then
+    ask_key USE_CROSS_SESSION USE_CROSS_SESSION_SET CROSS_SESSION no \
+        "Nachrichten deiner anderen Claude-Code-Sitzungen, auch auf anderen Rechnern, ohne Rückfrage annehmen (sie können diese Sitzung dann steuern, auch im Bypass-Modus)?"
+fi
 # stored at the end, once the chosen tools are installed: the launchers (rootbridge attach) go by it, and a run that fails
 # half way must not switch them to a tool that is not there yet (the question then comes again)
 # Android's phantom process killer (switched later, as root): a stored choice counts, else asked once. restore: it was off
@@ -708,7 +730,7 @@ if [ "$USE_CLAUDE" = yes ] && [ "$(perf_get FIT_SPEAK)" != yes ] && [ -n "$(perf
     [ "$(perf_get FIT_SPEAK)" = tight ] || speak_default=no
 fi
 if [ "$USE_CLAUDE" = yes ]; then
-    ask_key USE_SPEAK USE_SPEAK_SET SPEAK "$speak_default" "Vorlesen: Claudes Antworten vorlesen lassen (Piper, auf Wunsch mit deiner eigenen Stimme)?"
+    ask_key USE_SPEAK USE_SPEAK_SET SPEAK "$speak_default" "Vorlesen: Claudes Antworten vorlesen lassen (auf Wunsch mit deiner eigenen Stimme)?"
     ask_key USE_VOICE USE_VOICE_SET VOICE yes "Spracheingabe: Claude Code per Mikrofon diktieren (/voice, Push to Talk)?"
 fi
 # reading aloud undecided (a config from before it, no terminal): as voice dictation, which it was part of
@@ -1356,12 +1378,11 @@ if [ "$DO_GUEST" = 1 ]; then
     STAGE="$GROOT/var/tmp/termux-rootbridge-install"
     rm -rf "$STAGE"; mkdir -p "$STAGE"
     cp -r "$REPO/guest/." "$STAGE/"
-    # Setup, part 3: python3 / curl / certificates / shellcheck and Claude Code in the guest. Looked up from outside
+    # Setup, part 3: python3 / curl / certificates and Claude Code in the guest. Looked up from outside
     # (a link that points outside the guest only counts as missing: setup-guest.sh then looks properly)
     guest_ready() {
         local h="${ROOTBRIDGE_GUEST_HOME:-/root}"
         { [ -e "$GROOT/usr/bin/python3" ] && [ -e "$GROOT/usr/bin/curl" ] && [ -s "$GROOT/etc/ssl/certs/ca-certificates.crt" ]; } || return 1
-        [ -e "$GROOT/usr/bin/shellcheck" ] || return 1      # the agents check their shell scripts with it
         [ -e "$GROOT/usr/bin/ssh" ] || return 1             # git over SSH with the keys of the backup
         [ -e "$GROOT/usr/bin/gh" ] || return 1              # GitHub CLI, its login comes with the backup
         if [ "$USE_CLAUDE" = yes ]; then
@@ -1381,29 +1402,38 @@ if [ "$DO_GUEST" = 1 ]; then
             [ -e "$GROOT/usr/bin/rec" ] || return 1      # sox: Claude Code records through it, the guest plays through it
         fi
         if [ "$SPEAK_ON" = yes ]; then
-            [ -e "$GROOT/opt/piper/bin/piper" ] || return 1   # Piper reads the answers aloud
-            local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
-            [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
-            [ -s "$GROOT/opt/piper/voices/$voice.onnx.json" ] || return 1
             # Articulino (your own voice): its model comes last, so it stands for the whole step; a failed download is
             # tried again with the next installation
             [ -s "$GROOT/opt/articulino/model/int8/voice.onnx" ] || return 1
+            # Piper reads only without a microphone or when you said "nie" to recording your voice (setup-guest.sh
+            # installs it only then, or with --piper); a Piper that is there needs the voice of this language too
+            if [ "$VOICE_ON" != yes ] || [ "$WANT_PIPER" = yes ] || [ -e "$GROOT/opt/piper/bin/piper" ] \
+                    || [ -e "$GROOT$h/.local/share/rootbridge/voice-never" ]; then
+                [ -e "$GROOT/opt/piper/bin/piper" ] || return 1
+                local voice=de_DE-kerstin-medium; [ "$LANGUAGE" = en ] && voice=en_US-lessac-medium
+                [ -s "$GROOT/opt/piper/voices/$voice.onnx" ] || return 1
+                [ -s "$GROOT/opt/piper/voices/$voice.onnx.json" ] || return 1
+            fi
         fi
         if [ "$USE_CLAUDE" = yes ] && [ "$USE_CODEX" = yes ]; then
             { [ -e "$GROOT/usr/bin/node" ] || [ -e "$GROOT/usr/bin/nodejs" ]; } || return 1
         fi
         return 0
     }
-    if [ "$DO_SETUP" = 1 ] && ! guest_ready; then
-        say "  Gast: Voraussetzungen und Werkzeuge einrichten (Claude Code: $USE_CLAUDE, Codex: $USE_CODEX, OpenCode: $USE_OPENCODE)"
-        proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/setup-guest.sh \
-            --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" \
-            || die "Die Einrichtung im Gast ist fehlgeschlagen. Erneut starten: bash install.sh"
-        SETUP_DID=1
-    fi
+    set_up_guest() {
+        if [ "$DO_SETUP" = 1 ] && ! guest_ready; then
+            say "  Gast: Voraussetzungen und Werkzeuge einrichten (Claude Code: $USE_CLAUDE, Codex: $USE_CODEX, OpenCode: $USE_OPENCODE)"
+            proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/setup-guest.sh \
+                --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" \
+                --piper "$WANT_PIPER" \
+                || die "Die Einrichtung im Gast ist fehlgeschlagen. Erneut starten: bash install.sh"
+            SETUP_DID=1
+        fi
+    }
+    set_up_guest
     GUEST_ARGS=(--src /var/tmp/termux-rootbridge-install --autonomous "$AUTONOMOUS" --claude "$USE_CLAUDE" --codex "$USE_CODEX" --opencode "$USE_OPENCODE" --voice "$VOICE_ON" --speak "$SPEAK_ON" --language "$LANGUAGE" --codex-bypass "$USE_BYPASS" --guidelines "$USE_GUIDE")
     if [ -n "$REVIEWERS" ]; then GUEST_ARGS+=(--reviewers "$REVIEWERS"); fi
-    GUEST_ARGS+=(--effort-auto "$EFFORT_AUTO")
+    GUEST_ARGS+=(--effort-auto "$EFFORT_AUTO" --cross-session "$USE_CROSS_SESSION")
     if [ -n "$REMOTE_NAME" ]; then GUEST_ARGS+=(--remote-name "$REMOTE_NAME"); fi
     if [ "$LANGUAGE_SET" = 1 ]; then GUEST_ARGS+=(--set-language); fi   # chosen in this run: Claude Code's setting follows
     if [ "$MODEL_SET" = 1 ]; then GUEST_ARGS+=(--model "$MODEL"); fi
@@ -1419,7 +1449,7 @@ if [ "$DO_GUEST" = 1 ]; then
         key="${line%%=*}"; val="${line#*=}"
         val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
         case "$key" in
-            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|EFFORT_AUTO|SPEAK_SHORT)
+            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|EFFORT_AUTO|CROSS_SESSION|SPEAK_SHORT)
                 [[ "$val" =~ ^[A-Za-z0-9_.:@,+-]*$ ]] ;;
             *)
                 probe="$(mktemp "$STAGE_DIR/probe.XXXXXX")"   # in the private folder, not in TMPDIR
@@ -1518,6 +1548,7 @@ if [ "$DO_GUEST" = 1 ]; then
             done
             say "  Codex-Sandbox: bleibt an (aus der Sicherung)"
         fi
+        set_up_guest   # again: a restored "nie" to recording your voice needs Piper
     fi
     proot-distro login "$DISTRO" -- bash /var/tmp/termux-rootbridge-install/install-guest.sh "${GUEST_ARGS[@]}"
     rm -rf "$STAGE"
@@ -1604,7 +1635,7 @@ if [ "$LANGUAGE_SET" = 1 ]; then
     cfg_set LANGUAGE "$LANGUAGE" "Sprache: $LANGUAGE"
 fi
 if [ "$DO_GUEST" = 1 ] && [ "$SPEAK_ON" = yes ] && [ "$LANGUAGE" = en ] && [ -n "${GROOT:-}" ] \
-        && ! [ -s "$GROOT/opt/piper/voices/en_US-lessac-medium.onnx" ]; then
+        && [ -e "$GROOT/opt/piper/bin/piper" ] && ! [ -s "$GROOT/opt/piper/voices/en_US-lessac-medium.onnx" ]; then
     say "Hinweis: die englische Piper-Stimme fehlt im Gast (Piper liest bis dahin deutsch). Laden mit:  bash install.sh"
 fi
 # the choice of the tools, now that they are installed (see the questions)
@@ -1622,6 +1653,9 @@ if [ "$REVIEWERS_SET" = 1 ]; then
 fi
 if [ "$EFFORT_AUTO_SET" = 1 ]; then
     cfg_set EFFORT_AUTO "$EFFORT_AUTO" "Effort-Wahl: $EFFORT_AUTO"
+fi
+if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
+    cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
 # start the daemon with the new code: without it nothing reads aloud and no root request gets through until the next session
@@ -1683,7 +1717,7 @@ if [ "$USE_CODEX" = yes ] && [ "$USE_BYPASS" = yes ]; then
     say "Codex läuft ohne eigene Sandbox (unter proot scheitert sie; aus mit --no-codex-bypass). Android-Root bekommt es nur, wenn du die Rückfrage in Termux bestätigst."
 fi
 if [ "$SPEAK_ON" = yes ]; then
-    say "Vorlesen: Claudes Antworten liest Piper vor, mit deiner eigenen Stimme nach 'rootbridge-speak --record' im Gast; aus/an mit dem Widget 'Vorlesen' oder 'rootbridge voice speak off|on', sofort still mit 'Stopp'; beim Sprechen (ptt, /voice) pausiert es. Sprachbefehle: 'Welche Sprachbefehle gibt es'."
+    say "Vorlesen: Claudes Antworten liest Articulino mit deiner Stimme vor, sobald sie aufgenommen ist ('rootbridge-speak --record' im Gast, der erste Start fragt danach; Piper nur ohne Articulino oder Mikrofon); aus/an mit dem Widget 'Vorlesen' oder 'rootbridge voice speak off|on', sofort still mit 'Stopp'; beim Sprechen (ptt, /voice) pausiert es. Sprachbefehle: 'Welche Sprachbefehle gibt es'."
 fi
 if [ "$VOICE_ON" = yes ]; then
     say "Sprache: /voice in Claude Code (Alt+K; ptt folgt dem Modus hold oder tap); 'ptt start' / 'ptt stop' bedienen die Taste für dich (rootbridge voice status prüft das Mikrofon)."

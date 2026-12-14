@@ -1,20 +1,21 @@
 """Tests for guest/claude/codex-precommit-review.py, the PreToolUse hook that lets Codex review every `git commit`.
 
-The Codex plugin is faked: a stub `node` prints the reply the test wants, so nothing leaves the machine. Real git
+Codex is faked: a stub `codex` writes the reply the test wants, so nothing leaves the machine. Real git
 repositories (in a temp dir, with HOME pointing there) are used for the diffs. What is pinned down:
 
   * only a `git commit` that is RUN is reviewed (text in quotes or heredocs is not), and CODEX_PRECOMMIT=off (the
     user's emergency switch) skips the review
   * the strict loop: ALLOW lets the commit through and remembers the diff; BLOCK blocks with Codex's findings and
     remembers NOTHING, so the same commit is blocked again until the diff changed and Codex says ALLOW
-  * fail closed: no node / no plugin / a crashing or empty Codex blocks the commit (exit 2), and so does a git that
+  * fail closed: no codex / a crashing or empty Codex blocks the commit (exit 2), and so does a git that
     fails or cannot be run; a binary change is reviewed, not skipped
-  * files that only a `git add` in the same command brings in (they are in no diff) are reviewed too, and Codex is
-    told which they are
+  * files that only a `git add` in the same command brings in (they are in no diff) are reviewed too
+  * Codex reviews without any tool, with the change in the request; a tool call, or a part that cannot be shown, blocks
 """
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,13 +35,17 @@ def tool(name):
     return path
 
 
-FAKE_NODE = """#!/bin/bash
-# stub node: logs the call, answers with $FAKE_REPLY like codex-companion's `task --json`
-echo "node $1 $2" >> "$FAKE_LOG"
-printf '%s' "${@: -1}" > "${FAKE_PROMPT:-/dev/null}"
-printf '%s\n' "${@:2:$(($# - 2))}" > "${FAKE_PROMPT:-/dev/null}.args"
+FAKE_CODEX = """#!/bin/bash
+# stub codex: logs the call, keeps the request (stdin) and the arguments, answers with $FAKE_REPLY like `codex exec`
+# (into the file of --output-last-message); $FAKE_ITEM: its events also hold an item of that kind
+echo "codex $1" >> "$FAKE_LOG"
+IFS= read -r -d '' request
+printf '%s' "$request" > "${FAKE_PROMPT:-/dev/null}"
+printf '%s\n' "$@" > "${FAKE_PROMPT:-/dev/null}.args"
 [ -z "${FAKE_FAIL:-}" ] || { echo "boom" >&2; exit 1; }
-PYTHON_BIN -I -c 'import json, os; print(json.dumps({"rawOutput": os.environ.get("FAKE_REPLY", "")}))'
+while [ $# -gt 1 ]; do [ "$1" = --output-last-message ] && answer="$2"; shift; done
+printf '%s' "${FAKE_REPLY:-}" > "$answer"
+printf '{"type":"item.completed","item":{"type":"%s"}}\n' agent_message ${FAKE_ITEM:-}
 """
 
 
@@ -75,21 +80,18 @@ class HookTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = os.path.join(self.tmp, "home")
         self.bin = os.path.join(self.tmp, "bin")
-        self.log = os.path.join(self.tmp, "node.log")
+        self.log = os.path.join(self.tmp, "codex.log")
         self.prompt_file = os.path.join(self.tmp, "prompt.txt")
         os.makedirs(self.bin)
-        plugin = os.path.join(self.home, ".claude/plugins/cache/openai-codex/codex/1.0.6/scripts")
-        os.makedirs(plugin)
-        open(os.path.join(plugin, "codex-companion.mjs"), "w").close()
-        with open(os.path.join(self.bin, "node"), "w") as fh:
-            fh.write(FAKE_NODE.replace("PYTHON_BIN", sys.executable))
-        os.chmod(os.path.join(self.bin, "node"), 0o755)
+        with open(os.path.join(self.bin, "codex"), "w") as fh:
+            fh.write(FAKE_CODEX)
+        os.chmod(os.path.join(self.bin, "codex"), 0o755)
         with open(os.path.join(self.bin, "opencode"), "w") as fh:
             fh.write(FAKE_OPENCODE.replace("PYTHON_BIN", sys.executable))
         os.chmod(os.path.join(self.bin, "opencode"), 0o755)
         self.oc_log = os.path.join(self.tmp, "opencode.log")
         self.conf = os.path.join(self.tmp, "termux-rootbridge.conf")
-        # PATH of the hook: the stub node plus git and which, nothing else
+        # PATH of the hook: the stub codex plus git and which, nothing else
         self.bare = os.path.join(self.tmp, "bare")
         os.makedirs(self.bare)
         for name in ("git", "which"):
@@ -108,10 +110,10 @@ class HookTest(unittest.TestCase):
             fh.write(content)
         subprocess.run([tool("git"), "add", name], cwd=repo, check=True)
 
-    def hook_env(self, reply="ALLOW: ok", with_node=True, path=None, **extra):
+    def hook_env(self, reply="ALLOW: ok", with_codex=True, path=None, **extra):
         env = {
             "HOME": self.home,
-            "PATH": path or (self.bin + os.pathsep if with_node else "") + self.bare,
+            "PATH": path or (self.bin + os.pathsep if with_codex else "") + self.bare,
             "FAKE_LOG": self.log,
             "FAKE_PROMPT": self.prompt_file,
             "FAKE_REPLY": reply,
@@ -121,13 +123,13 @@ class HookTest(unittest.TestCase):
         env.update(extra)
         return env
 
-    def run_hook(self, command="git commit -m x", cwd=None, reply="ALLOW: ok", with_node=True, path=None, **extra):
-        env = self.hook_env(reply, with_node, path, **extra)
+    def run_hook(self, command="git commit -m x", cwd=None, reply="ALLOW: ok", with_codex=True, path=None, **extra):
+        env = self.hook_env(reply, with_codex, path, **extra)
         data = {"tool_input": {"command": command}, "cwd": cwd or self.repo}
         return subprocess.run([sys.executable, "-I", SCRIPT], input=json.dumps(data), env=env,
                               capture_output=True, text=True, timeout=120)
 
-    def node_calls(self):
+    def codex_calls(self):
         try:
             with open(self.log) as fh:
                 return len(fh.read().splitlines())
@@ -183,17 +185,17 @@ class HookTest(unittest.TestCase):
     def test_a_missing_speak_py_never_fails_the_review(self):
         r = self.run_hook(CODEX_PRECOMMIT_SPEAK=os.path.join(self.tmp, "gibt-es-nicht.py"), RB_SPEAK_DIR=self.tmp)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
 
     def test_other_commands_are_not_reviewed(self):
         r = self.run_hook(command="ls -la")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_emergency_switch_skips_the_review(self):
         r = self.run_hook(reply="BLOCK: no", CODEX_PRECOMMIT="off")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_nothing_to_review_without_a_diff(self):
         empty = os.path.join(self.tmp, "empty")
@@ -201,14 +203,14 @@ class HookTest(unittest.TestCase):
         subprocess.run([tool("git"), "init", "-q"], cwd=empty, check=True)
         r = self.run_hook(cwd=empty)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_not_a_git_repository_is_left_alone(self):
         plain = os.path.join(self.tmp, "plain")
         os.makedirs(plain)
         r = self.run_hook(cwd=plain)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_git_C_and_cd_find_the_repository(self):
         elsewhere = os.path.join(self.tmp, "elsewhere")
@@ -234,13 +236,13 @@ class HookTest(unittest.TestCase):
                 r = self.run_hook(command=command, cwd=cwd, reply="ALLOW: wrong repository")
                 self.assertEqual(r.returncode, 2)
                 self.assertIn("Shell-Kontext", r.stderr)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
         self.assertEqual(self.state_files(), [])
 
     def test_grouping_without_a_commit_does_not_block(self):
         r = self.run_hook(command='(echo "git commit"); pwd')
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_text_that_only_mentions_a_commit_is_not_reviewed(self):
         for command in (
@@ -252,7 +254,7 @@ class HookTest(unittest.TestCase):
         ):
             r = self.run_hook(command=command, reply="BLOCK: must not be asked")
             self.assertEqual(r.returncode, 0, command)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_a_commit_after_a_heredoc_is_still_reviewed(self):
         r = self.run_hook(command="cat > f <<'EOF'\nhello\nEOF\ngit commit -m x", reply="BLOCK: bad")
@@ -261,7 +263,7 @@ class HookTest(unittest.TestCase):
     def test_an_unparsable_command_falls_back_to_the_text_search(self):
         r = self.run_hook(command='git commit -m "unbalanced', reply="BLOCK: bad")
         self.assertEqual(r.returncode, 2)                  # better one review too many than a commit without
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
         r = self.run_hook(command='echo "unbalanced commit', reply="BLOCK: bad")
         self.assertEqual(r.returncode, 0)                  # no git commit in the text: nothing to review
 
@@ -300,7 +302,7 @@ class HookTest(unittest.TestCase):
         subprocess.run([tool("git"), "add", "blob.bin"], cwd=self.repo, check=True)
         r = self.run_hook(reply="BLOCK: bad")             # a binary diff is not UTF-8: it used to end as "skipped"
         self.assertEqual(r.returncode, 2)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
 
     def test_other_binary_content_is_another_diff(self):
         blob = os.path.join(self.repo, "blob.bin")
@@ -322,11 +324,11 @@ class HookTest(unittest.TestCase):
         r = self.run_hook()
         self.assertEqual(r.returncode, 2)
         self.assertIn("fehlgeschlagen", r.stderr)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
         self.assertEqual(self.state_files(), [])
 
     def test_a_git_that_cannot_be_run_blocks(self):
-        r = self.run_hook(path=self.bin)                    # node, but no git on the PATH
+        r = self.run_hook(path=self.bin)                    # codex, but no git on the PATH
         self.assertEqual(r.returncode, 2)
         self.assertIn("erforderlich", r.stderr)
 
@@ -334,7 +336,7 @@ class HookTest(unittest.TestCase):
         repo = self.fresh_repo()
         r = self.run_hook(command="git add n.py && git commit -m x", cwd=repo, reply="BLOCK: bad")
         self.assertEqual(r.returncode, 2)                   # in no diff, but the commit would contain it
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
         self.assertIn("n.py", self.prompt())
         self.assertIn("untracked", self.prompt())
         self.assertIn("<compact_output_contract>", self.prompt())
@@ -343,7 +345,7 @@ class HookTest(unittest.TestCase):
         repo = self.fresh_repo()
         r = self.run_hook(command="git commit -m x", cwd=repo, reply="BLOCK: must not be asked")
         self.assertEqual(r.returncode, 0)                    # nothing staged, nothing to commit: nothing to review
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_a_changed_untracked_file_is_reviewed_again(self):
         repo = self.fresh_repo()
@@ -354,11 +356,29 @@ class HookTest(unittest.TestCase):
             fh.write("y = 2\n")
         self.assertEqual(self.run_hook(command=command, cwd=repo, reply="BLOCK: changed").returncode, 2)
 
+    def test_codex_gets_the_change_in_the_request_and_no_tool(self):
+        self.write(self.repo, "b.py", "def f():\n    return 1\n")
+        self.run_hook()
+        text = self.prompt()
+        self.assertIn("do not run git", text)
+        self.assertIn("+    return 1", text)                                  # the diff
+        self.assertIn("--- changed file, as it is now: b.py", text)          # and the file
+        mark = re.search(r"^=== ([0-9a-f]{16})$", text, re.M).group(1)
+        self.assertEqual(text.splitlines().count("=== " + mark), 2)          # the change between two marks
+        with open(self.prompt_file + ".args") as fh:
+            args = fh.read().splitlines()
+        disabled = {args[i + 1] for i, arg in enumerate(args) if arg == "--disable"}
+        self.assertLessEqual({"shell_tool", "unified_exec", "code_mode_host", "view_image"}, disabled)
+        for arg in ("--ignore-user-config", 'web_search="disabled"', 'approval_policy="never"'):
+            self.assertIn(arg, args)
+
     def test_the_review_runs_with_xhigh_and_sol(self):
         # Standard: xhigh mit gpt-6.1-sol (beides immer mitgegeben, nicht aus ~/.codex/config.toml).
         self.assertEqual(self.run_hook(reply="BLOCK: bad").returncode, 2)
         with open(self.prompt_file + ".args") as fh:
-            self.assertEqual(fh.read().split(), ["task", "--json", "--effort", "xhigh", "--model", "gpt-6.1-sol"])
+            args = fh.read().split()
+        self.assertIn('model_reasoning_effort="xhigh"', args)
+        self.assertEqual(args[args.index("-m") + 1], "gpt-6.1-sol")
 
     def test_no_untracked_list_when_there_are_none(self):
         self.assertEqual(self.run_hook(command="git add -A && git commit -m x", reply="BLOCK: bad").returncode, 2)
@@ -368,11 +388,11 @@ class HookTest(unittest.TestCase):
     def test_allow_lets_the_commit_through_and_is_remembered(self):
         r = self.run_hook(reply="ALLOW: fine")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
         self.assertEqual(len(self.state_files()), 1)
         r = self.run_hook(reply="BLOCK: would be new")      # the same diff: no second review
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 1)
+        self.assertEqual(self.codex_calls(), 1)
 
     def test_block_stops_the_commit_and_remembers_nothing(self):
         r = self.run_hook(reply="BLOCK: bug\n- [high] a.py:1 - wrong")
@@ -384,7 +404,7 @@ class HookTest(unittest.TestCase):
         for _ in range(3):
             r = self.run_hook(reply="BLOCK: still wrong")
             self.assertEqual(r.returncode, 2)
-        self.assertEqual(self.node_calls(), 3)               # reviewed every time, never waved through
+        self.assertEqual(self.codex_calls(), 3)               # reviewed every time, never waved through
         self.assertEqual(self.state_files(), [])
 
     def test_fixing_the_diff_leads_to_a_new_review_and_through(self):
@@ -392,7 +412,7 @@ class HookTest(unittest.TestCase):
         self.write(self.repo, "a.py", "x = 2\n")             # Claude's fix: a new diff
         r = self.run_hook(reply="ALLOW: fixed")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(self.node_calls(), 2)
+        self.assertEqual(self.codex_calls(), 2)
 
     def test_an_unclear_reply_blocks(self):
         r = self.run_hook(reply="Looks fine to me")
@@ -411,21 +431,42 @@ class HookTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
     # ------------------------------------------------------------------ fail closed
-    def test_no_node_blocks(self):
-        r = self.run_hook(with_node=False)
+    def test_no_codex_blocks(self):
+        r = self.run_hook(with_codex=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn("erforderlich", r.stderr)
 
-    def test_no_plugin_blocks(self):
-        shutil.rmtree(os.path.join(self.home, ".claude", "plugins"))
+    def test_a_tool_call_of_codex_blocks(self):
+        r = self.run_hook(FAKE_ITEM="command_execution")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("command_execution", r.stderr)
+        self.assertEqual(self.state_files(), [])
+
+    def test_a_new_file_that_cannot_be_shown_blocks(self):
+        os.symlink("/etc/hostname", os.path.join(self.repo, "link"))
+        r = self.run_hook(command="git add -A && git commit -m x")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("link lässt sich nicht zeigen", r.stderr)
+        self.assertEqual(self.codex_calls(), 0)
+
+    def test_a_change_too_large_for_codex_blocks(self):
+        self.write(self.repo, "big.txt", "x" * 700_000 + "\n")
         r = self.run_hook()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("erforderlich", r.stderr)
+        self.assertIn("zu groß", r.stderr)
+        self.assertEqual(self.codex_calls(), 0)
+
+    def test_a_changed_file_without_room_is_named(self):
+        hook = load_hook()
+        with mock.patch.object(hook, "MAX_CODEX_CHARS", 60):
+            change, reason = hook.inline_change(self.repo, [b"", b""], [], ["a.py"])
+        self.assertIsNone(reason)
+        self.assertIn("not shown for lack of room, review these through the diffs: a.py", change)
 
     def test_a_crashing_codex_blocks_after_two_attempts(self):
         r = self.run_hook(FAKE_FAIL="1")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual(self.node_calls(), 2)
+        self.assertEqual(self.codex_calls(), 2)
         self.assertEqual(self.state_files(), [])
 
     def test_an_empty_reply_blocks(self):
@@ -449,7 +490,7 @@ class HookTest(unittest.TestCase):
         self.reviewers("opencode")
         r = self.run_hook(FAKE_OC_REPLY="ALLOW: fine\n- [note] a.py:1 - small")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
         [call] = self.opencode_calls()
         with open(self.oc_log + ".snapshot") as fh:
             snap = json.load(fh)
@@ -549,7 +590,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("[OpenCode]", r.stderr)
         self.assertIn("[Codex]", r.stderr)
-        self.assertEqual((self.node_calls(), len(self.opencode_calls())), (1, 1))
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 1))
         self.assertEqual(self.state_files(), [])
         r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="ALLOW: fine")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -575,13 +616,13 @@ class HookTest(unittest.TestCase):
         r = self.run_hook()
         self.assertEqual(r.returncode, 2)
         self.assertIn("REVIEWERS", r.stderr)
-        self.assertEqual(self.node_calls(), 0)
+        self.assertEqual(self.codex_calls(), 0)
 
     def test_without_reviewers_in_the_config_codex_reviews(self):
         with open(self.conf, "w") as fh:
             fh.write("WORKDIR=/root/work\n")
         self.assertEqual(self.run_hook().returncode, 0)
-        self.assertEqual((self.node_calls(), self.opencode_calls()), (1, []))
+        self.assertEqual((self.codex_calls(), self.opencode_calls()), (1, []))
 
     def test_another_choice_of_reviewers_reviews_the_same_state_again(self):
         self.reviewers("codex")
@@ -589,7 +630,7 @@ class HookTest(unittest.TestCase):
         self.reviewers("codex,opencode")
         r = self.run_hook(FAKE_OC_REPLY="BLOCK: no\n- [high] a.py:1 - x")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual((self.node_calls(), len(self.opencode_calls())), (2, 1))
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (2, 1))
 
     def test_binary_content_is_left_out_of_the_diffs(self):
         diff = (b"diff --git a/x b/x\nGIT binary patch\nliteral 3\nKcmZQzWMT#Y01f~L\n\n"
@@ -700,16 +741,6 @@ class DetectionTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.find(command)
 
-    def test_plugin_versions_are_compared_as_numbers(self):
-        with tempfile.TemporaryDirectory() as home:
-            for version in ("1.0.2", "1.0.9", "1.0.10"):
-                d = os.path.join(home, ".claude/plugins/cache/openai-codex/codex", version, "scripts")
-                os.makedirs(d)
-                open(os.path.join(d, "codex-companion.mjs"), "w").close()
-            with mock.patch.dict(os.environ, {"HOME": home}):
-                self.assertTrue(self.hook.find_companion().endswith("/1.0.10/scripts/codex-companion.mjs"))
-            with mock.patch.dict(os.environ, {"HOME": os.path.join(home, "keiner")}):
-                self.assertIsNone(self.hook.find_companion())
 
 
 if __name__ == "__main__":

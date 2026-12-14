@@ -541,6 +541,31 @@ class TestPlayer(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Der [[kəmˈɪt]]."))
         self.assertTrue(self.wait_for(lambda: "Articulino startete nicht" in self.read_log()))
 
+    def test_articulino_reads_without_piper(self):
+        env = self.articulino()
+        self.run_speak(["Hallo."], RB_SPEAK_PIPER_PYTHON=os.path.join(self.tmp.name, "kein-piper"), **env)
+        self.assertTrue(self.wait_for(lambda: self.out_file("play.in") == "PCM:Hallo."))
+        self.assertNotIn("Piper fehlt", self.read_log())
+
+    def test_without_piper_and_your_voice_the_command_line_asks_for_the_recording(self):
+        r = self.run_speak(["Hallo."], RB_SPEAK_PIPER_PYTHON=os.path.join(self.tmp.name, "kein-piper"),
+                           **self.articulino(voice=False))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("rootbridge-speak --record".encode(), r.stderr)
+
+    def test_without_piper_a_failing_server_is_logged(self):
+        env = self.articulino()
+        self.run_speak(["Hallo."], STUB_SERVER_FAIL="1", RB_SPEAK_PIPER_PYTHON=os.path.join(self.tmp.name, "kein-piper"), **env)
+        self.assertTrue(self.wait_for(lambda: self.logged("Piper ist nicht installiert")))
+        self.assertIsNone(self.out_file("play.in"))
+
+    def test_without_piper_articulino_goes_on_after_a_first_sentence_without_audio(self):
+        env = self.articulino()
+        self.run_speak(["Eins. Zwei. Drei."], STUB_SERVER_MUTE="Eins",
+                       RB_SPEAK_PIPER_PYTHON=os.path.join(self.tmp.name, "kein-piper"), **env)
+        self.assertTrue(self.wait_for(lambda: self.out_file("play.in") == "PCM:Zwei.PCM:Drei."), self.out_file("play.in"))
+        self.assertTrue(self.logged("bash install.sh --piper"))
+
     def test_piper_reads_when_the_server_sends_no_audio(self):
         env = self.articulino()
         self.run_speak(["Hallo."], STUB_SERVER_SILENT="1", **env)
@@ -596,6 +621,15 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.getsize(env["RB_SPEAK_VOICE_SAMPLE"]) > 24000 * 2 * 5)
 
+    def test_a_recording_ends_an_earlier_nie(self):
+        env = self.articulino(voice=False)
+        never = os.path.join(os.path.dirname(env["RB_SPEAK_VOICE_SAMPLE"]), "voice-never")
+        open(never, "w").close()
+        rec = self.stub("rec", STUB_REC.split("\n", 1)[1])
+        r = self.run_speak(["--record"], RB_SPEAK_REC=rec, STUB_SECONDS="6", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(never))
+
     def test_record_too_short_keeps_the_old_voice(self):
         env = self.articulino()
         with open(env["RB_SPEAK_VOICE_SAMPLE"], "w") as fh:
@@ -639,6 +673,12 @@ class TestPlayer(unittest.TestCase):
         rc, out, env = self.offer("j")
         self.assertEqual(out, "")
         self.assertFalse(os.path.exists(env["RB_SPEAK_VOICE_SAMPLE"]))
+
+    def test_offer_nie_without_piper_names_the_setup(self):
+        self.piper = os.path.join(self.tmp.name, "kein-piper")
+        rc, out, env = self.offer("nie")
+        self.assertEqual(rc, 0)
+        self.assertIn("bash install.sh --setup", out)
 
     def test_offer_without_an_answer_lets_claude_start(self):
         rc, out, env = self.offer(None)

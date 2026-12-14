@@ -6,7 +6,7 @@
 #                    [--theme NAME] [--model NAME|none] [--apt-upgrade 6h|<N>h|daily|always|off]
 #                    [--claude yes|no] [--codex yes|no] [--codex-bypass yes|no] [--guidelines yes|no] [--voice yes|no]
 #                    [--opencode yes|no] [--reviewers codex|opencode|codex,opencode] [--effort-auto effort-router|off]
-#                    [--claude-update M] [--codex-update M] [--opencode-update M] [--uninstall]
+#                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--uninstall]
 #
 #   --claude yes|no   Claude Code is part of the installation (default yes). no = Codex only: no Claude Code
 #                     settings, hooks, managed settings or claude() wrapper (an existing value in the config stays
@@ -33,6 +33,12 @@
 #                     declared in the managed settings (an inline marketplace; nothing of it is copied). Claude classifies
 #                     each request and invokes one of its effort-* skills. Stored as EFFORT_AUTO; without the option the
 #                     stored value stays.
+#   --cross-session yes|no  messages of your other Claude Code sessions, also on other machines (default no; with Claude
+#                     Code): yes sets crossSessionInbound="accept" (delivered without asking, also while this session
+#                     bypasses permissions, where Claude Code would hold them for your approval) and
+#                     isolatePeerMachines=false in ~/.claude/settings.json; when it was on before, only where they are
+#                     missing (a value you changed stays). no after yes takes both out again, but only while they still
+#                     are exactly these. Stored as CROSS_SESSION; without the option the stored value stays.
 #   --codex-update M  CODEX_UPDATE in /etc/termux-rootbridge.conf: `codex update` at the
 #                     start of a session (rootbridge-update). Same values and rules as --claude-update.
 #   --opencode-update M  OPENCODE_UPDATE: the update of OpenCode 2 at the start of a session, the same way.
@@ -89,7 +95,7 @@ APT_MODE=""; APT_MODE_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
-OPENCODE_ON=""; REVIEWERS=""; EFFORT_AUTO=""
+OPENCODE_ON=""; REVIEWERS=""; EFFORT_AUTO=""; CROSS_ON=""
 CLAUDE_ON=""; CODEX_ON=""; VOICE_ON=yes; SPEAK_ON=""; BYPASS_ON=""; GUIDE_ON=""
 LANGUAGE=""; LANGUAGE_SET=0   # de | en: Claude Code's "language", the texts in CLAUDE.md, the voice that reads aloud
 UNINSTALL=0
@@ -128,6 +134,9 @@ while [ $# -gt 0 ]; do
         --effort-auto)
             [ $# -ge 2 ] || { echo "--effort-auto braucht effort-router oder off" >&2; exit 2; }
             EFFORT_AUTO="$2"; shift 2 ;;
+        --cross-session)
+            [ $# -ge 2 ] || { echo "--cross-session braucht yes oder no" >&2; exit 2; }
+            CROSS_ON="$2"; shift 2 ;;
         --claude)
             [ $# -ge 2 ] || { echo "--claude braucht yes oder no" >&2; exit 2; }
             CLAUDE_ON="$2"; shift 2 ;;
@@ -200,7 +209,8 @@ case "$AUTONOMOUS" in
     yes|no|ask) ;;
     *) echo "--autonomous: ungültiger Wert '$AUTONOMOUS' (erlaubt: yes, no, ask)" >&2; exit 2 ;;
 esac
-for pair in "claude:$CLAUDE_ON" "codex:$CODEX_ON" "opencode:$OPENCODE_ON" "codex-bypass:$BYPASS_ON" "guidelines:$GUIDE_ON" "voice:$VOICE_ON" "speak:$SPEAK_ON"; do
+for pair in "claude:$CLAUDE_ON" "codex:$CODEX_ON" "opencode:$OPENCODE_ON" "codex-bypass:$BYPASS_ON" "guidelines:$GUIDE_ON" "voice:$VOICE_ON" "speak:$SPEAK_ON" \
+            "cross-session:$CROSS_ON"; do
     case "${pair#*:}" in
         ""|yes|no) ;;
         *) echo "--${pair%%:*}: ungültiger Wert '${pair#*:}' (erlaubt: yes, no)" >&2; exit 2 ;;
@@ -242,6 +252,10 @@ REVIEW_BY=""
 # the automatic effort: the option, else the stored EFFORT_AUTO, else off
 [ -n "$EFFORT_AUTO" ] || EFFORT_AUTO="$(stored EFFORT_AUTO)"
 [ "$EFFORT_AUTO" = effort-router ] || EFFORT_AUTO=off
+# messages of your other sessions: the option, else the stored CROSS_SESSION, else no. CROSS_OLD: what an earlier install
+# stored, so the settings below know whether the values in settings.json came from it
+CROSS_OLD="$(stored CROSS_SESSION)"
+if [ -z "$CROSS_ON" ]; then if [ "$CROSS_OLD" = on ]; then CROSS_ON=yes; else CROSS_ON=no; fi; fi
 case ",${REVIEWERS:-codex}," in *,codex,*) [ "$CODEX_ON" = no ] || REVIEW_BY=codex ;; esac
 case ",${REVIEWERS:-codex}," in *,opencode,*) [ "$OPENCODE_ON" = no ] || REVIEW_BY="${REVIEW_BY:+$REVIEW_BY,}opencode" ;; esac
 if [ -z "$REVIEW_BY" ]; then
@@ -362,9 +376,10 @@ PY
 # installation does not leave intermediate versions behind).
 #   <key>   may be a dotted path (permissions.defaultMode)
 #   missing an existing value stays (a default, not a decision); without it the value is always written
+#   remove  the key goes, but only while it holds exactly this value (a value you changed stays)
 # All other keys stay; nothing is written (and nothing backed up) if everything is already there;
 # a file that is not valid JSON is left alone with a warning.
-SETTINGS_Q=()
+SETTINGS_Q=(); SETTINGS_BROKEN=""   # BROKEN: settings.json could not be read, so nothing in it changed
 settings_queue() { SETTINGS_Q+=("$1" "$2" "${3:-}"); }
 settings_apply() {
     [ "${#SETTINGS_Q[@]}" -gt 0 ] || return 0
@@ -388,8 +403,18 @@ if not isinstance(cur, dict):
 changed = False
 for key, raw, mode in entries:
     value = json.loads(raw)
-    node = cur
     parts = key.split(".")
+    if mode == "remove":   # only exactly this value goes (of the same type: false is not 0); no parent is made
+        node = cur
+        for part in parts[:-1]:
+            node = node.get(part) if isinstance(node, dict) else None
+        last = parts[-1]
+        if isinstance(node, dict) and last in node and type(node[last]) is type(value) and node[last] == value:
+            del node[last]
+            changed = True
+            print("DEL\t%s\t%s\t%s" % (key, raw, mode))
+        continue
+    node = cur
     ok = True
     for part in parts[:-1]:
         node = node.setdefault(part, {})
@@ -417,14 +442,15 @@ PY
     case "$rc" in
         0) commit_file "$s.new.$$" "$s" ;;
         4) ;;
-        3) rm -f "$msgs"
-           say "  Hinweis: ~/.claude/settings.json ist kein gültiges JSON-Objekt - nicht gesetzt:$keys"
+        3) rm -f "$msgs"; SETTINGS_BROKEN=1
+           say "  Hinweis: ~/.claude/settings.json ist kein gültiges JSON-Objekt - nicht geändert:$keys"
            return 0 ;;
         *) rm -f "$s.new.$$" "$msgs"; echo "settings_apply: Fehler ($rc)" >&2; return 1 ;;
     esac
     while IFS=$'\t' read -r kind key raw mode; do
         case "$kind" in
             SET)  say "  ~/.claude/settings.json: $key=$raw" ;;
+            DEL)  say "  ~/.claude/settings.json: $key entfernt" ;;
             KEEP) if [ "$mode" = missing ]; then
                       say "  ~/.claude/settings.json: $key ist bereits belegt - bleibt unverändert"
                   else
@@ -492,9 +518,15 @@ if [ "$UNINSTALL" = 1 ]; then
             grep -q '[^[:space:]]' "$ROOT$HOME_DIR/$gf" || rm -f "$ROOT$HOME_DIR/$gf"
         fi
     done
+    # what CROSS_SESSION set goes again (a value you changed stays): the config that says so is removed below
+    if [ "$CROSS_OLD" = on ]; then
+        settings_queue crossSessionInbound '"accept"' remove
+        settings_queue isolatePeerMachines false remove
+        settings_apply
+    fi
     rm -f "$ROOT$CONF"
     strip_block "$ROOT$HOME_DIR/.bashrc"
-    say "Fertig. ($ROOT$HOME_DIR/.claude/settings.json bleibt unverändert.)"
+    say "Fertig. (Deine Einstellungen in $ROOT$HOME_DIR/.claude/settings.json bleiben.)"
     exit 0
 fi
 
@@ -877,6 +909,21 @@ if [ -n "$REMOTE_NAME" ] && [ "$CLAUDE_ON" = yes ]; then
     settings_queue remoteControlAtStartup true missing
 fi
 
+# Messages of your other Claude Code sessions, also on other machines (--cross-session, only with Claude Code): delivered
+# without asking, also while this session bypasses permissions (Claude Code would hold those for your approval). Switched
+# on in this run, both values are written; on before, only where they are missing (a value you changed stays). Switched
+# off after on, they go again, but only while they are still exactly ours.
+if [ "$CLAUDE_ON" = yes ]; then
+    if [ "$CROSS_ON" = yes ]; then
+        cross_mode=""; [ "$CROSS_OLD" != on ] || cross_mode=missing
+        settings_queue crossSessionInbound '"accept"' "$cross_mode"
+        settings_queue isolatePeerMachines false "$cross_mode"
+    elif [ "$CROSS_OLD" = on ]; then
+        settings_queue crossSessionInbound '"accept"' remove
+        settings_queue isolatePeerMachines false remove
+    fi
+fi
+
 # model: "opusplan" (Opus plans, Sonnet works) unless you already have one; --model always writes
 if [ "$MODEL" != none ] && [ "$CLAUDE_ON" = yes ]; then
     if [ "$MODEL_SET" = 1 ]; then
@@ -922,6 +969,12 @@ if [ "$THEME_SET" = 1 ] && [ "$CLAUDE_ON" = yes ]; then
     fi
 fi
 settings_apply
+# CROSS_SESSION: on or off, only with Claude Code, and only once settings.json could be changed: else the next run would
+# take a value that is still there for one you set yourself
+if [ "$CLAUDE_ON" = yes ] && [ -z "$SETTINGS_BROKEN" ] && [ "$CROSS_OLD" != "$(onoff "$CROSS_ON")" ]; then
+    grep -q '^CROSS_SESSION=' "$ROOT$CONF" || printf 'CROSS_SESSION=\n' >> "$ROOT$CONF"
+    conf_set CROSS_SESSION "$(onoff "$CROSS_ON")" "CROSS_SESSION=$(onoff "$CROSS_ON")"
+fi
 
 # ~/.claude/keybindings.json: meta+k starts and stops the recording (Chat context). The file is created if it is missing; in an
 # existing one the binding is added only if nothing is bound to voice:pushToTalk yet and meta+k is free. A file that is not
