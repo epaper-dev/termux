@@ -1356,12 +1356,11 @@ if [ "$DO_GUEST" = 1 ]; then
     STAGE="$GROOT/var/tmp/termux-rootbridge-install"
     rm -rf "$STAGE"; mkdir -p "$STAGE"
     cp -r "$REPO/guest/." "$STAGE/"
-    # Setup, part 3: python3 / curl / certificates / shellcheck and Claude Code in the guest. Looked up from outside
+    # Setup, part 3: python3 / curl / certificates and Claude Code in the guest. Looked up from outside
     # (a link that points outside the guest only counts as missing: setup-guest.sh then looks properly)
     guest_ready() {
         local h="${ROOTBRIDGE_GUEST_HOME:-/root}"
         { [ -e "$GROOT/usr/bin/python3" ] && [ -e "$GROOT/usr/bin/curl" ] && [ -s "$GROOT/etc/ssl/certs/ca-certificates.crt" ]; } || return 1
-        [ -e "$GROOT/usr/bin/shellcheck" ] || return 1      # the agents check their shell scripts with it
         [ -e "$GROOT/usr/bin/ssh" ] || return 1             # git over SSH with the keys of the backup
         [ -e "$GROOT/usr/bin/gh" ] || return 1              # GitHub CLI, its login comes with the backup
         if [ "$USE_CLAUDE" = yes ]; then

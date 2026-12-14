@@ -5,6 +5,8 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **No ShellCheck in the guest any more.** `setup-guest.sh` no longer installs `shellcheck`, and `install.sh` no longer
+  counts it as part of a complete guest; the scripts are checked in the CI. An installed one stays.
 * **The package upgrade runs in the background, after the tool.** `rootbridge` starts `rootbridge-apt` in a tmux session of
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
