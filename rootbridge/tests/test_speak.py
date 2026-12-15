@@ -735,8 +735,34 @@ class TestPlayer(unittest.TestCase):
         self.daemon_answers("call")
         self.run_speak(["Hallo."])
         self.assertTrue(self.wait_for(lambda: self.logged("Telefonat")))
-        self.assertIsNone(self.out_file("piper.in"))
-        self.assertIsNone(self.out_file("play.in"))
+        self.assertIsNone(self.out_file("play.in"))   # (Piper has computed the first sentence by then, it is not played)
+
+    def test_the_player_says_ready_before_it_waits_for_the_focus(self):
+        """speak-ready names the player once its first sound is there: the daemon turns the music down only then."""
+        open(os.path.join(self.bridge, ".alive"), "w").close()
+        ready = os.path.join(self.bridge, "speak-ready")
+        seen = []
+
+        def daemon():
+            end = time.time() + 10
+            while time.time() < end:
+                os.utime(os.path.join(self.bridge, ".alive"))   # the heartbeat of every round
+                try:
+                    with open(ready) as fh:
+                        pid = fh.read().strip()
+                except OSError:
+                    pid = ""
+                if pid:
+                    seen.append(pid)
+                    with open(os.path.join(self.bridge, "speak-focus"), "w") as fh:
+                        fh.write("%s granted\n" % pid)
+                    return
+                time.sleep(0.02)
+        threading.Thread(target=daemon, daemon=True).start()
+        self.run_speak(["Hallo."])
+        self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Hallo."))
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(self.wait_for(lambda: not os.path.exists(ready)))   # gone with the player
 
     def test_reads_after_the_answer_of_the_daemon(self):
         self.daemon_answers("granted")

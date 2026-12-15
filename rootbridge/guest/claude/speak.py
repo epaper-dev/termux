@@ -86,6 +86,7 @@ PIDFILE = os.path.join(BRIDGE_DIR, "speak.pid")
 QUEUE = os.path.join(BRIDGE_DIR, "speak-queue")       # a ticket "<time_ns>.<pid>" for each player; the oldest reads
 PROGRESS = os.path.join(BRIDGE_DIR, "speak-progress")
 FOCUS = os.path.join(BRIDGE_DIR, "speak-focus")       # the daemon's answer for the player: "<pid> <answer>"
+READY = os.path.join(BRIDGE_DIR, "speak-ready")       # the pid of the player whose first sound is ready: the daemon turns the music down only then
 ALIVE = os.path.join(BRIDGE_DIR, ".alive")             # the daemon's heartbeat (every round)
 FOCUS_WAIT_SECONDS = 1.5   # a round of the daemon is 0.5 s, its question to Android up to 2 s more
 PROMPT_CLEAR = os.path.join(BRIDGE_DIR, "prompt-clear")   # a sentence below, for Termux to take out of the input line
@@ -153,6 +154,7 @@ HELP_SENTENCES = ("Welche Sprachbefehle gibt es", "Zeige die Sprachbefehle", "Ze
                       REPEAT_TEXT_SENTENCES, WHOLE_SENTENCES, ALL_SENTENCES, SHORT_SENTENCES, HELP_SENTENCES))
 MAX_WAIT = float(os.environ.get("RB_SPEAK_MAX_WAIT", 120))   # seconds a text may wait for its turn; older is dropped unread
 CHUNK = 4096              # the audio goes to play in pieces of this size, through a pipe of this size: a pause is heard at once
+LOOKAHEAD = 4             # sentences computed ahead of the one that is heard: a busy phone (music, a test run) can fall behind for a while
 PULSE_LATENCY_MS = 200    # what PulseAudio buffers for play: it runs out while Claude Code starts its recorder after ptt's key
 TAIL_BYTES = 512 * 1024   # the newest note stands near the end of the transcript; the hook runs before every tool call
 WAIT_SECONDS = 2          # how long --progress waits for its tool call (and the note before it) to reach the transcript
@@ -484,6 +486,13 @@ def write_pidfile(pid):
     os.replace(tmp, PIDFILE)
 
 
+def write_ready(pid):
+    tmp = "%s.%d" % (READY, pid)
+    with open(tmp, "w", encoding="ascii") as fh:
+        fh.write("%d\n" % pid)
+    os.replace(tmp, READY)
+
+
 def pulse_env():
     env = dict(os.environ)
     env.setdefault("PULSE_SERVER", "127.0.0.1")
@@ -743,7 +752,16 @@ def produce(items, parts, first, end, audio, worker, mark):
     items.put(None)
 
 
-def play_parts(items, parts, rate, err, env, engine=""):
+def may_play():
+    """The first sound is there: the daemon is told (it turns the music down only now, not while the text is still being
+    computed) and its answer is awaited. False when the daemon says that a call is going on."""
+    write_ready(os.getpid())
+    allowed = focus_allows()
+    tick("focus")
+    return allowed
+
+
+def play_parts(items, parts, rate, err, env, engine="", before_sound=None):
     """Plays the sentences from items in pieces of CHUNK and notes in speak-last which one plays (after the last one, when
     play has played all of it: the text is done) and which one was heard last. While paused() nothing more goes: play has only what is in its small
     pipe left and then waits in silence, and the reading goes on where it stopped (a stop signal does not hold a process
@@ -752,6 +770,8 @@ def play_parts(items, parts, rate, err, env, engine=""):
     if item is None:
         return 0
     tick("audio")
+    if before_sound and not before_sound():
+        return 0
     play = subprocess.Popen(play_command(rate), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err, env=env,
                             bufsize=0)
     try:
@@ -849,9 +869,6 @@ def run(ticket, mark):
         if stop_mark() != mark:   # a stop between the check and speak.pid missed this player
             return
         tick("turn")
-        if not focus_allows():
-            return
-        tick("focus")
         with tempfile.TemporaryFile() as err:   # what Piper and play say, into the log only on a failure
             engine, rate, worker, audio = "Articulino", SERVER_RATE, None, b""
             conn = server_connection()
@@ -869,9 +886,9 @@ def run(ticket, mark):
                     log("Piper ist nicht installiert (bash install.sh --piper in Termux)")
                     if not conn:   # nothing to read with; with its server, Articulino goes on with the next sentences
                         return
-            items = queue.Queue(maxsize=2)
+            items = queue.Queue(maxsize=LOOKAHEAD)
             threading.Thread(target=produce, args=(items, parts, first, end, audio, worker, mark), daemon=True).start()
-            played = play_parts(items, parts, rate, err, env, engine)
+            played = play_parts(items, parts, rate, err, env, engine, may_play)
             made = 0
             if worker:
                 worker.stdin.close()
@@ -887,12 +904,13 @@ def run(ticket, mark):
     except (OSError, ValueError, KeyError, TypeError) as e:
         log("Abspielen ging nicht: %s" % e)
     finally:
-        try:
-            with open(PIDFILE, encoding="ascii") as fh:
-                if fh.read().strip() == me:
-                    os.remove(PIDFILE)
-        except OSError:
-            pass
+        for path in (PIDFILE, READY):
+            try:
+                with open(path, encoding="ascii") as fh:
+                    if fh.read().strip() == me:
+                        os.remove(path)
+            except OSError:
+                pass
         try:
             os.remove(os.path.join(QUEUE, "%s.%s" % (ticket, me)))
         except OSError:
