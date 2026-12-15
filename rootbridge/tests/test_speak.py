@@ -746,6 +746,7 @@ class TestPlayer(unittest.TestCase):
         def daemon():
             end = time.time() + 10
             while time.time() < end:
+                os.utime(os.path.join(self.bridge, ".alive"))   # the heartbeat of every round
                 try:
                     with open(ready) as fh:
                         pid = fh.read().strip()
