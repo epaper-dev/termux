@@ -5,6 +5,9 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **OpenCode reviews first.** With both reviewers, OpenCode runs first (set `OPENCODE_REVIEW_MODEL=provider/model#level` in `/etc/termux-rootbridge.conf` or
+  `CODEX_PRECOMMIT_OPENCODE_MODEL`, e.g. the free `opencode/deepseek-v4.1-flash-free#max`; without it OpenCode's own model counts; a typo blocks) and blocks for every real defect, edge cases
+  too; Codex reviews only when OpenCode says `ALLOW`, which saves its quota. Codex keeps its prompt and `xhigh`. The diffs and changed files go to the provider of that model (OpenCode Zen: free models may be logged there). Tests: `tests/test_codex_precommit.py`.
 * **Piper only when Articulino cannot read.** `setup-guest.sh` installs Articulino first and Piper only when Articulino
   is missing (a failed download), without the microphone (`--no-voice`) or when you said "nie" to recording your voice (then with the next `bash install.sh --setup`, which the answer names); until the recording, which the first start
   of Claude Code asks for, nothing is read. `install.sh` no longer counts Piper as part of a complete guest once the voice can be recorded, and
@@ -58,7 +61,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`ubuntu-opencode`, widget **OpenCode**, `opencode`), `opencode upgrade` in `rootbridge-update` (`OPENCODE_UPDATE`,
   `--opencode-update`), the code quality block in `~/.config/opencode/AGENTS.md`, its login in the backup and its lines in
   `rootbridge status`. `--reviewers codex|opencode|codex,opencode` (`REVIEWERS`; asked once when all three tools are there)
-  chooses who reviews every `git commit` of Claude Code: with both, the two run at the same time and each must say `ALLOW`;
+  chooses who reviews every `git commit` of Claude Code: with both, they run one after the other (OpenCode first, see above) and each must say `ALLOW`;
   without Codex, OpenCode reviews. OpenCode reviews through `opencode run` with an agent of its own that has no shell and
   reads only a snapshot of the change (the diffs and the changed files, no links anywhere on their path, no files over
   1 MB, no `AGENTS.md`/`CLAUDE.md`/`CONTEXT.md`): OpenCode checks "outside" before it resolves links and attaches nested

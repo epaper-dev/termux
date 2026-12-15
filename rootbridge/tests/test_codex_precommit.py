@@ -517,6 +517,14 @@ class HookTest(unittest.TestCase):
         self.assertEqual(rules[-1], {"action": "external_directory", "resource": "*", "effect": "deny"})   # last wins
         self.assertEqual(len(self.state_files()), 1)
 
+    def test_opencode_1_gets_the_level_as_its_own_flag(self):
+        self.reviewers("opencode")
+        r = self.run_hook(FAKE_OC_REPLY="ALLOW: ok", FAKE_OC_VERSION="1.19.6", CODEX_PRECOMMIT_OPENCODE_MODEL="opencode/deepseek-v4.1-flash-free#max")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [call] = self.opencode_calls()
+        self.assertIn("--model opencode/deepseek-v4.1-flash-free --variant max", call)
+        self.assertNotIn("#", call)
+
     def test_opencode_1_gets_its_own_flags_and_permissions(self):
         self.reviewers("opencode")
         r = self.run_hook(FAKE_OC_VERSION="1.19.6", FAKE_OC_REPLY="ALLOW: fine")
@@ -586,15 +594,51 @@ class HookTest(unittest.TestCase):
 
     def test_with_both_each_must_allow(self):
         self.reviewers("codex,opencode")
+        # OpenCode first: when it blocks, Codex does not run at all
         r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="BLOCK: leak\n- [high] a.py:1 - secret")
         self.assertEqual(r.returncode, 2)
         self.assertIn("[OpenCode]", r.stderr)
+        self.assertNotIn("[Codex]", r.stderr)
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (0, 1))
+        self.assertEqual(self.state_files(), [])
+        # OpenCode allows: then Codex reviews too, and its block counts
+        r = self.run_hook(reply="BLOCK: bad\n- [high] a.py:1 - problem", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
         self.assertIn("[Codex]", r.stderr)
-        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 1))
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 2))
         self.assertEqual(self.state_files(), [])
         r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="ALLOW: fine")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.state_files()), 1)
+
+    def test_opencode_blocks_for_every_defect_codex_only_for_sure_ones(self):
+        hook = load_hook()
+        self.assertIn("edge case", hook.OPENCODE_PROMPT)
+        self.assertIn("BLOCK for every real defect", hook.OPENCODE_PROMPT)
+        self.assertNotIn("BLOCK for every real defect", hook.PROMPT)
+        self.assertIn("edge cases, rare setups", hook.PROMPT)
+
+    def test_the_opencode_model_is_a_choice_and_a_typo_blocks(self):
+        self.reviewers("opencode")
+        # the environment, else the guest config; OpenCode 2 gets model#level in --model
+        r = self.run_hook(FAKE_OC_REPLY="BLOCK: x\n- [high] a:1 - b", CODEX_PRECOMMIT_OPENCODE_MODEL="opencode/deepseek-v4.1-flash-free#max")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertTrue(self.opencode_calls()[-1].endswith("--agent rootbridge-review --model opencode/deepseek-v4.1-flash-free#max"))
+        with open(self.conf, "a") as fh:
+            fh.write("OPENCODE_REVIEW_MODEL=p/m\n")
+        self.run_hook(FAKE_OC_REPLY="BLOCK: x\n- [high] a:1 - b")
+        self.assertTrue(self.opencode_calls()[-1].endswith("--model p/m"))
+        # a value that is no model does not fall back to another provider: nothing is sent, the commit is blocked
+        before = len(self.opencode_calls())
+        r = self.run_hook(FAKE_OC_REPLY="ALLOW: ok", CODEX_PRECOMMIT_OPENCODE_MODEL="not a model")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("das Modell ist ungültig", r.stderr)
+        self.assertEqual(len(self.opencode_calls()), before)
+        # not even for a state that was approved before
+        self.assertEqual(self.run_hook(FAKE_OC_REPLY="ALLOW: ok").returncode, 0)
+        r = self.run_hook(FAKE_OC_REPLY="ALLOW: ok", CODEX_PRECOMMIT_OPENCODE_MODEL="not a model")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("das Modell ist ungültig", r.stderr)
 
     def test_with_both_a_failing_one_blocks(self):
         self.reviewers("codex,opencode")
@@ -630,7 +674,7 @@ class HookTest(unittest.TestCase):
         self.reviewers("codex,opencode")
         r = self.run_hook(FAKE_OC_REPLY="BLOCK: no\n- [high] a.py:1 - x")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (2, 1))
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 1))   # OpenCode blocks: no second Codex
 
     def test_binary_content_is_left_out_of_the_diffs(self):
         diff = (b"diff --git a/x b/x\nGIT binary patch\nliteral 3\nKcmZQzWMT#Y01f~L\n\n"
@@ -653,7 +697,7 @@ class HookTest(unittest.TestCase):
         self.reviewers("codex,opencode")
         stub, said = self.speak_stub()
         self.run_hook(FAKE_OC_REPLY="ALLOW: ok", CODEX_PRECOMMIT_SPEAK=stub, RB_SPEAK_DIR=self.tmp)
-        self.assertEqual(self.said(said), ["Codex und OpenCode prüfen den Commit."])
+        self.assertEqual(self.said(said), ["OpenCode und Codex prüfen den Commit."])
 
 
 def load_hook():

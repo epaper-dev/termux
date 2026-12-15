@@ -339,12 +339,12 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
   `--opencode-update M`, `--no-opencode-update`); OpenCode's own update check is off.
 * **Guidelines.** With `--guidelines` the code quality block also goes into `~/.config/opencode/AGENTS.md`.
 * **Who reviews the commits.** `--reviewers codex|opencode|codex,opencode` (stored as `REVIEWERS`) chooses who reviews every
-  `git commit` of Claude Code; with both, the reviews run at the same time and both must say `ALLOW`. With Claude Code,
+  `git commit` of Claude Code; with both, OpenCode reviews first and Codex only when OpenCode says `ALLOW`; both must say `ALLOW`. With Claude Code,
   Codex and OpenCode installed the installer asks once. Without Codex, OpenCode reviews. OpenCode reviews with an agent of
   its own that has no shell and reads only a snapshot the hook makes: the staged and unstaged diff and the changed files as
   they are now. Links, files over 1 MB and instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, which OpenCode
   would attach as instructions) stay out of it, so a link in the repository cannot send a file from elsewhere to the
-  provider; their changes are reviewed through the diff. It loads no config or plugins of the repository under review. The model comes from OpenCode's config, or `CODEX_PRECOMMIT_OPENCODE_MODEL=provider/model`.
+  provider; their changes are reviewed through the diff. It loads no config or plugins of the repository under review. OpenCode uses the model of its config, or `OPENCODE_REVIEW_MODEL=provider/model#level` in `/etc/termux-rootbridge.conf` (or `CODEX_PRECOMMIT_OPENCODE_MODEL`; a typo blocks; e.g. the free `opencode/deepseek-v4.1-flash-free#max`) and blocks for every real defect, edge cases too; Codex blocks only for sure defects. The diffs and changed files go to the provider of that model (OpenCode Zen: free models may be logged there).
   Fail-closed as with Codex: without a login the review blocks. Emergency switch: `rootbridge review-off` / `review-on`
   (the old names `codex-off` / `codex-on` still work).
 * **Data.** The diff and whatever OpenCode reads in the working tree go to the provider you logged OpenCode in with.
@@ -516,7 +516,7 @@ Termux: `~/.config/termux-rootbridge/config` (parsed as data, never executed): `
 `ASK_TIMEOUT`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
 Guest: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (seconds for the
-download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `EFFORT_AUTO` (`off` or `effort-router`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
+download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `OPENCODE_REVIEW_MODEL` (`provider/model` or `provider/model#level` for the OpenCode review), `EFFORT_AUTO` (`off` or `effort-router`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
 
 `NOFILE_LIMIT` (default `2048`, `0` = leave the limit alone) is the file-descriptor limit Claude Code is started with.
 Claude Code closes every descriptor up to that limit after each fork, and under proot every `close()` is a trapped

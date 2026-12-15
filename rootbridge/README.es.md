@@ -343,14 +343,14 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); la comprobación propia de OpenCode está desactivada.
 * **Pautas.** Con `--guidelines` el bloque de calidad de código también va a `~/.config/opencode/AGENTS.md`.
 * **Quién revisa los commits.** `--reviewers codex|opencode|codex,opencode` (se guarda como `REVIEWERS`) elige quién revisa
-  cada `git commit` de Claude Code; con los dos, las revisiones corren a la vez y ambos deben decir `ALLOW`. Con Claude Code,
+  cada `git commit` de Claude Code; con los dos, revisa primero OpenCode y Codex solo si OpenCode dice `ALLOW`; ambos deben decir `ALLOW`. Con Claude Code,
   Codex y OpenCode instalados, el instalador pregunta una vez. Sin Codex revisa OpenCode. OpenCode revisa con un agente
   propio sin shell que solo lee una instantánea del hook: los diffs (staged y unstaged) y los archivos cambiados en su
   estado nuevo. Los enlaces, los archivos de más de 1 MB y los archivos de instrucciones (`AGENTS.md`, `CLAUDE.md`,
   `CONTEXT.md`, que OpenCode adjuntaría como instrucciones) quedan fuera, así un enlace del repositorio no puede enviar un
   archivo de otro sitio al proveedor; sus cambios se revisan en el diff. No carga
-  la configuración ni los plugins del repositorio revisado. El modelo viene de la configuración de OpenCode, o de
-  `CODEX_PRECOMMIT_OPENCODE_MODEL=proveedor/modelo`. Falla cerrado como con Codex: sin inicio de sesión la revisión bloquea.
+  la configuración ni los plugins del repositorio revisado. OpenCode usa el modelo de su configuración, o `OPENCODE_REVIEW_MODEL=proveedor/modelo#nivel` en
+  `/etc/termux-rootbridge.conf` (o `CODEX_PRECOMMIT_OPENCODE_MODEL`; un error de escritura bloquea; p. ej. el gratuito `opencode/deepseek-v4.1-flash-free#max`) y bloquea ante cualquier defecto real, también casos límite; Codex solo ante los seguros. Los diffs y archivos cambiados van al proveedor de ese modelo (OpenCode Zen: en los modelos gratuitos pueden registrarse). Falla cerrado como con Codex: sin inicio de sesión la revisión bloquea.
   Interruptor de emergencia: `rootbridge review-off` / `review-on` (los nombres antiguos `codex-off` / `codex-on` siguen valiendo).
 * **Datos.** El diff y lo que OpenCode lea en el árbol de trabajo van al proveedor con el que iniciaste sesión en OpenCode.
 
