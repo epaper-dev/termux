@@ -376,6 +376,14 @@ rb_speak_player() {
     printf '%s\n' "$pid"
 }
 
+# rb_speak_ready <pid>: the player has said that its first sound is ready (speak-ready names its pid): the music is turned
+# down from then on, not while the text is still being computed
+rb_speak_ready() {
+    local f="$BRIDGE_DIR/speak-ready"
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    [ "$(timeout 1 head -c 16 "$f" 2>/dev/null | tr -d '[:space:]')" = "$1" ]
+}
+
 # rb_find_recorders <proc dir>: REC_PIDS = the running recorders of Claude Code's /voice (SoX: `rec ... --buffer 1024 -t raw ...`),
 # read from the proc dir without starting a process
 rb_find_recorders() {
@@ -437,10 +445,11 @@ rb_proc_start() {
     printf '%s' "${fields[19]-}"
 }
 
-# rb_speak_focus: called by the daemon every round. While the guest reads aloud (a live player in speak.pid) or Claude Code
+# rb_speak_focus: called by the daemon every round. While the guest reads aloud (a live player in speak.pid whose first sound is
+# ready, speak-ready) or Claude Code
 # records for /voice (a recorder, rb_find_recorders), our
 # Termux:API holds the audio focus for speech (AudioFocus): Android turns music down, like for a navigation app, and
-# lets it up again when the player and the recorder are gone. A phone call (or the focus lost to one) ends the reading: PulseAudio would
+# lets it up again RB_FOCUS_HOLD rounds after the player and the recorder are gone (the music stays down between two texts). A phone call (or the focus lost to one) ends the reading: PulseAudio would
 # play right into it. The answer for a new player goes to speak-focus ("<pid> <answer>"); the player waits for it before
 # it plays, and does not play during a call.
 # Once asked for, the focus counts as held until Android confirms the release (a request without an answer in time may
@@ -452,6 +461,8 @@ rb_proc_start() {
 # pids) and Android's answer, the release, and when Termux:API does not answer.
 RB_SPEAK_FOCUS=""        # "" or held
 RB_SPEAK_FOCUS_PID=""    # the player that speak-focus answers
+RB_FOCUS_HOLD="${RB_FOCUS_HOLD:-8}"   # rounds (0.5 s each) without a player or recorder before the focus is released: between two texts the music stays down
+rb_focus_idle=0          # rounds in a row without a player or recorder
 RB_FOCUS_HELD="${TMPDIR:-/tmp}/rootbridge-audio-focus"
 rb_focus_miss=0          # questions in a row without an answer
 rb_focus_skip=0          # rounds left before the next question
@@ -479,7 +490,9 @@ rb_speak_focus() {
     REC_PIDS=()
     [ "$VOICE" != on ] || rb_find_recorders "$RB_PROC_DIR"
     rb_fresh_recorders
-    if pid="$(rb_speak_player)" || [ "${#REC_PIDS[@]}" -gt 0 ]; then
+    pid="$(rb_speak_player)" && rb_speak_ready "$pid" || pid=""
+    if [ -n "$pid" ] || [ "${#REC_PIDS[@]}" -gt 0 ]; then
+        rb_focus_idle=0
         why="Vorleser $pid"; [ -n "$pid" ] || why="Aufnahme ${REC_PIDS[*]}"
         if [ "$rb_focus_skip" -gt 0 ]; then answer=off
         else
@@ -503,7 +516,7 @@ rb_speak_focus() {
         if [ -n "$pid" ] && [ "$pid" != "$RB_SPEAK_FOCUS_PID" ]; then
             rb_speak_focus_tell "$pid $answer" && RB_SPEAK_FOCUS_PID="$pid"
         fi
-    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ]; then
+    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ] && [ "$((rb_focus_idle += 1))" -ge "$RB_FOCUS_HOLD" ]; then
         case "$(rb_audio_focus release)" in
             released) rb_focus_state ""; rb_focus_miss=0; rb_focus_log "freigegeben" ;;
             failed) rb_focus_miss=0; rb_focus_log "Freigabe abgelehnt, die nächste Runde fragt wieder" ;;   # Android keeps it

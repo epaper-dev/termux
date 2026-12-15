@@ -5,6 +5,14 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **The music stays down between two texts and goes down only when the sound is ready.** The daemon released the audio focus
+  as soon as a player was gone, so music swelled for about two seconds between two texts (634 of 920 pauses in one day's
+  `daemon.log` were three seconds or shorter), and it asked for it when a player took its turn, two to three seconds before the
+  first sound. Now the player writes `speak-ready` (its pid) once its first sound is computed and waits for the focus only
+  then; the daemon asks for it at that point and releases it after `RB_FOCUS_HOLD` rounds (8, four seconds) without a player
+  or recorder. The player computes up to four sentences ahead (was two), so a busy phone (music, a test run) can fall behind
+  for a while without a gap: Articulino computes at a quarter of the speaking time when idle, but slower than speech when all
+  cores are busy. Tests: `tests/test_voice.sh`, `tests/test_speak.py`.
 * **Piper only when Articulino cannot read.** `setup-guest.sh` installs Articulino first and Piper only when Articulino
   is missing (a failed download), without the microphone (`--no-voice`) or when you said "nie" to recording your voice (then with the next `bash install.sh --setup`, which the answer names); until the recording, which the first start
   of Claude Code asks for, nothing is read. `install.sh` no longer counts Piper as part of a complete guest once the voice can be recorded, and
