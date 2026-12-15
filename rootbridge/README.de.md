@@ -371,14 +371,14 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); OpenCodes eigene Update-Prüfung ist aus.
 * **Richtlinien.** Mit `--guidelines` kommt der Block zur Codequalität auch nach `~/.config/opencode/AGENTS.md`.
 * **Wer prüft die Commits.** `--reviewers codex|opencode|codex,opencode` (gespeichert als `REVIEWERS`) wählt, wer jeden
-  `git commit` von Claude Code prüft; bei beiden laufen die Prüfungen gleichzeitig, und beide müssen `ALLOW` sagen. Sind
+  `git commit` von Claude Code prüft; bei beiden prüft zuerst OpenCode und Codex nur, wenn OpenCode `ALLOW` sagt; beide müssen `ALLOW` sagen. Sind
   Claude Code, Codex und OpenCode installiert, fragt der Installer einmal. Ohne Codex prüft OpenCode. OpenCode prüft mit einem
   eigenen Agenten ohne Shell, der nur einen Schnappschuss des Hooks liest: die Diffs (staged und unstaged) und die
   geänderten Dateien im neuen Stand. Links, Dateien über 1 MB und Anweisungsdateien (`AGENTS.md`, `CLAUDE.md`,
   `CONTEXT.md`, die OpenCode als Anweisungen anhängen würde) bleiben draußen; so kann ein Link im Repository keine Datei
   von anderswo an den Anbieter schicken. Ihre Änderungen prüft er im Diff.
-  Konfiguration und Plugins des geprüften Repositorys lädt es dabei nicht. Das Modell wählt OpenCodes Konfiguration, oder
-  `CODEX_PRECOMMIT_OPENCODE_MODEL=anbieter/modell`. Fail-closed wie bei Codex: Ohne Anmeldung blockiert die Prüfung.
+  Konfiguration und Plugins des geprüften Repositorys lädt es dabei nicht. OpenCode nimmt das Modell seiner Konfiguration, oder `OPENCODE_REVIEW_MODEL=anbieter/modell#stufe` in
+  `/etc/termux-rootbridge.conf` (oder `CODEX_PRECOMMIT_OPENCODE_MODEL`; ein Tippfehler blockiert; z. B. das kostenlose `opencode/deepseek-v4.1-flash-free#max`) und blockiert bei jedem echten Fehler, auch bei Randfällen; Codex nur bei sicheren. Die Diffs und geänderten Dateien gehen an den Anbieter dieses Modells (OpenCode Zen: bei kostenlosen Modellen kann mitgeschrieben werden). Fail-closed wie bei Codex: Ohne Anmeldung blockiert die Prüfung.
   Notausgang: `rootbridge review-off` / `review-on` (die alten Namen `codex-off` / `codex-on` gehen weiter).
 * **Daten.** Der Diff und was OpenCode im Arbeitsbaum liest, gehen an den Anbieter, bei dem du OpenCode angemeldet hast.
 
