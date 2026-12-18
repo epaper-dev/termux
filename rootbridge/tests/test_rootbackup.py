@@ -200,7 +200,7 @@ class TestScript(unittest.TestCase):
 
     def script(self, *lines, env=None):
         r = subprocess.run(["sh", "-c", SCRIPT], input="".join(line + "\n" for line in lines), capture_output=True,
-                           text=True, env=env)
+                           text=True, env=env, timeout=120)   # a hang must fail the test, not stop the whole run
         return r.returncode, r.stdout
 
     def save(self, command, *targets, env=None):
