@@ -361,16 +361,16 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   Interruptor de emergencia: `rootbridge review-off` / `review-on` (los nombres antiguos `codex-off` / `codex-on` siguen valiendo).
 * **Datos.** El diff y lo que OpenCode lea en el árbol de trabajo van al proveedor con el que iniciaste sesión en OpenCode.
 
-## Esfuerzo automático
+## Plugins AutoMode y Brewmod
 
-`install.sh --effort-auto effort-router` (desactivado por defecto; con Claude Code el instalador pregunta una vez, se guarda
-como `EFFORT_AUTO`, `--no-effort-auto` lo desactiva) deja que Claude Code elija el esfuerzo de cada petición: bajo para una
-errata, alto para una revisión de seguridad. Claude Code carga el plugin
-[effort-router](https://github.com/cfitzgerald-pd/effort-router), fijado a un commit, desde la configuración gestionada (un
-marketplace declarado en la propia configuración; nada de él está en este repositorio). Claude clasifica cada petición e
-invoca una de las skills `effort-low` a `effort-max`, que fija el esfuerzo para ese turno. Cuesta de 1 a 3 s y unos pocos
-tokens por petición; el plugin registra los turnos (`~/.claude/effort-router/usage`, informe con la skill `effort-report`).
-No elige modelo: Claude Code no puede cambiarlo por petición.
+`install.sh --mods` (desactivado salvo que se elija; con Claude Code el instalador pregunta una vez, por defecto sí, se guarda
+como `MODS`, `--no-mods` lo desactiva) hace que Claude Code cargue dos plugins al arrancar: [AutoMode](https://github.com/mralexivy/AutoMode)
+y Brewmod (`brewmod-plan-effort` de [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Ambos se declaran en
+la configuración gestionada como marketplaces por https, sin actualización automática; nada de ellos está en este
+repositorio y siguen la rama por defecto de sus repositorios cuando se descargan por primera vez. Sus opciones (`pluginConfigs` en
+`~/.claude/settings.json`) se escriben donde aún no hay ninguna; lo que cambiaste se queda. Sustituyen la elección
+automática del esfuerzo de versiones anteriores (effort-router): `install.sh` quita su declaración y su línea de
+configuración (`EFFORT_AUTO`).
 
 ## Mensajes de tus otras sesiones
 
@@ -533,7 +533,7 @@ Termux: `~/.config/termux-rootbridge/config` (se interpreta como datos, nunca se
 Invitado: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (segundos para
 la descarga de los paquetes, por defecto 600), `APT_HOLD` (paquetes retenidos en la actualización), `CLAUDE_UPDATE` (`6h`, `<N>h`,
-`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `EFFORT_AUTO` (`off` o `effort-router`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
+`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `MODS` (`on` u `off`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
 
 `NOFILE_LIMIT` (por defecto `2048`, `0` = dejar el límite como está) es el límite de descriptores de archivo con el que
 se inicia Claude Code. Claude Code cierra todos los descriptores hasta ese límite tras cada fork, y bajo proot cada

@@ -5,7 +5,7 @@
 #   install-guest.sh [--src DIR] [--root DIR] [--autonomous yes|no|ask] [--remote-name NAME]
 #                    [--theme NAME] [--model NAME|none] [--apt-upgrade 6h|<N>h|daily|always|off]
 #                    [--claude yes|no] [--codex yes|no] [--codex-bypass yes|no] [--guidelines yes|no] [--voice yes|no]
-#                    [--opencode yes|no] [--reviewers codex|opencode|codex,opencode] [--effort-auto effort-router|off]
+#                    [--opencode yes|no] [--reviewers codex|opencode|codex,opencode] [--mods yes|no]
 #                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--uninstall]
 #
 #   --claude yes|no   Claude Code is part of the installation (default yes). no = Codex only: no Claude Code
@@ -28,11 +28,10 @@
 #                     in ~/.claude/CLAUDE.md (with Claude Code), ~/.codex/AGENTS.md (with Codex) and
 #                     ~/.config/opencode/AGENTS.md (with OpenCode), text from templates/. Your
 #                     own text in those files stays; no removes the blocks again. Stored as GUIDELINES.
-#   --effort-auto effort-router|off  the reasoning effort of each request chosen automatically (default off; with
-#                     Claude Code): effort-router, a plugin of github.com/cfitzgerald-pd/effort-router pinned to one commit,
-#                     declared in the managed settings (an inline marketplace; nothing of it is copied). Claude classifies
-#                     each request and invokes one of its effort-* skills. Stored as EFFORT_AUTO; without the option the
-#                     stored value stays.
+#   --mods yes|no     the plugins AutoMode (github.com/mralexivy/AutoMode) and Brewmod (brewmod-plan-effort of
+#                     github.com/kochetkov-ma/claude-brewcode) that Claude Code loads at startup (default no; with Claude
+#                     Code): declared in the managed settings, nothing of them is copied, no auto update. Stored as MODS;
+#                     without the option the stored value stays.
 #   --cross-session yes|no  messages of your other Claude Code sessions, also on other machines (default no; with Claude
 #                     Code): yes sets crossSessionInbound="accept" (delivered without asking, also while this session
 #                     bypasses permissions, where Claude Code would hold them for your approval) and
@@ -95,7 +94,7 @@ APT_MODE=""; APT_MODE_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
-OPENCODE_ON=""; REVIEWERS=""; EFFORT_AUTO=""; CROSS_ON=""
+OPENCODE_ON=""; REVIEWERS=""; MODS_ON=""; CROSS_ON=""
 CLAUDE_ON=""; CODEX_ON=""; VOICE_ON=yes; SPEAK_ON=""; BYPASS_ON=""; GUIDE_ON=""
 LANGUAGE=""; LANGUAGE_SET=0   # de | en: Claude Code's "language", the texts in CLAUDE.md, the voice that reads aloud
 UNINSTALL=0
@@ -131,9 +130,9 @@ while [ $# -gt 0 ]; do
         --reviewers)
             [ $# -ge 2 ] || { echo "--reviewers braucht codex, opencode oder codex,opencode" >&2; exit 2; }
             REVIEWERS="$2"; shift 2 ;;
-        --effort-auto)
-            [ $# -ge 2 ] || { echo "--effort-auto braucht effort-router oder off" >&2; exit 2; }
-            EFFORT_AUTO="$2"; shift 2 ;;
+        --mods)
+            [ $# -ge 2 ] || { echo "--mods braucht yes oder no" >&2; exit 2; }
+            MODS_ON="$2"; shift 2 ;;
         --cross-session)
             [ $# -ge 2 ] || { echo "--cross-session braucht yes oder no" >&2; exit 2; }
             CROSS_ON="$2"; shift 2 ;;
@@ -200,17 +199,12 @@ case "$REVIEWERS" in
     opencode,codex) REVIEWERS=codex,opencode ;;
     *) echo "--reviewers: ungültiger Wert '$REVIEWERS' (erlaubt: codex, opencode, codex,opencode)" >&2; exit 2 ;;
 esac
-case "$EFFORT_AUTO" in
-    ""|effort-router|off) ;;
-    *) echo "--effort-auto: ungültiger Wert '$EFFORT_AUTO' (erlaubt: effort-router, off)" >&2; exit 2 ;;
-esac
-
 case "$AUTONOMOUS" in
     yes|no|ask) ;;
     *) echo "--autonomous: ungültiger Wert '$AUTONOMOUS' (erlaubt: yes, no, ask)" >&2; exit 2 ;;
 esac
 for pair in "claude:$CLAUDE_ON" "codex:$CODEX_ON" "opencode:$OPENCODE_ON" "codex-bypass:$BYPASS_ON" "guidelines:$GUIDE_ON" "voice:$VOICE_ON" "speak:$SPEAK_ON" \
-            "cross-session:$CROSS_ON"; do
+            "cross-session:$CROSS_ON" "mods:$MODS_ON"; do
     case "${pair#*:}" in
         ""|yes|no) ;;
         *) echo "--${pair%%:*}: ungültiger Wert '${pair#*:}' (erlaubt: yes, no)" >&2; exit 2 ;;
@@ -249,9 +243,8 @@ if [ -z "$OPENCODE_ON" ]; then if [ "$(stored TOOL_OPENCODE)" = on ]; then OPENC
 # installation, and when none of them is, Codex or else OpenCode. Empty: no tool to review with (no hook).
 [ -n "$REVIEWERS" ] || REVIEWERS="$(stored REVIEWERS)"
 REVIEW_BY=""
-# the automatic effort: the option, else the stored EFFORT_AUTO, else off
-[ -n "$EFFORT_AUTO" ] || EFFORT_AUTO="$(stored EFFORT_AUTO)"
-[ "$EFFORT_AUTO" = effort-router ] || EFFORT_AUTO=off
+# the plugins AutoMode and Brewmod: the option, else the stored MODS, else no
+if [ -z "$MODS_ON" ]; then if [ "$(stored MODS)" = on ]; then MODS_ON=yes; else MODS_ON=no; fi; fi
 # messages of your other sessions: the option, else the stored CROSS_SESSION, else no. CROSS_OLD: what an earlier install
 # stored, so the settings below know whether the values in settings.json came from it
 CROSS_OLD="$(stored CROSS_SESSION)"
@@ -340,10 +333,11 @@ for event, entries in new.items():
     hooks[event] = hooks.get(event, []) + entries
 for event in [e for e, entries in hooks.items() if not entries]:
     del hooks[event]
-# The plugins of our templates (Codex, effort-router) and their marketplaces. Claude Code fetches them at startup.
+# The plugins of our templates (Codex, AutoMode, Brewmod) and their marketplaces (effort-router of an earlier version too). Claude Code fetches them at startup.
 # Removing a template must also remove its declarations, while keeping other plugins/marketplaces.
-OWNED = {"enabledPlugins": ("codex@openai-codex", "effort-router@rootbridge-effort"),
-         "extraKnownMarketplaces": ("openai-codex", "rootbridge-effort")}
+OWNED = {"enabledPlugins": ("codex@openai-codex", "automode@automode", "brewmod-plan-effort@claude-brewcode",
+                            "effort-router@rootbridge-effort"),
+         "extraKnownMarketplaces": ("openai-codex", "automode", "claude-brewcode", "rootbridge-effort")}
 for key, owned in OWNED.items():
     values = {k: v for k, v in cur.get(key, {}).items() if k not in owned}
     values.update(plugins[key])
@@ -477,8 +471,9 @@ for event in list(cur.get("hooks", {})):
 cur["hooks"] = cur.get("hooks") or {}
 if not cur["hooks"]:
     cur.pop("hooks")
-for key, owned in {"enabledPlugins": ("codex@openai-codex", "effort-router@rootbridge-effort"),
-                   "extraKnownMarketplaces": ("openai-codex", "rootbridge-effort")}.items():
+for key, owned in {"enabledPlugins": ("codex@openai-codex", "automode@automode", "brewmod-plan-effort@claude-brewcode",
+                                      "effort-router@rootbridge-effort"),
+                   "extraKnownMarketplaces": ("openai-codex", "automode", "claude-brewcode", "rootbridge-effort")}.items():
     if key in cur:
         cur[key] = {k: v for k, v in cur[key].items() if k not in owned}
         if not cur[key]:
@@ -683,10 +678,15 @@ if [ -n "$REVIEW_BY" ] && [ "$(stored REVIEWERS)" != "$REVIEW_BY" ]; then
     grep -q '^REVIEWERS=' "$ROOT$CONF" || printf 'REVIEWERS=\n' >> "$ROOT$CONF"
     conf_set REVIEWERS "$REVIEW_BY" "REVIEWERS=$REVIEW_BY (prüfen die Commits von Claude Code)"
 fi
-# EFFORT_AUTO: off or effort-router
-if [ "$(stored EFFORT_AUTO)" != "$EFFORT_AUTO" ]; then
-    grep -q '^EFFORT_AUTO=' "$ROOT$CONF" || printf 'EFFORT_AUTO=\n' >> "$ROOT$CONF"
-    conf_set EFFORT_AUTO "$EFFORT_AUTO" "EFFORT_AUTO=$EFFORT_AUTO"
+# MODS: on or off
+if [ "$(stored MODS)" != "$(onoff "$MODS_ON")" ]; then
+    grep -q '^MODS=' "$ROOT$CONF" || printf 'MODS=\n' >> "$ROOT$CONF"
+    conf_set MODS "$(onoff "$MODS_ON")" "MODS=$(onoff "$MODS_ON")"
+fi
+# the automatic effort (EFFORT_AUTO, effort-router) is gone: its line goes
+if grep -q '^EFFORT_AUTO=' "$ROOT$CONF"; then
+    grep -v '^EFFORT_AUTO=' "$ROOT$CONF" > "$ROOT$CONF.new.$$" || true
+    commit_file "$ROOT$CONF.new.$$" "$ROOT$CONF"
 fi
 # Codex without its sandbox (--codex-bypass). The choice is stored as CODEX_BYPASS (on|off) when it was given.
 if [ "$BYPASS_SET" = 1 ]; then
@@ -862,7 +862,7 @@ if [ "$CLAUDE_ON" = yes ]; then
     templates=("$SRC/claude/managed-settings.template.json")
     [ "$CODEX_ON" = yes ] && templates+=("$SRC/claude/managed-settings.codex.template.json")
     [ -n "$REVIEW_BY" ] && templates+=("$SRC/claude/managed-settings.review.template.json")
-    [ "$EFFORT_AUTO" = effort-router ] && templates+=("$SRC/claude/managed-settings.effort.template.json")
+    [ "$MODS_ON" = yes ] && templates+=("$SRC/claude/managed-settings.mods.template.json")
     [ "$SPEAK_ON" = yes ] && templates+=("$SRC/claude/managed-settings.voice.template.json")
     mkdir -p "$ROOT$MANAGED_DIR"
     merge_managed "$ROOT$MANAGED" "$ROOT$MANAGED.new.$$" "$PYTHON" "$LIBDIR" "${templates[@]}"
@@ -874,8 +874,8 @@ if [ "$CLAUDE_ON" = yes ]; then
     if [ "$CODEX_ON" = yes ]; then
         say "  Codex-Plugin: Claude Code lädt codex@openai-codex beim Start automatisch (Netz nötig)."
     fi
-    if [ "$EFFORT_AUTO" = effort-router ]; then
-        say "  Effort-Wahl: Claude Code lädt effort-router (fester Stand) beim Start automatisch (Netz nötig)."
+    if [ "$MODS_ON" = yes ]; then
+        say "  Plugins: Claude Code lädt AutoMode und Brewmod beim Start automatisch (Netz nötig, kein automatisches Update)."
     fi
     if [ "$SPEAK_ON" = yes ]; then
         say "  Vorlesen: Hook in den Managed Settings (an/aus in Termux: rootbridge voice speak on|off)"
@@ -922,6 +922,13 @@ if [ "$CLAUDE_ON" = yes ]; then
         settings_queue crossSessionInbound '"accept"' remove
         settings_queue isolatePeerMachines false remove
     fi
+fi
+
+# The settings of the plugins AutoMode and Brewmod (--mods, only with Claude Code), as they are set up on the device of the
+# author: written where the plugin has none yet in settings.json (pluginConfigs); options you changed stay.
+if [ "$CLAUDE_ON" = yes ] && [ "$MODS_ON" = yes ]; then
+    settings_queue 'pluginConfigs.automode@automode' '{"options": {"mode": "auto", "policy": "auto", "completionGate": "block", "learning": "on", "delegation": "default", "executor": "judge", "strongStep": "effort-first", "consult": "priced", "packet": "fork-gated", "forkRung": "on", "strategy": "v6c", "start": "default", "recovery": "default", "review": "default", "builder": "off", "haikuFirst": "off", "opusStart": "evidence", "routeModels": "on", "subagentsEverySession": "on", "guardianMode": "recommend", "guardianEverySession": "on", "hardPause": "off", "autoCompact": "off", "reduceOutputs": "on", "layout": "expanded", "theme": "native", "appearance": "auto"}}' missing
+    settings_queue 'pluginConfigs.brewmod-plan-effort@claude-brewcode' '{"options": {"planEffort": "xhigh"}}' missing
 fi
 
 # model: "opusplan" (Opus plans, Sonnet works) unless you already have one; --model always writes

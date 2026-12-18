@@ -538,8 +538,8 @@ cmd_status() {
         fi
         if [ "$TOOL_CLAUDE" = on ]; then
             status_review "$root"
-            grep -qsx 'EFFORT_AUTO=effort-router' "$root/etc/termux-rootbridge.conf" \
-                && echo "  Effort-Wahl:         effort-router (Claude stuft jede Anfrage ein)"
+            grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" \
+                && echo "  Plugins:             AutoMode und Brewmod (Claude Code lädt sie beim Start)"
         fi
         if [ "$TOOL_OPENCODE" = on ]; then
             guest_has "$root/root/.opencode/bin/opencode" && echo "  OpenCode:            ok" || echo "  OpenCode:            FEHLT"
@@ -746,7 +746,6 @@ cmd_perf() {
     perf_line "Vorlesen (Piper, Articulino):" TEXT_SPEAK
     perf_line "S1-Router (Effort-Wahl):" TEXT_S1
     perf_line "Skejja (Sprachbefehle):" TEXT_SKEJJA
-    echo "effort-router: rechnet nicht auf dem Gerät, kostet 1-3 s je Anfrage."
 }
 
 case "${1:-}" in
