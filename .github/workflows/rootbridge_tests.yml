@@ -73,6 +73,6 @@ jobs:
           sudo apt-get install -y shellcheck
           shellcheck -x -S warning \
             install.sh uninstall.sh \
-            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh \
+            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh \
             guest/bin/androidsu guest/bin/rootbridge-open guest/bin/rootbridge-claude guest/bin/rootbridge-codex guest/bin/rootbridge-update guest/bin/rootbridge-apt guest/bin/rootbridge-speak \
             guest/install-guest.sh guest/setup-guest.sh tests/*.sh

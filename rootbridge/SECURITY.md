@@ -15,7 +15,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   One dialog at a time. A dismissed dialog shows again and a Yes within one second of its appearing (a slip while typing) is asked
   again; with the Termux:API of this repository (`api/`) the dialog also counts down, closes itself at the deadline and only a tap on
   Yes or No answers it.
-* **The guest cannot reach Termux.** Agent sessions and shells open with `proot-distro login --isolated` and get only
+* **What a root command changes is saved first.** The daemon reads from the command which files change; the dialog names
+  them, or warns that it cannot tell. After your Yes they are saved, then the command runs; a backup that fails (more than
+  50 MB, an error, no confirmation from the backup script) means the command does not run. The backups lie in
+  `/data/adb/rootbridge/backups`, which only Android root reads and writes, for 30 days; `rootbridge root-restore` brings
+  them back, and refuses when a folder has become a link since. The root part runs with Android's own tools only, never with
+  programs of Termux.
+* **The guest does not see the files of Termux.** Agent sessions and shells open with `proot-distro login --isolated` and get only
   `~/.rootbridge` (the requests and the refusals), the shared storage (`/sdcard`, `/storage/emulated/0`: your phone files,
   as before, nothing of Termux) and, with voice, the PulseAudio cookie. They see neither the Termux home
   nor `usr`: not the daemon, not the `su` wrapper of Termux, not the files Termux runs at its next start (`.bashrc`,
@@ -28,7 +34,7 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   from the environment, not from the config). Only plain `https://` URLs are opened (no whitespace, quotes, control
   characters; ≤ 8 KiB; ≤ 10 per minute). Control characters are stripped from what the dialog shows.
 * **Audit log.** Every decision is appended to `~/.rootbridge/audit.log` (`ALLOW`, `DENY-USER`, `ASK-TIMEOUT`, `ASK-FAIL`,
-  `STALE`, ...). The guest can write that file: it is a record for you, not evidence against a hostile guest.
+  `STALE`, `BACKUP`, `BACKUP-FAIL`, `ROOT-RESTORE`, ...). The guest can write that file: it is a record for you, not evidence against a hostile guest.
 * **Codex pre-commit review.** With Claude Code and Codex installed, a second hook (`codex-precommit-review.py`, managed
   settings, `onFailure: "block"`) lets Codex review every `git commit` of Claude Code, a strict loop that fails closed (no
   login, plugin or `node`, or a failing Codex blocks the commit). The approved diffs live in `~/.claude/codex-precommit`. Only you switch it off: `rootbridge codex-off`. The hook's log and state live in a
@@ -46,6 +52,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 * **The isolated guest still runs as the Termux user, with `/dev`.** It has no `su` binary and no Termux files, but a
   process that talks to the root manager (Magisk) over its own socket would be outside this control. Revoke the root grant
   of Termux and use the dialog only if that matters to you; the project cannot close that gap.
+* **proot hides the files of Termux, not its processes.** The guest runs as the same Android user as Termux and sees its
+  processes in `/proc`; it can open their memory (`/proc/<pid>/mem`), the daemon's too, and so could probably change what
+  the daemon does, up to a root command without your Yes. That the memory opens was checked on a Hisense A9, changing it was
+  not tried. Nothing in proot closes this; only a guest that runs as another Android user would.
+* **The backup covers what the command says.** It reads the text: redirections, `sed -i`, `cp`, `mv`, `rm`, `chmod` and
+  their like. What a script does inside, Android's settings and packages (`settings put`, `pm`), a partition (`dd`) are not
+  saved; the dialog then warns. A new file is not removed by a restore.
 * **The bridge directory stays writable for the guest** (it has to be: the requests are files). A hostile process can create
   requests (each one costs you a dialog, you say no), forge notes (this can mislead the agent, it gives it no rights), and
   edit the audit log. It cannot forge your answer.

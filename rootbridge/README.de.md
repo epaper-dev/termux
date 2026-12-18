@@ -54,6 +54,12 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
 * **Ablehnungen erreichen den Agenten.** Der Daemon legt eine Notiz für den anfragenden Agenten ab (`~/.rootbridge/events/`),
   und der Hook `rootbridge-hook.py` (PostToolUse und UserPromptSubmit, in den Managed Settings von Claude Code und in
   `/etc/codex/requirements.toml` für Codex) gibt sie als Kontext weiter: Du hast abgelehnt, keine Umgehung (`su`, `adb`, Bridge-Dateien).
+* **Was ein Root-Befehl ändert, wird vorher gesichert.** Vor der Rückfrage liest der Daemon aus dem Befehl, welche Dateien
+  sich ändern (Umleitungen, `sed -i`, `cp`, `mv`, `rm`, `chmod` …), und nennt sie im Dialog, oder warnt, dass er es nicht
+  erkennen kann (ein Skript, `settings put`, `find -delete` …). Nach deinem Ja sichert er sie und führt erst dann den Befehl
+  aus; scheitert die Sicherung (mehr als 50 MB, ein Fehler), läuft er nicht. Die Sicherungen liegen 30 Tage in
+  `/data/adb/rootbridge/backups`, das nur Android-Root liest und schreibt; `rootbridge root-restore` zeigt sie und holt eine
+  zurück. Sie erfassen, was der Befehl nennt, nicht was ein Skript darin tut oder was Android anderswo speichert.
 * **Der Gast ist von Termux abgeschnitten.** Agent-Sitzungen und Shells starten mit `proot-distro login --isolated` und binden nur
   `~/.rootbridge`, den gemeinsamen Speicher (`/sdcard`) und, für Voice, das PulseAudio-Cookie ein: kein Termux-Home, kein `usr`, kein Daemon, kein `su`-Wrapper
   (`GUEST_ISOLATE=off` in der Termux-Konfig schaltet das ab). Die Hooks nutzen deshalb das eigene `python3` des Gastes.
@@ -412,6 +418,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `ubuntu` / `rootbridge shell` | normale Ubuntu-Shell in diesem Terminal (startet den Daemon für `androidsu`, aber weder Claude Code noch eine tmux-Sitzung; Widget „Ubuntu“) |
 | `rootbridge attach` | Standardprogramm öffnen: Claude Code, bei einer Installation ohne Claude Code stattdessen Codex |
 | `rootbridge status` | Daemon, Session, Gast-Installation, letzte Audit-Zeilen |
+| `rootbridge root-restore [ID]` | vor Root-Befehlen gesicherte Dateien: auflisten, oder eine Sicherung ansehen und zurückholen |
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
 | `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser) |
 | `rootbridge stop` | Session und Daemon stoppen |

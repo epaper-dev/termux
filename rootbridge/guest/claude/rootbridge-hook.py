@@ -28,6 +28,7 @@ MESSAGES = {
     "DENY-USER": "Der Nutzer hat die Root-Anfrage %s in Termux abgelehnt.",
     "ASK-TIMEOUT": "Der Nutzer hat auf die Root-Anfrage %s in Termux nicht rechtzeitig geantwortet; sie wurde abgelehnt.",
     "ASK-FAIL": "Die Root-Anfrage %s wurde abgelehnt, weil die Rückfrage in Termux nicht angezeigt werden konnte.",
+    "BACKUP-FAIL": "Die Root-Anfrage %s wurde nicht ausgeführt, weil sich die betroffenen Dateien nicht sichern ließen.",
 }
 
 

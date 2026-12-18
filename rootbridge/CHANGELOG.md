@@ -17,6 +17,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **`rootbridge help` shows the whole list again**, it ended at `voice speak`.
 * **Codex reviews the commits again.** Under proot the sandbox of Codex did not start in a Debian guest, so Codex saw
   nothing, still answered `ALLOW` and the hook counted it. The review now runs `codex exec` without any tool (the sandbox
   would not keep it from writing under proot) and gets the change in the request; a change it cannot be shown, or a tool
@@ -27,6 +28,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **Files are saved before a root command changes them.** The daemon reads the files from the command, the dialog says what
+  is saved first (or warns that it cannot tell), and a failed backup means the command does not run. The backups lie in
+  `/data/adb/rootbridge/backups` for 30 days; `rootbridge root-restore` lists them and brings one back. SECURITY.md now says
+  that the guest can reach the memory of Termux processes (proot hides files, not processes). Tests:
+  `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
 * **Messages from your other sessions, if you want them** (`--cross-session`, off by default, asked once with Claude
   Code, stored as `CROSS_SESSION`): the guest's `~/.claude/settings.json` gets `crossSessionInbound: "accept"` and
   `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the

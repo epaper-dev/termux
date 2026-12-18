@@ -4,7 +4,8 @@
 # Runs in Termux (outside proot). Executes Android-root requests of the guest
 # ONLY after the user confirmed the command in an Android dialog (termux-dialog)
 # that this daemon shows itself. The guest can write requests, but the answer is
-# the output of the dialog, never a file: no confirmation, no root. A refusal is
+# the output of the dialog, never a file: no confirmation, no root. What the command
+# changes is saved first (rootbridge root-restore brings it back). A refusal is
 # also written as a note for the hook of the agent that asked (events/).
 #
 # Also opens validated https URLs (login pages) in the Android browser.
@@ -42,7 +43,7 @@ refuse() {
 }
 
 handle_request() {
-    local id="$1" req work cmd mtime age out code
+    local id="$1" req work cmd mtime age out code plan saved confirmed
     local -a su_args
     req="$BRIDGE_DIR/req-$id.txt"
     work="$req.work"
@@ -78,7 +79,9 @@ handle_request() {
         refuse "$id" ASK-FAIL "Abgelehnt: Der Befehl ist zu lang für die Rückfrage ($MAX_ASK_CHARS Zeichen). Als Skriptdatei ausführen und dem Nutzer die Datei zeigen." "$cmd"
         rm -f "$work"; return 0
     fi
-    rb_ask "$RB_AGENT" "$(printf '%s' "$cmd" | tr -d '\000-\010\013-\037')"
+    # the files that the command changes, as far as its text says
+    plan="$(printf '%s' "$cmd" | timeout 20 python3 -I "$RB_LIB_DIR/rootbridge-rootbackup.py")" || plan=unclear
+    rb_ask "$RB_AGENT" "$(printf '%s' "$cmd" | tr -d '\000-\010\013-\037')" "$plan"
     case $? in
         0) ;;
         1) refuse "$id" DENY-USER "Abgelehnt: Der Nutzer hat die Root-Anfrage in Termux abgelehnt. Keine Umgehung versuchen (su, adb, magisk, Dateien im Bridge-Ordner)." "$cmd"
@@ -89,6 +92,18 @@ handle_request() {
            rm -f "$work"; return 0 ;;
     esac
 
+    if [[ "$plan" == *$'\n'* ]]; then      # files to save: without their backup the command does not run
+        # a backup counts only when the script confirms it with its line (su may write lines of its own)
+        if ! saved="$(rb_root_backup save "${plan#*$'\n'}" "" "$cmd")" ||
+           ! confirmed="$(grep -m 1 '^rootbackup ' <<< "$saved")"; then
+            # the details name files that a wildcard found: the guest learns none of them, they stay in Termux
+            ( umask 077; printf '%s %s\n' "$(date '+%F %T')" "$(tr '\n' ' ' <<< "$saved")" \
+                >> "$(dirname "$RB_CONFIG")/backup-error.log" ) 2>/dev/null
+            refuse "$id" BACKUP-FAIL "Abgelehnt: Die betroffenen Dateien ließen sich vorher nicht sichern, der Befehl wurde nicht ausgeführt. Einzelheiten stehen in Termux (backup-error.log im Ordner der Konfiguration)." "$cmd"
+            rm -f "$work"; return 0
+        fi
+        rb_audit BACKUP 0 "${confirmed#rootbackup }"
+    fi
     read -r -a su_args <<< "$SU_ARGS"
     out="$("$RB_SU" "${su_args[@]}" "$cmd" 2>&1)"
     code=$?

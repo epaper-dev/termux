@@ -56,6 +56,12 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
 * **Los rechazos llegan al agente.** El daemon deja una nota para el agente que preguntó (`~/.rootbridge/events/`) y el hook
   `rootbridge-hook.py` (PostToolUse y UserPromptSubmit, en los managed settings de Claude Code y en `/etc/codex/requirements.toml`
   para Codex) la entrega como contexto: rechazaste, sin rodeos (`su`, `adb`, archivos del puente).
+* **Lo que cambia un comando root se guarda antes.** Antes de preguntar, el daemon lee en el comando qué archivos cambian
+  (redirecciones, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) y lo dice en el diálogo, o avisa de que no puede saberlo (un
+  script, `settings put`, `find -delete`, …). Tras tu Sí los guarda y solo entonces ejecuta el comando; si la copia falla
+  (más de 50 MB, un error), no se ejecuta. Las copias quedan 30 días en `/data/adb/rootbridge/backups`, que solo el root de
+  Android lee y escribe; `rootbridge root-restore` las muestra y recupera una. Cubren lo que el comando nombra, no lo que
+  hace un script por dentro ni lo que Android guarda en otro sitio.
 * **El invitado está aislado de Termux.** Las sesiones de agentes y shells arrancan con `proot-distro login --isolated` y solo
   enlazan `~/.rootbridge`, el almacenamiento compartido (`/sdcard`) y, para voz, la cookie de PulseAudio: sin home de Termux, sin `usr`, sin daemon, sin el wrapper `su`
   (`GUEST_ISOLATE=off` en la configuración de Termux lo desactiva). Los hooks usan por eso el `python3` propio del invitado.
@@ -384,6 +390,7 @@ root te siguen preguntando.
 | `ubuntu` / `rootbridge shell` | shell Ubuntu simple en este terminal (inicia el daemon para `androidsu`, pero no Claude Code ni una sesión de tmux; widget «Ubuntu») |
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |
 | `rootbridge status` | daemon, sesión, instalación en el invitado, últimas líneas de auditoría |
+| `rootbridge root-restore [ID]` | archivos guardados antes de un comando root: listarlos, o ver una copia y recuperarla |
 | `rootbridge login <server>` | `claude mcp login <server>` con traspaso al navegador |
 | `rootbridge codex-login` | `codex login` con traspaso al navegador (`--device-auth` sin navegador) |
 | `rootbridge stop` | detener sesión y daemon |

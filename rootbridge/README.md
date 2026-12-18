@@ -55,6 +55,12 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
 * **Refusals reach the agent.** The daemon leaves a note for the agent that asked (`~/.rootbridge/events/`), and the hook
   `rootbridge-hook.py` (PostToolUse and UserPromptSubmit, in the managed settings of Claude Code and in
   `/etc/codex/requirements.toml` for Codex) hands it over as context: you said no, no workarounds (`su`, `adb`, bridge files).
+* **What a root command changes is saved first.** Before it asks, the daemon reads from the command which files change
+  (redirections, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) and says so in the dialog, or warns that it cannot tell (a script,
+  `settings put`, `find -delete`, …). After your Yes it saves them, then runs the command; if saving fails (more than 50 MB,
+  an error), the command does not run. The backups lie in `/data/adb/rootbridge/backups`, which only Android root reads and
+  writes, for 30 days; `rootbridge root-restore` lists them and brings one back. They cover what the command names, not what
+  a script does inside it or what Android keeps elsewhere.
 * **The guest is cut off from Termux.** Agent sessions and shells open with `proot-distro login --isolated` and bind in
   only `~/.rootbridge`, the shared storage (`/sdcard`) and, for voice, the PulseAudio cookie: no Termux home, no `usr`, no daemon, no `su` wrapper
   (`GUEST_ISOLATE=off` in the Termux config switches that off). The hooks therefore use the guest's own `python3`.
@@ -377,6 +383,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `ubuntu` / `rootbridge shell` | plain Ubuntu shell in this terminal (starts the daemon for `androidsu`, but no Claude Code and no tmux session; widget "Ubuntu") |
 | `rootbridge attach` | open the default tool: Claude Code, or Codex on an installation without Claude Code |
 | `rootbridge status` | daemon, session, guest install, last audit lines |
+| `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
 | `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser) |
 | `rootbridge stop` | stop session and daemon |
