@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Test: `rootbridge agents-install DIR` installs the agent apps as Android root, after asking, and gives each the battery
+# exception. Nothing real is touched: `su` runs the script it is given in a shell, `pm` and `cmd` are stubs that write a log
+# line (pm reads the APK from its standard input, like the real one), the folder where root checks an APK is a fake one, fake
+# HOME/PREFIX/BRIDGE_DIR.
+#   bash tests/test_agents_install.sh
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+. "$ROOT/tests/lib.sh"
+
+make_tmp
+mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home" "$T/prefix/bin" "$T/apks" "$T/stage"
+sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$T/lib/termux-rootbridge/rootbridge-lib.sh"
+cat > "$T/stubs/su" <<'STUB'
+#!/bin/bash
+# su -c <script>: runs the script (no root here); STUB_SWAP names a file that is swapped before it runs
+[ "$1" = -c ] && shift
+[ -z "${STUB_SWAP:-}" ] || printf swapped > "$STUB_SWAP"
+exec bash -c "$1"
+STUB
+cat > "$T/stubs/pm" <<'STUB'
+#!/bin/bash
+echo "pm $*" >> "$STUB_LOG"
+case "$1" in
+    install) wc -c >> "$STUB_LOG"; echo "${STUB_PM_INSTALL:-Success}"; [ "${STUB_PM_INSTALL:-Success}" = Success ] ;;
+    list) echo "package:${*: -1} uid:10${#STUB_LOG}" ;;
+esac
+STUB
+cat > "$T/stubs/cmd" <<'STUB'
+#!/bin/bash
+echo "cmd $*" >> "$STUB_LOG"
+[ -z "${STUB_NO_ADDED:-}" ] && echo "Added: ${*: -1}"
+exit 0
+STUB
+chmod +x "$T/bin/rootbridge" "$T/stubs/su" "$T/stubs/pm" "$T/stubs/cmd"
+export STUB_LOG="$T/stub.log" BRIDGE_DIR="$T/bridge"
+: > "$STUB_LOG"
+for n in claude codex; do printf 'apk-%s' "$n" > "$T/apks/rootbridge-agent-$n.apk"; done
+
+rb() {   # rb <answer> <args...>: run the copied rootbridge, the answer goes to its question; exit code in $RC
+    local answer="$1"; shift
+    : > "$STUB_LOG"; rm -f "$BRIDGE_DIR/audit.log"
+    printf '%s\n' "$answer" | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_AGENT_STAGE="$T/stage" \
+        "$@" > "$T/out.txt" 2>&1
+    RC=$?
+}
+calls() { grep -c "$1" "$STUB_LOG" || true; }
+rbi() { local answer="$1"; shift; rb "$answer" bash "$T/bin/rootbridge" agents-install "$@"; }
+
+# --- without a folder, or with a folder that has no app
+rbi n
+check "ohne Ordner: Fehler" 1 "$RC"
+check "ohne Ordner: Aufruf wird genannt" 1 "$(grep -c 'Aufruf: rootbridge agents-install' "$T/out.txt")"
+mkdir "$T/empty"
+rbi j "$T/empty"
+check "Ordner ohne App: Fehler" 1 "$RC"
+check "Ordner ohne App: nichts installiert" 0 "$(calls '^pm install')"
+
+# --- a name that is no plain name never reaches su
+printf x > "$T/apks/rootbridge-agent-Evil;x.apk"
+rbi j "$T/apks"
+check "unsicherer Name: Fehler" 1 "$RC"
+check "unsicherer Name: nichts installiert" 0 "$(calls '^pm install')"
+rm "$T/apks/rootbridge-agent-Evil;x.apk"
+
+# --- the shown checksum is shown, and a file swapped after the question is not installed
+sha_claude="$(sha256sum "$T/apks/rootbridge-agent-claude.apk" | cut -d' ' -f1)"
+rbi n "$T/apks"
+check "die Prüfsumme steht in der Rückfrage" 1 "$(grep -c "^  $sha_claude  rootbridge-agent-claude.apk" "$T/out.txt")"
+rb j env STUB_SWAP="$T/apks/rootbridge-agent-claude.apk" bash "$T/bin/rootbridge" agents-install "$T/apks"
+check "getauschte Datei: Fehler" 1 "$RC"
+check "getauschte Datei: Grund steht in der Ausgabe" 1 "$(grep -c 'seit der Rückfrage geändert' "$T/out.txt")"
+check "getauschte Datei: nichts installiert" 0 "$(calls '^pm install')"
+check "getauschte Datei: der Zwischenordner ist leer geräumt" 0 "$(find "$T/stage" -mindepth 1 | wc -l)"
+printf 'apk-claude' > "$T/apks/rootbridge-agent-claude.apk"
+
+check "Ordner im Temp-Ordner: keine Warnung vor dem gemeinsamen Speicher" 0 "$(grep -c 'gemeinsamen Speicher' "$T/out.txt")"
+
+# --- no: nothing happens
+rbi n "$T/apks"
+check "Antwort nein: Exit 0" 0 "$RC"
+check "Antwort nein: nichts installiert" 0 "$(calls '^pm install')"
+check "Antwort nein: sagt es" 1 "$(grep -c 'Nichts geändert' "$T/out.txt")"
+
+# --- yes: both apps, each with the battery exception, and the user number is shown
+rbi j "$T/apks"
+check "Antwort ja: Exit 0" 0 "$RC"
+check "Installation von claude (Größe 10 Byte)" 1 "$(calls "^pm install -r -S 10\$")"
+check "Installation von codex (Größe 9 Byte)" 1 "$(calls "^pm install -r -S 9\$")"
+check "pm bekam beide Dateien über die Standardeingabe" "10 9" "$(grep -E '^(10|9)$' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+check "Akku-Ausnahme für claude" 1 "$(calls '^cmd deviceidle whitelist +dev.epaper.rootbridge.agent.claude$')"
+check "Akku-Ausnahme für codex" 1 "$(calls '^cmd deviceidle whitelist +dev.epaper.rootbridge.agent.codex$')"
+check "Benutzernummer wird gezeigt" 2 "$(grep -c 'installiert, Benutzernummer 10' "$T/out.txt")"
+check "kein Hinweis auf eine fehlende Akku-Ausnahme" 0 "$(grep -c ACHTUNG "$T/out.txt")"
+check "der Zwischenordner von Root ist leer geräumt" 0 "$(find "$T/stage" -mindepth 1 | wc -l)"
+check "Audit-Zeilen" 2 "$(grep -c 'AGENTS-INSTALL.0' "$BRIDGE_DIR/audit.log")"
+
+# --- the exception is not confirmed: the user is told
+rb j env STUB_NO_ADDED=1 bash "$T/bin/rootbridge" agents-install "$T/apks"
+check "ohne bestätigte Ausnahme: Exit 0" 0 "$RC"
+check "ohne bestätigte Ausnahme: Hinweis" 2 "$(grep -c ACHTUNG "$T/out.txt")"
+
+# --- pm refuses (e.g. another signature): stop, say why, no exception for an app that is not there
+rb j env STUB_PM_INSTALL="Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]" bash "$T/bin/rootbridge" agents-install "$T/apks"
+check "pm lehnt ab: Fehler" 1 "$RC"
+check "pm lehnt ab: Grund steht in der Ausgabe" 1 "$(grep -c 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' "$T/out.txt")"
+check "pm lehnt ab: keine Akku-Ausnahme" 0 "$(calls '^cmd deviceidle')"
+check "pm lehnt ab: Audit mit Fehlercode" 1 "$(grep -c 'AGENTS-INSTALL.1' "$BRIDGE_DIR/audit.log")"
+
+finish

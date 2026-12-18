@@ -390,6 +390,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `rootbridge attach` | open the default tool: Claude Code, or Codex on an installation without Claude Code |
 | `rootbridge status` | daemon, session, guest install, last audit lines |
 | `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
+| `rootbridge agents-install DIR` | the small apps (`rootbridge-agent-<name>.apk`) that give Claude Code, Codex and OpenCode a user number with network: asks, then installs them as root |
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
 | `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser) |
 | `rootbridge stop` | stop session and daemon |
