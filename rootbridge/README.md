@@ -317,17 +317,19 @@ a new window.
   hook takes the command apart like a shell and reviews a `git commit` that is run (also after `cd`, with `git -C`,
   behind `sudo` / `env` / `time`, inside `bash -c '…'` and `$(…)`); text in quotes or heredocs does not count. Git aliases
   (`git ci`) and scripts that commit are not recognised, and the review looks at the whole working tree (staged and unstaged, binary changes included) plus, when the same command runs
-  `git add`, the untracked files it can bring in (they are in no diff).
+  `git add`, the untracked files that add can bring in (they are in no diff): the ones its pathspecs name, as git matches
+  them, or every untracked file when that cannot be told (`git add -A`, a variable, `$(…)` or a pattern such as `*.py` in the
+  arguments, `xargs`, a `GIT_` variable in the command).
   Codex blocks only for security (a hole, a secret), privacy (data or logins sent where they should not go) and stability
   (a crash, a hang, data loss, broken functionality, a swallowed error), and only when it is confident; everything else, real
   edge cases too, comes as notes after `ALLOW`. Codex's suggested fixes go to Claude with the block and are weighed when fixing. When the review starts it says "Codex prüft den Commit" aloud (not with reading aloud off): it takes a while, and the note before the commit is read only after it. The review sees the working tree as it is when the command
   starts: what the same command changes before the commit (`sed -i … && git commit -a`, a build script) is not covered.
-  Codex reviews at effort `xhigh` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
+  Codex reviews at effort `high` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
   above it, because Claude Code's own cut-off ends a hook without a verdict). Every `git` call has a time limit and a size
   cap, the log is private (0600) and rotated and holds no command arguments, and what goes to Claude is cleaned of control
   characters, capped and marked as foreign text. Per device, the environment Claude Code starts with can set
   `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5), `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) and
-  `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `xhigh`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
+  `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `high`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
   that effort in Codex' own model list `~/.codex/models_cache.json`, else `gpt-6.1-sol`); raise the hook timeout in the managed settings together with the budget.
 * **Data.** The diff, the changed files and the new files the commit can bring in go to OpenAI, under the account you
   logged in with. Codex reads nothing else during the review.
@@ -345,7 +347,11 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
   `--opencode-update M`, `--no-opencode-update`); OpenCode's own update check is off.
 * **Guidelines.** With `--guidelines` the code quality block also goes into `~/.config/opencode/AGENTS.md`.
 * **Who reviews the commits.** `--reviewers codex|opencode|codex,opencode` (stored as `REVIEWERS`) chooses who reviews every
-  `git commit` of Claude Code; with both, the reviews run at the same time and both must say `ALLOW`. With Claude Code,
+  `git commit` of Claude Code. With `codex,opencode`, Codex reviews, and only when it reports that its usage limit is reached
+  does OpenCode review in its place, with the model set in OpenCode, or with the first that answers of the
+  models in `OPENCODE_REVIEW_MODEL` of the guest config (`provider/model`, separated by commas; `CODEX_PRECOMMIT_OPENCODE_MODEL`
+  wins). The change goes to the provider of that model, and free models may store it or train on it. Any other failure of Codex blocks the commit. Rejections are not remembered: once the quota
+  is used up, OpenCode can approve a diff that Codex rejected before. With Claude Code,
   Codex and OpenCode installed the installer asks once. Without Codex, OpenCode reviews. OpenCode reviews with an agent of
   its own that has no shell and reads only a snapshot the hook makes: the staged and unstaged diff and the changed files as
   they are now. Links, files over 1 MB and instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, which OpenCode
@@ -355,15 +361,15 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
   (the old names `codex-off` / `codex-on` still work).
 * **Data.** The diff and whatever OpenCode reads in the working tree go to the provider you logged OpenCode in with.
 
-## Automatic effort
+## Plugins AutoMode and Brewmod
 
-`install.sh --effort-auto effort-router` (off by default; with Claude Code the installer asks once, stored as `EFFORT_AUTO`,
-`--no-effort-auto` turns it off again) lets Claude Code pick the effort of each request itself: low for a typo, high for a
-security review. Claude Code loads the plugin [effort-router](https://github.com/cfitzgerald-pd/effort-router), pinned to
-one commit, from the managed settings (a marketplace declared inline in the settings; nothing of it is in this repository).
-Claude classifies each request and invokes one of the skills `effort-low` to `effort-max`, which sets the effort for that
-turn. It costs about 1 to 3 s and a few tokens per request; the plugin logs the turns (`~/.claude/effort-router/usage`,
-report with the skill `effort-report`). It does not pick a model: Claude Code cannot switch it per request.
+`install.sh --mods` (off unless chosen; with Claude Code the installer asks once, default yes, stored as `MODS`,
+`--no-mods` turns it off again) lets Claude Code load two plugins at startup: [AutoMode](https://github.com/mralexivy/AutoMode)
+and Brewmod (`brewmod-plan-effort` of [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Both are declared
+in the managed settings as marketplaces fetched over https, without auto update; nothing of them is in this repository, so
+they follow the default branch of their repositories when they are fetched first. Their options (`pluginConfigs` in
+`~/.claude/settings.json`) are written where none are set yet; options you changed stay. They replace the automatic effort of
+earlier versions (effort-router): `install.sh` takes its declaration and its config line (`EFFORT_AUTO`) away.
 
 ## Messages from your other sessions
 
@@ -449,7 +455,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes
-  in ends the reading. With the stock Termux:API music just plays on.
+  in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 4 seconds after the last text, so it does not swell between two texts. With the stock Termux:API music just plays on.
 
 **Triggers without root** (the Termux app of this repository, `app/`, shows "Termux push to talk" to Android; each one runs `ptt toggle`: one
 event, the first starts talking, the next stops):
@@ -523,7 +529,7 @@ Termux: `~/.config/termux-rootbridge/config` (parsed as data, never executed): `
 `ASK_TIMEOUT`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
 Guest: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (seconds for the
-download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `EFFORT_AUTO` (`off` or `effort-router`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
+download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `MODS` (`on` or `off`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
 
 `NOFILE_LIMIT` (default `2048`, `0` = leave the limit alone) is the file-descriptor limit Claude Code is started with.
 Claude Code closes every descriptor up to that limit after each fork, and under proot every `close()` is a trapped

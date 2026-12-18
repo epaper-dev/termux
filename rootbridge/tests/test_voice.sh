@@ -432,6 +432,7 @@ case "\$*" in
 esac
 API
 chmod +x "$T/fake-api"; mkdir -p "$T/ftmp"
+export RB_FOCUS_HOLD=0   # the tests below release at once; the hold between two texts has its own test
 focus() {   # focus <rounds>: that many rounds of rb_speak_focus in one daemon; prints the state after each
     ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
       for _ in $(seq "$1"); do rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; done )
@@ -440,6 +441,7 @@ focus() {   # focus <rounds>: that many rounds of rb_speak_focus in one daemon; 
 check "Fokus: kein Vorlesen, keine Frage an Android"       "leer;leer;0" "$(focus 2)$(wc -l < "$T/af.log" | tr -d ' ')"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 : > "$T/af.log"
 check "Fokus: der Gast liest, Termux holt den Fokus"       "held;" "$(focus 1)"
 check "Fokus: erst status, dann request"                   "AudioFocus --es action status|AudioFocus --es action request" "$(paste -sd'|' "$T/af.log")"
@@ -456,17 +458,20 @@ check "Fokus: ein Anruf beendet das Vorlesen"              "beendet ja" "$(alive
 check "Fokus: der Player liest call in speak-focus"        "$PLAYER call" "$(head -n 1 "$BRIDGE_DIR/speak-focus")"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 echo none > "$T/af.status"; echo call > "$T/af.request"
 focus 1 >/dev/null; sleep 0.3
 check "Fokus: Anruf beim Anfordern beendet das Vorlesen"   beendet "$(alive "$PLAYER")"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 echo granted > "$T/af.request"
 check "Fokus: Ende des Vorlesens gibt ihn frei"            "held;leer;1" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
     : > "$T/af.log"; rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; kill "$PLAYER"; sleep 0.3
     rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 echo granted > "$T/af.request"; echo failed > "$T/af.release"
 check "Fokus: Freigabe ohne Bestätigung wird wiederholt"  "held;held;held;released;leer;" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
     rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; kill "$PLAYER"; sleep 0.3
@@ -474,6 +479,7 @@ check "Fokus: Freigabe ohne Bestätigung wird wiederholt"  "held;held;held;relea
     echo released > "$T/af.release"; printf 'released;'; rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}" ) )"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 : > "$T/af.status"; : > "$T/af.log"   # the stock Termux:API never answers AudioFocus
 check "Fokus: Termux:API ohne AudioFocus, immer seltener gefragt" "leer;leer;leer;leer;leer;leer;leer;leer;3" "$(focus 8)$(wc -l < "$T/af.log" | tr -d ' ')"
 check "Fokus: dann liest der Player off in speak-focus"    "$PLAYER off" "$(head -n 1 "$BRIDGE_DIR/speak-focus")"
@@ -487,6 +493,7 @@ check "Fokus: gehalten, eine Antwort fehlt: bleibt gehalten" "held;held;held;hel
     for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done ) )"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
 echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
 echo none > "$T/af.status"; : > "$T/af.request"; echo released > "$T/af.release"; rm -f "$T/ftmp/rootbridge-audio-focus"
 check "Fokus: request ohne Antwort zählt als gehalten, wird gemerkt und freigegeben" "held;ja;held;leer;nein" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
     rb_speak_focus; printf '%s;%s;' "$RB_SPEAK_FOCUS" "$(has "$T/ftmp/rootbridge-audio-focus")"; kill "$PLAYER"; sleep 0.3
@@ -501,22 +508,38 @@ check "Fokus: ein neuer Daemon gibt den Fokus eines beendeten frei" "held;leer;1
 ln -s "$T/wertvoll4" "$BRIDGE_DIR/speak-focus" 2>/dev/null || { rm -f "$BRIDGE_DIR/speak-focus"; ln -s "$T/wertvoll4" "$BRIDGE_DIR/speak-focus"; }
 echo wertvoll > "$T/wertvoll4"
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
-echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo held > "$T/af.status"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo held > "$T/af.status"
 focus 1 >/dev/null
 check "Fokus: speak-focus über einem Link: Ziel unberührt, eigene Datei" "wertvoll nein $PLAYER granted" \
     "$(cat "$T/wertvoll4") $([ -L "$BRIDGE_DIR/speak-focus" ] && echo ja || echo nein) $(head -n 1 "$BRIDGE_DIR/speak-focus")"
 kill "$PLAYER" 2>/dev/null; rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-stopped" "$BRIDGE_DIR/speak-focus"
 # daemon.log names each change of the focus once, with what asked for it; a pid that is gone writes nothing
 player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
-echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo none > "$T/af.status"; echo granted > "$T/af.request"; echo released > "$T/af.release"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"; echo granted > "$T/af.request"; echo released > "$T/af.release"
 ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
   rb_speak_focus; echo held > "$T/af.status"; rb_speak_focus; rb_speak_focus; kill "$PLAYER"; sleep 0.3
   rb_speak_focus; rb_speak_focus ) 2> "$T/focus.err"
 check "Fokus-Protokoll: angefordert mit Vorleser, einmal"  1 "$(grep -c "Audiofokus: für Vorleser $PLAYER: granted$" "$T/focus.err")"
 check "Fokus-Protokoll: freigegeben, einmal; sonst nichts" "1 2" "$(grep -c 'Audiofokus: freigegeben$' "$T/focus.err") $(wc -l < "$T/focus.err" | tr -d ' ')"
+# the music goes down only when the player has its first sound ready (speak-ready), not while the text is computed
+player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; rm -f "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"; : > "$T/af.log"
+check "Fokus: der Player rechnet noch, keine Frage an Android"  "leer;0" "$(focus 1)$(wc -l < "$T/af.log" | tr -d ' ')"
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"
+check "Fokus: der Player meldet bereit, der Fokus kommt"        "held;" "$(focus 1)"
+echo 1 > "$BRIDGE_DIR/speak-ready"
+echo none > "$T/af.status"
+check "Fokus: speak-ready eines anderen Players zählt nicht"    "leer;" "$(focus 1)"
+# between two texts the focus is kept for RB_FOCUS_HOLD rounds, then released
+echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"; echo released > "$T/af.release"
+check "Fokus: zwischen zwei Texten bleibt er gehalten, danach frei" "held;held;held;held;leer;1" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp" RB_FOCUS_HOLD=4; . "$LIB"
+    : > "$T/af.log"; rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; kill "$PLAYER"; sleep 0.3; echo held > "$T/af.status"
+    for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
+    rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
 echo 999999 > "$BRIDGE_DIR/speak.pid"
 check "speak.pid mit einem beendeten Prozess: keine Fehlerzeile" "" "$( ( RB_PROC_DIR=/proc; . "$LIB"; rb_speak_player ) 2>&1 )"
-rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
 
 # the audio focus while Claude Code records for /voice (its recorder `rec ... --buffer 1024 -t raw`): music quieter as well
 bash -c 'exec -a rec python3 -c "import time; time.sleep(30)" --buffer 1024 -t raw' & REC=$!
@@ -903,7 +926,7 @@ ainst() {   # ainst <answers> [args]: like sinst, with the answers on stdin; onl
     printf '%s' "$answers" | env HOME="$SH" PREFIX="$SP" PATH="$T/sbindir:$T/sstubs:$PATH" ROOTBRIDGE_ALLOW_GUEST=1 \
         BRIDGE_DIR="$SH/.rootbridge" STUB_LOG="$ILOG" STUB_STATE="$T/state" RB_SU="$T/sstubs/su" \
         ROOTBRIDGE_FORCE_INTERACTIVE=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot \
-        --claude --codex --no-opencode --no-effort-auto --no-cross-session --speak --voice --language de ${phantom:+"$phantom"} "$@" > "$T/install.log" 2>&1
+        --claude --codex --no-opencode --no-mods --no-cross-session --speak --voice --language de ${phantom:+"$phantom"} "$@" > "$T/install.log" 2>&1
     IRC=$?
 }
 SCFG="$SH/.config/termux-rootbridge/config"

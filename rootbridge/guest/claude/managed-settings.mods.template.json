@@ -1,0 +1,22 @@
+{
+  "extraKnownMarketplaces": {
+    "automode": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/mralexivy/AutoMode.git"
+      },
+      "autoUpdate": false
+    },
+    "claude-brewcode": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/kochetkov-ma/claude-brewcode.git"
+      },
+      "autoUpdate": false
+    }
+  },
+  "enabledPlugins": {
+    "automode@automode": true,
+    "brewmod-plan-effort@claude-brewcode": true
+  }
+}
