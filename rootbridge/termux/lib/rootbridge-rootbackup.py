@@ -5,6 +5,7 @@ before it runs the command (rootbridge-rootbackup.sh).
 stdin: the command. stdout: "ok", or "unclear" (more may change than the lines below say: a script, a variable, a
 program it does not know, ...), then one line "<kind> <path>" each, the path possibly a shell pattern:
   f  the content            n  the content, unless it is a folder (the destination of cp, mv, ln)
+  l  the link itself, only if it is one (the destination of ln -n or -T and of mv -T: it replaces the link, not what it points to)
   c  "<folder> TAB <source>": what has the name of the source in such a destination (the dialog does not name it)
   m  owner and mode         r  owner and mode of everything below
   v  "<destination> TAB <source>": mv; it writes through a link there only when it has to copy
@@ -240,6 +241,9 @@ def add_copies(plan, name, sources, options, folder, through, cwd):
         for word in sources:
             plan.add("f", word, cwd)
             plan.add_move(destination, word, cwd)
+    replaces_link = r"--no-dereference|--no-target-directory|-[A-Za-z]*[nT]" if name == "ln" else r"--no-target-directory|-[A-Za-z]*T"
+    if name in ("ln", "mv") and has(options, replaces_link) and not destination.endswith("/"):
+        plan.add("l", destination, cwd)   # a link to a folder there is replaced itself, a real folder still takes the source in
     if has(options, r"--no-target-directory|-[A-Za-z]*T"):   # the destination itself; a folder only through what -T merges into it
         plan.add("N" if through else "n", destination, cwd)
         if name == "cp":   # -T merges the source into it

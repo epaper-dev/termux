@@ -67,6 +67,10 @@ class TestFiles(unittest.TestCase):
         self.check(["ok", "N /data/d", "C /data/d\t/a", "C /data/d\t/b"], "cp a b /data/d")
         self.check(["ok", "n /data/d", "c /data/d\t/s/a"], "install -m 644 /s/a /data/d")
         self.check(["ok", "n /data/d", "c /data/d\t/s/x"], "ln -sf /s/x /data/d")
+        # -n: a link to a folder there is replaced itself (a real folder still takes the link in)
+        self.check(["ok", "l /data/d", "n /data/d", "c /data/d\t/s/x"], "ln -sfn /s/x /data/d", "ln -s -f -n /s/x /data/d")
+        self.check(["ok", "l /data/d", "n /data/d"], "ln -sT /s/x /data/d")
+        self.check(["ok", "f /data/a", "v /data/b\t/data/a", "l /data/b", "n /data/b"], "mv -T /data/a /data/b")
         self.check(["ok", "f /data/a", "v /data/b\t/data/a", "n /data/b", "c /data/b\t/data/a"], "mv /data/a /data/b")
         # a pattern is expanded by the script, as are the contents of a folder
         self.check(["ok", "N /data/d", "C /data/d\t/sdcard/new/*"],
@@ -366,6 +370,17 @@ class TestScript(unittest.TestCase):
         os.symlink("real", self.path("link"))
         code, out = self.save("cp a link", "N " + self.path("link"))
         self.assertEqual((code, out), (0, "rootbackup -\n"))
+
+    def test_ln_n_saves_a_link_to_a_folder_as_the_link_it_replaces(self):
+        os.makedirs(self.path("real"))
+        os.symlink("real", self.path("link"))
+        backup = self.backup("ln -sfn x link", "l " + self.path("link"))
+        os.remove(self.path("link"))
+        os.symlink("other", self.path("link"))
+        self.assertEqual(self.script("restore", self.base, backup)[0], 0)
+        self.assertEqual(os.readlink(self.path("link")), "real")
+        # nothing that is no link: a real folder is not saved
+        self.assertEqual(self.save("ln -sfn x real", "l " + self.path("real")), (0, "rootbackup -\n"))
 
     def test_a_restore_of_the_mode_does_not_call_chown_when_the_owner_is_the_same(self):
         # chown clears the file capabilities of a binary: it is called only where owner or group differ

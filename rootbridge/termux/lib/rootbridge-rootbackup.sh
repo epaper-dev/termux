@@ -81,6 +81,7 @@ save_file() {
     case $1 in
         [nN]) [ ! -d "$f" ] || return 0 ;;                    # a folder as destination, also a link to one: the command writes into it
         [mr]) [ -e "$f" ] || return 0 ;;                      # a link to nothing has no owner or mode
+        l) [ -L "$f" ] || return 0 ;;                         # ln -n: only a link there is replaced itself
     esac
     case $1 in [FNC]) through=1 ;; *) through="" ;; esac      # a capital: the command writes through a link
     found=1
