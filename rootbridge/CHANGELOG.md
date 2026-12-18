@@ -58,6 +58,14 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **`rootbridge agents-install DIR` installs the apps of the agents** (first piece of the user separation; nothing uses them yet).
+  On Android a process gets network only if its user number belongs to an installed app with the INTERNET permission, so
+  Claude Code, Codex and OpenCode each get a small app that holds nothing else (`rootbridge-agent-<name>.apk`, built by
+  `rootbridge/agents-apk/build.sh`, in CI by the workflow Rootbridge agent apps). The command shows the SHA-256 of each app
+  (to compare with the build log of the CI), asks, copies each app into a folder that only root reaches, checks it against
+  that checksum, installs it as Android root (through a pipe: the package manager reads no file of the shared storage) and
+  gives it the battery exception, without which app standby blocks the network of an app that was never opened.
+  Test: `tests/test_agents_install.sh`.
 * **Files are saved before a root command changes them.** The daemon reads the files from the command, the dialog says what
   is saved first (or warns that it cannot tell), and a failed backup means the command does not run. The backups lie in
   `/data/adb/rootbridge/backups` for 30 days; `rootbridge root-restore` lists them and brings one back. SECURITY.md now says

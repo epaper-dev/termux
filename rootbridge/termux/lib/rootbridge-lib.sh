@@ -51,6 +51,8 @@ RB_PROC_DIR="${RB_PROC_DIR:-/proc}"
 RB_STORAGE_DIR="${RB_STORAGE_DIR:-/storage/self/primary}"
 # of the files that root commands change (RB_BACKUP_DIR is install.sh's folder for the settings): only root gets in
 RB_ROOTBACKUP_DIR="${RB_ROOTBACKUP_DIR:-/data/adb/rootbridge/backups}"
+RB_AGENT_PACKAGE="${RB_AGENT_PACKAGE:-dev.epaper.rootbridge.agent}"   # the apps of rootbridge/agents-apk: <this>.claude, .codex, .opencode
+RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where root copies an APK to check it (only root reaches it)
 
 # --- config (parsed as data, never sourced) ---------------------------------
 rb_load_config() {

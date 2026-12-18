@@ -426,6 +426,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `rootbridge attach` | Standardprogramm öffnen: Claude Code, bei einer Installation ohne Claude Code stattdessen Codex |
 | `rootbridge status` | Daemon, Session, Gast-Installation, letzte Audit-Zeilen |
 | `rootbridge root-restore [ID]` | vor Root-Befehlen gesicherte Dateien: auflisten, oder eine Sicherung ansehen und zurückholen |
+| `rootbridge agents-install ORDNER` | die kleinen Apps (`rootbridge-agent-<Name>.apk`), die Claude Code, Codex und OpenCode eine Benutzernummer mit Netz geben: fragt, installiert sie dann als Root |
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
 | `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser) |
 | `rootbridge stop` | Session und Daemon stoppen |

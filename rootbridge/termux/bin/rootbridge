@@ -16,6 +16,7 @@
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
+#   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
 #   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
 #                        and back (asks what of it comes back; --no-device: without the device configuration)
@@ -758,6 +759,61 @@ cmd_root_restore() {
     rb_audit ROOT-RESTORE 0 "$1"
 }
 
+# agents-install DIR: installs the rootbridge-agent-<name>.apk files of DIR as Android root. On Android only an installed app
+# gives a user number network, so each agent gets an app that holds nothing but the INTERNET permission (rootbridge/agents-apk).
+# An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
+cmd_agents_install() {
+    local dir="${1:-}" apk name pkg out answer script
+    local -a apks=() su_args
+    local -A sums=()
+    # the APK is copied once into a folder that only root reaches (not /data/local/tmp: the shell user writes there), checked
+    # against the checksum of the question and handed to pm through a pipe (system_server reads no file of the shared storage)
+    local template='mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordner nicht angelegt"; exit 1; }
+trap '"'"'rm -rf "$d"'"'"' EXIT
+cp "@APK@" "$d/app.apk" || { echo "Kopieren fehlgeschlagen"; exit 1; }
+echo "@SHA@  $d/app.apk" | sha256sum -c - >/dev/null 2>&1 || { echo "Die Datei hat sich seit der Rückfrage geändert"; exit 1; }
+out=$(cat "$d/app.apk" | pm install -r -S "$(stat -c %s "$d/app.apk")" 2>&1)
+case $out in *Success*) ;; *) echo "$out"; exit 1 ;; esac
+cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
+pm list packages -U @PKG@ </dev/null 2>&1'
+    [ -d "$dir" ] || die "Aufruf: rootbridge agents-install <Ordner mit rootbridge-agent-<name>.apk>"
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht installieren"
+    dir="$(cd "$dir" && pwd)"
+    for apk in "$dir"/rootbridge-agent-*.apk; do
+        [ -f "$apk" ] || continue
+        name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
+        # both end up in a script for su: only plain characters
+        [[ "$name" =~ ^[a-z]+$ && "$apk" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "unerwarteter Name: $apk"
+        apks+=("$apk")
+        sums[$apk]="$(sha256sum "$apk" | cut -d' ' -f1)"
+    done
+    [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
+    echo "Diese Apps werden als Android-Root installiert. Vergleiche die Prüfsummen mit dem Bau-Protokoll (CI): nur das sagt, dass"
+    echo "es die Apps sind, die nichts als das Recht INTERNET haben:"
+    for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
+    case "$dir" in
+        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Vergleiche die Prüfsummen mit dem Bau-Protokoll (CI) und nimm besser einen Ordner in Termux." ;;
+    esac
+    read -r -p "Jetzt installieren? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    read -r -a su_args <<< "$SU_ARGS"
+    for apk in "${apks[@]}"; do
+        name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
+        pkg="$RB_AGENT_PACKAGE.$name"
+        script="${template//@STAGE@/$RB_AGENT_STAGE}"
+        script="${script//@APK@/$apk}"; script="${script//@PKG@/$pkg}"
+        script="${script//@SHA@/${sums[$apk]}}"
+        if out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+            rb_audit AGENTS-INSTALL 0 "$name"
+            echo "$name: installiert, $(sed -n 's/.*uid:\([0-9]*\).*/Benutzernummer \1/p' <<< "$out" | head -n 1)"
+            grep -q '^Added:' <<< "$out" || echo "  ACHTUNG: die Akku-Ausnahme ist nicht bestätigt, ohne sie bleibt das Netz der App gesperrt"
+        else
+            rb_audit AGENTS-INSTALL 1 "$name"
+            die "$name: Installation fehlgeschlagen: $out"
+        fi
+    done
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -785,6 +841,7 @@ case "${1:-}" in
     voice)        shift; cmd_voice "$@" ;;
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
     root-restore) shift; cmd_root_restore "$@" ;;
+    agents-install) shift; cmd_agents_install "$@" ;;
     perf)         cmd_perf ;;
     backup|restore) exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;

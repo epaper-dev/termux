@@ -398,6 +398,7 @@ root te siguen preguntando.
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |
 | `rootbridge status` | daemon, sesión, instalación en el invitado, últimas líneas de auditoría |
 | `rootbridge root-restore [ID]` | archivos guardados antes de un comando root: listarlos, o ver una copia y recuperarla |
+| `rootbridge agents-install CARPETA` | las pequeñas apps (`rootbridge-agent-<nombre>.apk`) que dan a Claude Code, Codex y OpenCode un número de usuario con red: pregunta y las instala como root |
 | `rootbridge login <server>` | `claude mcp login <server>` con traspaso al navegador |
 | `rootbridge codex-login` | `codex login` con traspaso al navegador (`--device-auth` sin navegador) |
 | `rootbridge stop` | detener sesión y daemon |
