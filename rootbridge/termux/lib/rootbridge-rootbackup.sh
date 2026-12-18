@@ -25,8 +25,8 @@ newline='
 '
 unwritten="Die Sicherung ließ sich nicht schreiben (Speicher voll?)"    # every write is checked before "rootbackup"
 odd_name="Ein Dateiname mit Zeilenumbruch lässt sich nicht sichern"     # in the lists it would be two names
-label=%C                # the SELinux label for stat; without SELinux (the tests) stat would fail on it
-stat -c %C / >/dev/null 2>&1 || label='?'
+label=%C                # the SELinux label for stat; without SELinux (the tests) stat fails on it or says words, not a label
+case $(stat -c %C / 2>/dev/null) in ''|'?'|*[[:space:]]*) label='?' ;; esac
 
 fail() {
     echo "$*"

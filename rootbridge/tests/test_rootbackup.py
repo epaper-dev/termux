@@ -603,6 +603,20 @@ class TestScript(unittest.TestCase):
         self.assertIn("rootbridge root-restore " + before[0], out)
         self.assertEqual(self.read("f"), "newer\n")
 
+    def test_a_stat_that_says_words_instead_of_a_label_gives_no_label(self):
+        # GNU stat without SELinux can print words for %C: they would shift the names of the meta lines
+        real = shutil.which("stat")
+        self.write("fake/stat", '#!/bin/sh\nfor a; do set -- "$@" "$(printf %s "$a" | sed "s|%C|not enabled here|g")"; shift; done\n'
+                   'exec ' + real + ' "$@"\n', 0o755)
+        env = dict(os.environ, PATH=self.path("fake") + os.pathsep + os.environ["PATH"])
+        self.write("d/f", "old\n", 0o640)
+        backup = self.backup_in("rm d/f", env, "f " + self.path("d/f"))
+        self.write("d/f", "new\n", 0o600)
+        self.assertEqual(self.script("restore", self.base, backup, env=env)[0], 0)
+        self.assertEqual(self.read("d/f"), "old\n")
+        shown = self.script("show", self.base, backup, env=env)[1].splitlines()
+        self.assertIn(self.path("d/f"), shown)
+
     def test_an_interrupted_save_is_not_listed(self):
         self.write("fake/mv", "#!/bin/sh\nkill -9 $PPID\n", 0o755)
         self.write("f", "f\n")
