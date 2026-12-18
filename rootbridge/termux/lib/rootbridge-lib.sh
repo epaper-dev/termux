@@ -4,6 +4,7 @@
 # Used by rootbridge-daemon and the rootbridge CLI inside Termux.
 
 # --- defaults ---------------------------------------------------------------
+RB_LIB_DIR="${BASH_SOURCE[0]%/*}"   # this file and the scripts that lie next to it
 BRIDGE_DIR="${BRIDGE_DIR:-$HOME/.rootbridge}"
 RB_CONFIG="${ROOTBRIDGE_CONFIG:-$HOME/.config/termux-rootbridge/config}"
 
@@ -48,6 +49,8 @@ RB_ASK_CMD="${RB_ASK_CMD:-${PREFIX:-/data/data/com.termux/files/usr}/libexec/ter
 RB_ASK_MIN_MS="${RB_ASK_MIN_MS:-1000}"   # a Yes sooner than this after the dialog appeared does not count
 RB_PROC_DIR="${RB_PROC_DIR:-/proc}"
 RB_STORAGE_DIR="${RB_STORAGE_DIR:-/storage/self/primary}"
+# of the files that root commands change (RB_BACKUP_DIR is install.sh's folder for the settings): only root gets in
+RB_ROOTBACKUP_DIR="${RB_ROOTBACKUP_DIR:-/data/adb/rootbridge/backups}"
 
 # --- config (parsed as data, never sourced) ---------------------------------
 rb_load_config() {
@@ -171,14 +174,51 @@ rb_ask_texts() {
     [ -n "$lang" ] || lang="$(getprop persist.sys.language 2>/dev/null)"
     lang="${lang%%[-_]*}"
     case "${lang,,}" in
-        de) RB_T_YES="Ja";  RB_T_NO="Nein"; RB_T_LEFT="noch %d s" ;;
-        es) RB_T_YES="Sí";  RB_T_NO="No";   RB_T_LEFT="quedan %d s" ;;
-        *)  RB_T_YES="Yes"; RB_T_NO="No";   RB_T_LEFT="%d s left" ;;
+        de) RB_T_YES="Ja";  RB_T_NO="Nein"; RB_T_LEFT="noch %d s"
+            RB_T_SAVES="Sicherung vorher:"
+            RB_T_PARTLY="ACHTUNG, nicht jede Änderung ist erkennbar. Sicherung nur von:"
+            RB_T_UNSEEN="ACHTUNG, nicht erkennbar, was sich ändert: keine Sicherung." ;;
+        es) RB_T_YES="Sí";  RB_T_NO="No";   RB_T_LEFT="quedan %d s"
+            RB_T_SAVES="Copia antes de:"
+            RB_T_PARTLY="ATENCIÓN, no se ven todos los cambios. Copia solo de:"
+            RB_T_UNSEEN="ATENCIÓN, no se ve qué cambia: sin copia." ;;
+        *)  RB_T_YES="Yes"; RB_T_NO="No";   RB_T_LEFT="%d s left"
+            RB_T_SAVES="Backup first:"
+            RB_T_PARTLY="WARNING, not every change can be seen. Backup only of:"
+            RB_T_UNSEEN="WARNING, cannot see what changes: no backup." ;;
     esac
 }
 
-# rb_ask <who> <command>: you decide in an Android dialog; the answer is the output of the dialog itself, not a file the
-# guest could write. Returns 0 = yes, 1 = no, 2 = no answer in time, 3 = dialog failed (termux-api missing, ...).
+# rb_backup_note <plan>: what the dialog says about the backup, from the output of rootbridge-rootbackup.py (nothing when
+# nothing is to be saved and nothing is unclear). It names at most 5 paths, not those of the "c", "C" and "v" lines, and
+# stays short, so the command below it stays in sight.
+rb_backup_note() {
+    local paths
+    paths="$(awk 'NR > 1 && $1 !~ /^[cCv]$/ { sub(/^. /, ""); gsub(/\[\[\]/, "["); gsub(/\[\*\]/, "*"); gsub(/\[\?\]/, "?"); if (!seen[$0]++ && ++n <= 5) list = list (n > 1 ? ", " : "") $0 }
+                  END { if (length(list) > 200) list = substr(list, 1, 200) "…"
+                        if (n > 5) list = list ", +" n - 5
+                        print list }' <<< "$1")"
+    if [ "${1%%$'\n'*}" = unclear ]; then
+        if [ -n "$paths" ]; then printf '%s %s' "$RB_T_PARTLY" "$paths"; else printf '%s' "$RB_T_UNSEEN"; fi
+    elif [ -n "$paths" ]; then
+        printf '%s %s' "$RB_T_SAVES" "$paths"
+    fi
+}
+
+# rb_root_backup <mode> <line>...: rootbridge-rootbackup.sh as Android root, the lines are its input
+rb_root_backup() {
+    local -a su_args
+    local script limit=120
+    [ "$1" != restore ] || limit=0      # started at the terminal; a large state to save first must not be cut off
+    read -r -a su_args <<< "$SU_ARGS"
+    # a missing script must not run as an empty one that succeeds
+    script="$(cat "$RB_LIB_DIR/rootbridge-rootbackup.sh" 2>&1)" || { echo "$script"; return 1; }
+    printf '%s\n' "$1" "$RB_ROOTBACKUP_DIR" "${@:2}" | timeout "$limit" "$RB_SU" "${su_args[@]}" "$script" 2>&1
+}
+
+# rb_ask <who> <command> [<plan>]: you decide in an Android dialog; the answer is the output of the dialog itself, not a
+# file the guest could write. <plan> (see rb_backup_note) is said above the command. Returns 0 = yes, 1 = no,
+# 2 = no answer in time, 3 = dialog failed (termux-api missing, ...).
 # The dialog is asked through the termux-api client with a few extras that our Termux:API build understands: the buttons in
 # the language of the phone, a title that counts down to ASK_TIMEOUT (the dialog closes itself then) and a dialog that only
 # a tap on Yes or No answers. The stock Termux:API ignores the extras: English buttons, no countdown, and a dismissed dialog
@@ -188,10 +228,13 @@ rb_ask_texts() {
 # goes away with the process, also when it is killed; a mkdir lock is not atomic everywhere (not under proot). A lock that
 # cannot be opened or taken (no flock, no writable tmp directory) means no dialog: result 3, the request is refused.
 rb_ask() {
-    local who="$1" cmd="$2" out rc start deadline left ms result=3
+    local who="$1" cmd="$2" plan="${3-}" note out rc start deadline left ms result=3
     { exec 9>"${TMPDIR:-/tmp}/rootbridge-ask.flock"; } 2>/dev/null || return 3     # no lock, no dialog
     if ! flock 9 2>/dev/null; then exec 9>&-; return 3; fi
     rb_ask_texts
+    # before the command: nothing in the command can stand in its place
+    note="$(rb_backup_note "$plan" | tr -d '\000-\010\013-\037')"
+    [ -z "$note" ] || cmd="$note"$'\n\n'"$cmd"
     deadline=$(( $(date +%s) + ASK_TIMEOUT ))
     while :; do
         left=$(( deadline - $(date +%s) ))
@@ -376,6 +419,14 @@ rb_speak_player() {
     printf '%s\n' "$pid"
 }
 
+# rb_speak_ready <pid>: the player has said that its first sound is ready (speak-ready names its pid): the music is turned
+# down from then on, not while the text is still being computed
+rb_speak_ready() {
+    local f="$BRIDGE_DIR/speak-ready"
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    [ "$(timeout 1 head -c 16 "$f" 2>/dev/null | tr -d '[:space:]')" = "$1" ]
+}
+
 # rb_find_recorders <proc dir>: REC_PIDS = the running recorders of Claude Code's /voice (SoX: `rec ... --buffer 1024 -t raw ...`),
 # read from the proc dir without starting a process
 rb_find_recorders() {
@@ -437,10 +488,11 @@ rb_proc_start() {
     printf '%s' "${fields[19]-}"
 }
 
-# rb_speak_focus: called by the daemon every round. While the guest reads aloud (a live player in speak.pid) or Claude Code
+# rb_speak_focus: called by the daemon every round. While the guest reads aloud (a live player in speak.pid whose first sound is
+# ready, speak-ready) or Claude Code
 # records for /voice (a recorder, rb_find_recorders), our
 # Termux:API holds the audio focus for speech (AudioFocus): Android turns music down, like for a navigation app, and
-# lets it up again when the player and the recorder are gone. A phone call (or the focus lost to one) ends the reading: PulseAudio would
+# lets it up again RB_FOCUS_HOLD rounds after the player and the recorder are gone (the music stays down between two texts). A phone call (or the focus lost to one) ends the reading: PulseAudio would
 # play right into it. The answer for a new player goes to speak-focus ("<pid> <answer>"); the player waits for it before
 # it plays, and does not play during a call.
 # Once asked for, the focus counts as held until Android confirms the release (a request without an answer in time may
@@ -452,6 +504,8 @@ rb_proc_start() {
 # pids) and Android's answer, the release, and when Termux:API does not answer.
 RB_SPEAK_FOCUS=""        # "" or held
 RB_SPEAK_FOCUS_PID=""    # the player that speak-focus answers
+RB_FOCUS_HOLD="${RB_FOCUS_HOLD:-8}"   # rounds (0.5 s each) without a player or recorder before the focus is released: between two texts the music stays down
+rb_focus_idle=0          # rounds in a row without a player or recorder
 RB_FOCUS_HELD="${TMPDIR:-/tmp}/rootbridge-audio-focus"
 rb_focus_miss=0          # questions in a row without an answer
 rb_focus_skip=0          # rounds left before the next question
@@ -479,7 +533,9 @@ rb_speak_focus() {
     REC_PIDS=()
     [ "$VOICE" != on ] || rb_find_recorders "$RB_PROC_DIR"
     rb_fresh_recorders
-    if pid="$(rb_speak_player)" || [ "${#REC_PIDS[@]}" -gt 0 ]; then
+    pid="$(rb_speak_player)" && rb_speak_ready "$pid" || pid=""
+    if [ -n "$pid" ] || [ "${#REC_PIDS[@]}" -gt 0 ]; then
+        rb_focus_idle=0
         why="Vorleser $pid"; [ -n "$pid" ] || why="Aufnahme ${REC_PIDS[*]}"
         if [ "$rb_focus_skip" -gt 0 ]; then answer=off
         else
@@ -503,7 +559,7 @@ rb_speak_focus() {
         if [ -n "$pid" ] && [ "$pid" != "$RB_SPEAK_FOCUS_PID" ]; then
             rb_speak_focus_tell "$pid $answer" && RB_SPEAK_FOCUS_PID="$pid"
         fi
-    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ]; then
+    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ] && [ "$((rb_focus_idle += 1))" -ge "$RB_FOCUS_HOLD" ]; then
         case "$(rb_audio_focus release)" in
             released) rb_focus_state ""; rb_focus_miss=0; rb_focus_log "freigegeben" ;;
             failed) rb_focus_miss=0; rb_focus_log "Freigabe abgelehnt, die nächste Runde fragt wieder" ;;   # Android keeps it

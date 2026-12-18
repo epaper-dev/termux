@@ -117,7 +117,7 @@ class Hardening(unittest.TestCase):
         # Verbrauchen git und Vorbereitung schon Zeit, bleibt für Codex weniger: Sonst überschritte die Summe das
         # Hook-Timeout von Claude Code (900 s), und der Abbruch dort ließe den Commit ungeprüft durch.
         module = load_module({"HOME": self.home})
-        module.START = time.monotonic() - (module.TIMEOUT_S - 10)          # nur noch 10 s übrig
+        module.START = time.monotonic() - (module.TIMEOUT_S - 3)           # nur noch 3 s übrig
         data = json.dumps({"tool_input": {"command": "git commit -m x"}, "cwd": self.repo})
         buffer = io.StringIO()
         with mock.patch.dict(os.environ, self.hook_env()), mock.patch.object(sys, "stdin", io.StringIO(data)), \
@@ -243,7 +243,7 @@ class Hardening(unittest.TestCase):
         return r.stdout.split()
 
     def test_defaults_without_any_setting(self):
-        self.assertEqual(self.values(), ["1500", "2", "60", "xhigh", "gpt-6.1-sol"])
+        self.assertEqual(self.values(), ["1500", "2", "60", "high", "gpt-6.1-sol"])
 
     def test_settings_are_taken_and_clamped(self):
         self.assertEqual(self.values(CODEX_PRECOMMIT_TIMEOUT_S="1200", CODEX_PRECOMMIT_ATTEMPTS="3",
@@ -257,7 +257,7 @@ class Hardening(unittest.TestCase):
         self.assertEqual(
             self.values(CODEX_PRECOMMIT_TIMEOUT_S="viel", CODEX_PRECOMMIT_ATTEMPTS="", CODEX_PRECOMMIT_GIT_TIMEOUT_S="1.5",
                         CODEX_PRECOMMIT_EFFORT="ultra", CODEX_PRECOMMIT_MODEL="sol; rm -rf /"),
-            ["1500", "2", "60", "xhigh", "gpt-6.1-sol"],
+            ["1500", "2", "60", "high", "gpt-6.1-sol"],
         )
 
     def test_high_can_still_be_chosen(self):
@@ -280,10 +280,10 @@ class Hardening(unittest.TestCase):
         home = self.models_cache(("gpt-6.1-sol", "list", all_levels), ("gpt-7-terra", "list", all_levels),
                                  ("gpt-6.10-sol", "list", all_levels), ("gpt-5.6-sol", "list", all_levels),
                                  ("gpt-8-sol", "hide", all_levels), ("gpt-7-sol", "list", ["low", "high"]))
-        # 6.10 > 6.1 (Zahlen, keine Zeichenketten); versteckt und ohne xhigh zählen nicht, Terra ist kein Sol
-        self.assertEqual(self.values(CODEX_HOME=home)[4], "gpt-6.10-sol")
-        # mit high zählt auch das Modell, das nur high kann
-        self.assertEqual(self.values(CODEX_HOME=home, CODEX_PRECOMMIT_EFFORT="high")[4], "gpt-7-sol")
+        # versteckt zählt nicht, Terra ist kein Sol; mit high zählt auch das Modell, das nur bis high kann
+        self.assertEqual(self.values(CODEX_HOME=home)[4], "gpt-7-sol")
+        # 6.10 > 6.1 (Zahlen, keine Zeichenketten), und gpt-7-sol kann kein xhigh
+        self.assertEqual(self.values(CODEX_HOME=home, CODEX_PRECOMMIT_EFFORT="xhigh")[4], "gpt-6.10-sol")
         # eine ausdrückliche Einstellung gewinnt
         self.assertEqual(self.values(CODEX_HOME=home, CODEX_PRECOMMIT_MODEL="gpt-6-sol")[4], "gpt-6-sol")
 

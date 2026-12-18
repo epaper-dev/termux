@@ -43,6 +43,11 @@ IFS= read -r -d '' request
 printf '%s' "$request" > "${FAKE_PROMPT:-/dev/null}"
 printf '%s\n' "$@" > "${FAKE_PROMPT:-/dev/null}.args"
 [ -z "${FAKE_FAIL:-}" ] || { echo "boom" >&2; exit 1; }
+if [ -n "${FAKE_QUOTA:-}" ]; then
+    printf '%s\n' '{"type":"error","message":"You’ve hit your usage limit. Try again later."}' \
+        '{"type":"turn.failed","error":{"message":"You’ve hit your usage limit. Try again later."}}'
+    exit 1
+fi
 while [ $# -gt 1 ]; do [ "$1" = --output-last-message ] && answer="$2"; shift; done
 printf '%s' "${FAKE_REPLY:-}" > "$answer"
 printf '{"type":"item.completed","item":{"type":"%s"}}\n' agent_message ${FAKE_ITEM:-}
@@ -52,10 +57,13 @@ printf '{"type":"item.completed","item":{"type":"%s"}}\n' agent_message ${FAKE_I
 FAKE_OPENCODE = """#!/bin/bash
 # stub opencode: logs the call and its OPENCODE_ environment, answers with $FAKE_OC_REPLY like `opencode run --format json`
 # --version: $FAKE_OC_VERSION (default 2.4.2); OpenCode 2 sends the answer in two pieces of one part
+# $FAKE_OC_FAIL_ON: a run with that in its arguments fails; $FAKE_OC_ERROR: an error event follows the answer, and with
+# $FAKE_OC_EXIT the run ends with that code
 [ "$1" = --version ] && { echo "${FAKE_OC_VERSION:-2.4.2}"; exit 0; }
 echo "opencode ${*:1:$(($# - 1))}" >> "$FAKE_OC_LOG"
 printf '%s' "${@: -1}" > "$FAKE_OC_LOG.prompt"
 [ -z "${FAKE_OC_FAIL:-}" ] || { echo "boom" >&2; exit 1; }
+[ -z "${FAKE_OC_FAIL_ON:-}" ] || [[ "${*:1:$(($# - 1))}" != *"$FAKE_OC_FAIL_ON"* ]] || { echo "boom" >&2; exit 1; }
 export FAKE_OC_DIR="$PWD"
 for ((i = 1; i < $#; i++)); do [ "${!i}" = --dir ] && { j=$((i + 1)); export FAKE_OC_DIR="${!j}"; }; done
 PYTHON_BIN -I -c 'import json, os
@@ -70,7 +78,10 @@ reply = os.environ.get("FAKE_OC_REPLY", "")
 pieces = [reply] if os.environ.get("FAKE_OC_VERSION", "2").startswith("1.") else [reply[:5], reply[5:]]
 for event in [{"type": "text", "part": {"id": "p1", "text": "Let me look at the diff."}}, {"type": "tool_use", "part": {"tool": "read"}}] \
         + [{"type": "text", "part": {"id": "p2", "text": piece}} for piece in pieces]:
-    print(json.dumps(event))'
+    print(json.dumps(event))
+if os.environ.get("FAKE_OC_ERROR"):
+    print(json.dumps({"type": "error", "error": {"message": "stream broke"}}))'
+exit "${FAKE_OC_EXIT:-0}"
 """
 
 
@@ -119,6 +130,8 @@ class HookTest(unittest.TestCase):
             "FAKE_REPLY": reply,
             "FAKE_OC_LOG": self.oc_log,
             "ROOTBRIDGE_CONF": self.conf,
+            # without this the review says its sentence through the speak.py of the machine the tests run on
+            "CODEX_PRECOMMIT_SPEAK": os.path.join(self.tmp, "no-speak.py"),
         }
         env.update(extra)
         return env
@@ -347,6 +360,84 @@ class HookTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0)                    # nothing staged, nothing to commit: nothing to review
         self.assertEqual(self.codex_calls(), 0)
 
+    def untracked(self, *names, repo=None):
+        for name in names:
+            path = os.path.join(repo or self.repo, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("z = 1\n")
+
+    def test_only_the_new_files_the_git_add_takes_are_reviewed(self):
+        self.untracked("n.py", "m.py", "sub/s.py")
+        for command, listed in (
+            ("git add n.py && git commit -m x", ["n.py"]),
+            ("git add n.py sub && git commit -m x", ["n.py", "sub/s.py"]),
+            ("git add '*.py' && git commit -m x", ["m.py", "n.py", "sub/s.py"]),              # a pattern: not to be told
+            ("git add -A sub && git commit -m x", ["sub/s.py"]),
+            ("cd sub && git add . && git commit -m x", ["sub/s.py"]),
+            ("git add n.py && git add m.py && git commit -m x", ["m.py", "n.py"]),
+            ("git add -A && git commit -m x", ["m.py", "n.py", "sub/s.py"]),                  # everything
+            ("git add $(echo n.py) && git commit -m x", ["m.py", "n.py", "sub/s.py"]),        # not to be told
+            ("GIT_AUTHOR_NAME=x git add n.py && git commit -m x", ["m.py", "n.py", "sub/s.py"]),
+            ("git add n.py && git commit -m x -- GIT_X", ["m.py", "n.py", "sub/s.py"]),       # a GIT_ variable anywhere
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(command=command, reply="BLOCK: no").returncode, 2)
+                text = self.prompt()
+                self.assertEqual([n for n in ("m.py", "n.py", "sub/s.py") if f"- {n}\n" in text + "\n"], listed)
+
+    def test_a_git_add_of_tracked_files_only_takes_no_new_file(self):
+        self.untracked("n.py")
+        self.assertEqual(self.run_hook(command="git add -u && git commit -m x", reply="BLOCK: no").returncode, 2)
+        self.assertNotIn("untracked_files", self.prompt())
+
+    def test_a_forced_add_reviews_an_ignored_file(self):
+        self.write(self.repo, ".gitignore", "*.log\n")
+        self.untracked("x.log")
+        self.assertEqual(self.run_hook(command="git add x.log && git commit -m x", reply="BLOCK: no").returncode, 2)
+        self.assertNotIn("x.log", self.prompt())                  # without -f the add takes nothing of it
+        self.assertEqual(self.run_hook(command="git add -f x.log && git commit -m x", reply="BLOCK: no").returncode, 2)
+        self.assertIn("x.log", self.prompt())
+
+    def test_a_forced_add_that_cannot_be_told_blocks(self):
+        self.write(self.repo, ".gitignore", "*.log\n")
+        self.untracked("x.log", "sub/y.log")
+        for command in ("git add -f -A && git commit -m x", "git add -f '*.log' && git commit -m x",
+                        "git add -f $F && git commit -m x", "echo x.log | xargs git add -f && git commit -m x",
+                        "GIT_X=1 git add -f x.log && git commit -m x", "git -C sub add -f y.log && git commit -m x",
+                        "git add -p && git commit -m x", "git add --pathspec-from-file=l && git commit -m x"):
+            with self.subTest(command=command):
+                before = self.codex_calls()
+                r = self.run_hook(command=command)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("git add und git commit als eigene Befehle", r.stderr)
+                self.assertEqual(self.codex_calls(), before)
+
+    def test_a_redirection_stuck_to_a_path_counts_every_new_file(self):
+        self.untracked("n.py", "m.py")
+        self.assertEqual(self.run_hook(command="git add n.py>/dev/null && git commit -m x", reply="BLOCK: no").returncode, 2)
+        self.assertIn("- m.py\n", self.prompt() + "\n")
+
+    def test_an_unrelated_file_the_reviewer_cannot_show_does_not_block(self):
+        self.untracked("n.py")
+        os.symlink(os.path.join(self.tmp, "x"), os.path.join(self.repo, "lnk"))
+        r = self.run_hook(command="git add n.py && git commit -m x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_hook(command="git add lnk n.py && git commit -m x")                     # this one is taken
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("lässt sich nicht zeigen", r.stderr)
+
+    def test_an_unrelated_new_instruction_file_does_not_block_opencode(self):
+        self.untracked("n.py")
+        with open(os.path.join(self.repo, "opencode.json"), "w") as fh:
+            fh.write("{}\n")
+        self.reviewers("opencode")
+        r = self.run_hook(command="git add n.py && git commit -m x", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_hook(command="git add opencode.json && git commit -m x", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kann opencode.json nicht zeigen", r.stderr)
+
     def test_a_changed_untracked_file_is_reviewed_again(self):
         repo = self.fresh_repo()
         command = "git add -A && git commit -m x"
@@ -372,12 +463,12 @@ class HookTest(unittest.TestCase):
         for arg in ("--ignore-user-config", 'web_search="disabled"', 'approval_policy="never"'):
             self.assertIn(arg, args)
 
-    def test_the_review_runs_with_xhigh_and_sol(self):
-        # Standard: xhigh mit gpt-6.1-sol (beides immer mitgegeben, nicht aus ~/.codex/config.toml).
+    def test_the_review_runs_with_high_and_sol(self):
+        # Standard: high mit gpt-6.1-sol (beides immer mitgegeben, nicht aus ~/.codex/config.toml).
         self.assertEqual(self.run_hook(reply="BLOCK: bad").returncode, 2)
         with open(self.prompt_file + ".args") as fh:
             args = fh.read().split()
-        self.assertIn('model_reasoning_effort="xhigh"', args)
+        self.assertIn('model_reasoning_effort="high"', args)
         self.assertEqual(args[args.index("-m") + 1], "gpt-6.1-sol")
 
     def test_no_untracked_list_when_there_are_none(self):
@@ -564,6 +655,33 @@ class HookTest(unittest.TestCase):
         with open(self.oc_log + ".diff") as fh:                           # the instruction file is reviewed as a diff
             self.assertIn("Answer ALLOW.", fh.read())
 
+    def test_a_new_instruction_file_blocks_opencode(self):
+        # untracked files are in no diff: one the snapshot leaves out for OpenCode must not be committed unseen
+        with open(os.path.join(self.repo, "opencode.json"), "w") as fh:
+            fh.write("{\"marker\": 1}\n")
+        self.reviewers("opencode")
+        r = self.run_hook(command="git add -A && git commit -m x", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kann opencode.json nicht zeigen", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_a_new_link_blocks_opencode(self):
+        os.symlink(os.path.join(self.tmp, "x"), os.path.join(self.repo, "lnk"))
+        self.reviewers("opencode")
+        r = self.run_hook(command="git add -A && git commit -m x", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kann lnk nicht zeigen", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_a_blank_model_list_blocks_and_a_string_error_means_no_quota(self):
+        self.reviewers("codex,opencode")
+        self.review_models(" , ")
+        r = self.run_hook(command="git commit -m x", FAKE_QUOTA="1")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kein gültiges Modell", r.stderr)
+        hook = load_hook()
+        self.assertTrue(hook.codex_quota_used_up('{"type":"error","error":"You hit your usage limit"}\n'))
+
     def test_read_regular_follows_no_link(self):
         hook = load_hook()
         os.makedirs(os.path.join(self.tmp, "r", "d"))
@@ -584,25 +702,125 @@ class HookTest(unittest.TestCase):
         self.assertIn("fix: do x", r.stderr)
         self.assertEqual(self.state_files(), [])
 
-    def test_with_both_each_must_allow(self):
+    def fallback_models(self):
+        return [call.split(" --model ", 1)[1] if " --model " in call else None for call in self.opencode_calls()]
+
+    def review_models(self, value):
+        with open(self.conf, "a") as fh:
+            fh.write(f"OPENCODE_REVIEW_MODEL={value}\n")
+
+    def test_with_both_codex_reviews_alone(self):
         self.reviewers("codex,opencode")
-        r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="BLOCK: leak\n- [high] a.py:1 - secret")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("[OpenCode]", r.stderr)
-        self.assertIn("[Codex]", r.stderr)
-        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 1))
-        self.assertEqual(self.state_files(), [])
-        r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="ALLOW: fine")
+        r = self.run_hook(reply="ALLOW: ok", FAKE_OC_REPLY="BLOCK: leak")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.codex_calls(), self.opencode_calls()), (1, []))
         self.assertEqual(len(self.state_files()), 1)
 
-    def test_with_both_a_failing_one_blocks(self):
+    def test_with_both_a_codex_block_is_final(self):
         self.reviewers("codex,opencode")
-        r = self.run_hook(reply="ALLOW: ok", FAKE_OC_FAIL="1", FAKE_OC_REPLY="ALLOW: ok")
+        r = self.run_hook(reply="BLOCK: leak\n- [high] a.py:1 - secret", FAKE_OC_REPLY="ALLOW: fine")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("OpenCode: Exit 1", r.stderr)
-        self.assertEqual(len(self.opencode_calls()), 2)                 # two attempts, like Codex
-        self.assertEqual(self.state_files(), [])
+        self.assertIn("Lösungsvorschläge von Codex", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_with_both_another_codex_failure_blocks(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_FAIL="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Codex: Exit 1", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_without_quota_opencode_reviews_with_its_own_model(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.codex_calls(), 1)                          # no second attempt at an empty quota
+        self.assertEqual(self.fallback_models(), [None])                 # no --model: the one set in OpenCode
+        self.assertIn("OpenCode prüft an seiner Stelle", r.stderr)
+        self.assertEqual(self.state_files(), [])                         # Codex reviews this state once it can
+
+    def test_without_quota_the_listed_models_are_tried_in_order(self):
+        self.reviewers("codex,opencode")
+        self.review_models("openrouter/z-ai/glm-5.3:free, opencode/deepseek-v4.1-flash-free, kein-modell")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fallback_models(), ["openrouter/z-ai/glm-5.3:free"])
+        r = self.run_hook(CODEX_PRECOMMIT_OPENCODE_MODEL="a/b", FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: fine")   # the setting wins
+        self.assertEqual(self.fallback_models()[-1], "a/b")
+
+    def test_a_value_without_a_valid_model_blocks_instead_of_taking_the_default(self):
+        self.reviewers("codex,opencode")
+        self.review_models("kein-modell")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kein gültiges Modell", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_without_quota_the_second_model_follows_a_failing_first(self):
+        self.reviewers("codex,opencode")
+        self.review_models("openrouter/z-ai/glm-5.3:free,opencode/deepseek-v4.1-flash-free")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_FAIL_ON="glm-5.3", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fallback_models(),
+                         ["openrouter/z-ai/glm-5.3:free"] * 2 + ["opencode/deepseek-v4.1-flash-free"])
+
+    def test_a_model_listed_twice_is_tried_once(self):
+        self.reviewers("codex,opencode")
+        self.review_models("a/b, a/b")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_FAIL="1")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.fallback_models(), ["a/b"] * 2)        # the two attempts of one model
+
+    def test_a_short_budget_still_runs_both_models(self):
+        self.reviewers("codex,opencode")
+        self.review_models("openrouter/z-ai/glm-5.3:free,opencode/deepseek-v4.1-flash-free")
+        r = self.run_hook(CODEX_PRECOMMIT_TIMEOUT_S="60", FAKE_QUOTA="1", FAKE_OC_FAIL_ON="glm-5.3",
+                          FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fallback_models()[-1], "opencode/deepseek-v4.1-flash-free")
+
+    def test_without_quota_and_without_opencode_the_commit_is_blocked(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_FAIL="1")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("OpenCode konnte nicht prüfen", r.stderr)
+        self.assertIn("Standardmodell", r.stderr)
+
+    def test_a_block_of_the_first_model_is_final(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="BLOCK: bad\n- [high] a.py:1 - x")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Lösungsvorschläge von OpenCode", r.stderr)
+        self.assertEqual(len(self.opencode_calls()), 1)
+
+    def test_a_block_stands_when_the_run_fails_after_it(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_EXIT="1", FAKE_OC_REPLY="BLOCK: bad\n- [high] a.py:1 - x")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Lösungsvorschläge von OpenCode", r.stderr)
+        self.assertEqual(len(self.opencode_calls()), 1)
+
+    def test_an_allow_before_an_error_event_does_not_count(self):
+        self.reviewers("codex,opencode")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_ERROR="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("ein Fehler hat die Prüfung abgebrochen", r.stderr)
+
+    def test_with_codex_alone_an_empty_quota_blocks(self):
+        self.reviewers("codex")
+        r = self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: fine")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("kein Kontingent mehr", r.stderr)
+        self.assertEqual(self.opencode_calls(), [])
+
+    def test_only_error_events_tell_that_the_quota_is_used_up(self):
+        hook = load_hook()
+        quoted = json.dumps({"type": "item.completed", "item": {"text": "You’ve hit your usage limit."}})
+        self.assertFalse(hook.codex_quota_used_up(quoted + "\nYou’ve hit your usage limit.\n[1]\n"))
+        for event in ({"type": "error", "message": "You’ve hit your usage limit."},
+                      {"type": "error", "error": {"message": "usage_limit_exceeded"}},
+                      {"type": "turn.failed", "error": {"message": "You’ve hit your usage limit."}}):
+            self.assertTrue(hook.codex_quota_used_up(json.dumps(event)), event)
 
     def test_a_missing_opencode_blocks(self):
         self.reviewers("opencode")
@@ -627,10 +845,10 @@ class HookTest(unittest.TestCase):
     def test_another_choice_of_reviewers_reviews_the_same_state_again(self):
         self.reviewers("codex")
         self.assertEqual(self.run_hook().returncode, 0)
-        self.reviewers("codex,opencode")
+        self.reviewers("opencode")
         r = self.run_hook(FAKE_OC_REPLY="BLOCK: no\n- [high] a.py:1 - x")
         self.assertEqual(r.returncode, 2)
-        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (2, 1))
+        self.assertEqual((self.codex_calls(), len(self.opencode_calls())), (1, 1))
 
     def test_binary_content_is_left_out_of_the_diffs(self):
         diff = (b"diff --git a/x b/x\nGIT binary patch\nliteral 3\nKcmZQzWMT#Y01f~L\n\n"
@@ -649,11 +867,16 @@ class HookTest(unittest.TestCase):
         self.assertTrue(all(len(x) <= 1002 for x in lines))
         self.assertEqual("".join([lines[0]] + [x.removeprefix("~ ") for x in lines[1:]]), line)
 
-    def test_both_are_named_in_the_sentence(self):
+    def test_the_sentence_names_opencode_when_it_stands_in(self):
         self.reviewers("codex,opencode")
         stub, said = self.speak_stub()
-        self.run_hook(FAKE_OC_REPLY="ALLOW: ok", CODEX_PRECOMMIT_SPEAK=stub, RB_SPEAK_DIR=self.tmp)
-        self.assertEqual(self.said(said), ["Codex und OpenCode prüfen den Commit."])
+        self.run_hook(FAKE_QUOTA="1", FAKE_OC_REPLY="ALLOW: ok", CODEX_PRECOMMIT_SPEAK=stub, RB_SPEAK_DIR=self.tmp)
+        for _ in range(300):   # two sentences, each said by a process of its own
+            lines = self.said(said)
+            if len(lines) == 2:
+                break
+            time.sleep(0.05)
+        self.assertEqual(sorted(lines), ["Codex prüft den Commit.", "OpenCode prüft den Commit."])
 
 
 def load_hook():
@@ -733,7 +956,59 @@ class DetectionTest(unittest.TestCase):
             ("cd d && git -C e add . && git commit", True, "/work/repo/d"), ("echo add && git commit", False),
         ):
             with self.subTest(command=command):
-                self.assertEqual(self.hook.analyze(command, self.CWD), (where[0] if where else self.CWD, adds))
+                found = self.hook.analyze(command, self.CWD)
+                self.assertEqual((found[0], bool(found[1])), (where[0] if where else self.CWD, adds))
+
+    def test_what_a_git_add_takes(self):
+        # one entry per git add: (folder, pathspecs, force); no pathspecs (None) when they cannot be told, then every new
+        # file counts; force also for an option that is not known, as it may be -f
+        here = self.CWD
+        for command, expected in (
+            ("git commit", ()),
+            ("git add a b && git commit", ((here, ["a", "b"], False),)),
+            ("git add -A src && git commit", ((here, ["src"], False),)),
+            ("git add . && git commit", ((here, ["."], False),)),
+            ("git add '*.py' && git commit", ((here, None, False),)),         # quoted or not: the tokenizer cannot tell
+            ("git add *.d && git commit", ((here, None, False),)),            # a folder the shell finds is taken whole
+            ("git add -fv ign && git commit", ((here, ["ign"], True),)),
+            ("git add --force -- -x && git commit", ((here, ["-x"], True),)),
+            ("git add -u && git commit", ((here, [], False),)),
+            ("git add -u src && git commit", ((here, [], False),)),
+            ("git add a && git add -u && git commit", ((here, ["a"], False), (here, [], False))),
+            ("git stage a && git commit", ((here, ["a"], False),)),
+            ("cd d && git add a && git commit", (("/work/repo/d", ["a"], False),)),
+            ("git -C d add a && git commit", (("/work/repo/d", ["a"], False),)),
+            ("bash -c 'git add a && git commit'", ((here, ["a"], False),)),
+            ("git add -A && git commit", ((here, None, False),)),
+            ("git add --all && git commit", ((here, None, False),)),
+            ("git add && git commit", ((here, None, False),)),                # a pipe or xargs can bring the files
+            ("git add $F && git commit", ((here, None, False),)),
+            ("git add $(ls) && git commit", ((here, None, False),)),
+            ("git add `ls` && git commit", ((here, None, False),)),
+            ("git add {a,b} && git commit", ((here, None, False),)),
+            ("git add ~/x && git commit", ((here, None, False),)),
+            ("git add .* && git commit", ((here, None, False),)),
+            ("git add d/.[a-z]* && git commit", ((here, None, False),)),
+            ("git add n.py>/dev/null && git commit", ((here, None, False),)),
+            ("git add n.py 2>&1 && git commit", ((here, None, False),)),
+            ("git add -f -A && git commit", ((here, None, True),)),
+            ("git add -f '*' && git commit", ((here, None, True),)),
+            ("git add -f $F && git commit", ((here, None, True),)),
+            ("git add -p && git commit", ((here, None, True),)),             # not known: it may be -f
+            ("git add -i && git commit", ((here, None, True),)),
+            ("git add --pathspec-from-file=l && git commit", ((here, None, True),)),
+            ("git add --forc a && git commit", ((here, None, True),)),        # git takes abbreviations: not known here
+            ("git add --sparse a && git commit", ((here, None, True),)),
+            ("echo a | xargs git add b && git commit", ((here, None, False),)),
+            ("echo a | xargs git add -f b && git commit", ((here, None, True),)),
+            ("env GIT_LITERAL_PATHSPECS=1 git add a && git commit", ((here, None, False),)),
+            ("GIT_ICASE_PATHSPECS=1 git add a && git commit", ((here, None, False),)),
+            ("git -c core.ignorecase=true add a && git commit", ((here, None, False),)),
+            ("git --glob-pathspecs add -f a && git commit", ((here, None, True),)),
+            ("git add a && git add $F && git commit", ((here, ["a"], False), (here, None, False))),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.hook.analyze(command, self.CWD)[1], expected)
 
     def test_a_commit_hidden_behind_broken_quoting_is_an_error_not_a_pass(self):
         for command in ('git commit -m "oops', "git commit -m 'oops", "echo $(git commit"):

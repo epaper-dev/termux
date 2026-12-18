@@ -54,6 +54,12 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
 * **Ablehnungen erreichen den Agenten.** Der Daemon legt eine Notiz für den anfragenden Agenten ab (`~/.rootbridge/events/`),
   und der Hook `rootbridge-hook.py` (PostToolUse und UserPromptSubmit, in den Managed Settings von Claude Code und in
   `/etc/codex/requirements.toml` für Codex) gibt sie als Kontext weiter: Du hast abgelehnt, keine Umgehung (`su`, `adb`, Bridge-Dateien).
+* **Was ein Root-Befehl ändert, wird vorher gesichert.** Vor der Rückfrage liest der Daemon aus dem Befehl, welche Dateien
+  sich ändern (Umleitungen, `sed -i`, `cp`, `mv`, `rm`, `chmod` …), und nennt sie im Dialog, oder warnt, dass er es nicht
+  erkennen kann (ein Skript, `settings put`, `find -delete` …). Nach deinem Ja sichert er sie und führt erst dann den Befehl
+  aus; scheitert die Sicherung (mehr als 50 MB, ein Fehler), läuft er nicht. Die Sicherungen liegen 30 Tage in
+  `/data/adb/rootbridge/backups`, das nur Android-Root liest und schreibt; `rootbridge root-restore` zeigt sie und holt eine
+  zurück. Sie erfassen, was der Befehl nennt, nicht was ein Skript darin tut oder was Android anderswo speichert.
 * **Der Gast ist von Termux abgeschnitten.** Agent-Sitzungen und Shells starten mit `proot-distro login --isolated` und binden nur
   `~/.rootbridge`, den gemeinsamen Speicher (`/sdcard`) und, für Voice, das PulseAudio-Cookie ein: kein Termux-Home, kein `usr`, kein Daemon, kein `su`-Wrapper
   (`GUEST_ISOLATE=off` in der Termux-Konfig schaltet das ab). Die Hooks nutzen deshalb das eigene `python3` des Gastes.
@@ -339,19 +345,21 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   `git -C`, hinter `sudo` / `env` / `time`, in `bash -c '…'` und `$(…)`); Text in Anführungszeichen oder Heredocs zählt nicht.
   Git-Aliase (`git ci`) und Skripte, die committen, erkennt er nicht, und die Prüfung betrachtet den ganzen Arbeitsbaum
   (staged und unstaged, Binäränderungen eingeschlossen) sowie, wenn derselbe Befehl `git add` ausführt, die noch nicht
-  verfolgten Dateien, die dabei dazukommen können (sie stehen in keinem Diff).
+  verfolgten Dateien, die dieses `git add` aufnehmen kann (sie stehen in keinem Diff): die, die seine Pfadangaben nennen, so
+  wie git sie zuordnet, oder alle, wenn sich das nicht sagen lässt (`git add -A`, eine Variable, `$(…)` oder ein Muster wie `*.py` in
+  den Argumenten, `xargs`, eine `GIT_`-Variable im Befehl).
   Codex blockiert nur bei Sicherheit (Lücke, Secret), Datenschutz (Daten oder Zugangsdaten gehen nach außen) und Stabilität
   (Absturz, Hänger, Datenverlust, kaputte Funktion, verschluckter Fehler) und nur, wenn es sich sicher ist; alles andere,
   auch echte Randfälle, kommt als Hinweis hinter `ALLOW`. Die Lösungsvorschläge von Codex gehen mit dem Block an Claude und
   werden bei der Behebung berücksichtigt. Beim Start sagt die Prüfung „Codex prüft den Commit“ an (nicht bei ausgeschaltetem Vorlesen): Sie dauert, und der Hinweistext vor dem Commit wird erst danach vorgelesen. Die Prüfung sieht den Arbeitsbaum, wie er beim
   Start des Befehls ist: Was derselbe Befehl vor dem Commit noch ändert (`sed -i … && git commit -a`, ein Build-Skript),
   ist nicht erfasst.
-  Codex prüft mit Effort `xhigh` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
+  Codex prüft mit Effort `high` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
   darüber, denn der eigene Abbruch von Claude Code beendet einen Hook ohne Urteil). Jeder `git`-Aufruf hat ein Zeitlimit und
   eine Größenkappe, das Log ist privat (0600), wird rotiert und enthält keine Befehlsargumente, und was an Claude geht,
   wird von Steuerzeichen befreit, gekürzt und als Fremdtext gekennzeichnet. Pro Gerät lassen sich in der Umgebung, mit der
   Claude Code startet, `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5),
-  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) und `CODEX_PRECOMMIT_EFFORT` (`none` bis `xhigh`, Standard `xhigh`) und
+  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) und `CODEX_PRECOMMIT_EFFORT` (`none` bis `xhigh`, Standard `high`) und
   `CODEX_PRECOMMIT_MODEL` (Standard: das neueste Sol-Modell mit dieser Stufe aus Codex' eigener Modellliste
   `~/.codex/models_cache.json`, sonst `gpt-6.1-sol`) setzen; das Hook-Timeout in den
   Managed Settings ist zusammen mit dem Budget anzuheben.
@@ -371,7 +379,13 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); OpenCodes eigene Update-Prüfung ist aus.
 * **Richtlinien.** Mit `--guidelines` kommt der Block zur Codequalität auch nach `~/.config/opencode/AGENTS.md`.
 * **Wer prüft die Commits.** `--reviewers codex|opencode|codex,opencode` (gespeichert als `REVIEWERS`) wählt, wer jeden
-  `git commit` von Claude Code prüft; bei beiden laufen die Prüfungen gleichzeitig, und beide müssen `ALLOW` sagen. Sind
+  `git commit` von Claude Code prüft. Bei `codex,opencode` prüft Codex, und nur wenn es meldet, dass sein Kontingent
+  aufgebraucht ist, prüft OpenCode an seiner Stelle: mit dem Modell, das in OpenCode eingestellt ist, oder mit dem ersten, das antwortet,
+  aus `OPENCODE_REVIEW_MODEL` in der Konfig des Gasts (`anbieter/modell`, durch Kommas getrennt;
+  `CODEX_PRECOMMIT_OPENCODE_MODEL` gewinnt). Die Änderung geht an den Anbieter dieses Modells, und kostenlose Modelle dürfen
+  sie oft speichern oder damit trainieren. Scheitert Codex aus einem anderen Grund, ist der Commit
+  blockiert. Ablehnungen werden nicht gemerkt: Ist das Kontingent leer, kann OpenCode einen Diff freigeben, den Codex vorher
+  abgelehnt hat. Sind
   Claude Code, Codex und OpenCode installiert, fragt der Installer einmal. Ohne Codex prüft OpenCode. OpenCode prüft mit einem
   eigenen Agenten ohne Shell, der nur einen Schnappschuss des Hooks liest: die Diffs (staged und unstaged) und die
   geänderten Dateien im neuen Stand. Links, Dateien über 1 MB und Anweisungsdateien (`AGENTS.md`, `CLAUDE.md`,
@@ -382,16 +396,15 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   Notausgang: `rootbridge review-off` / `review-on` (die alten Namen `codex-off` / `codex-on` gehen weiter).
 * **Daten.** Der Diff und was OpenCode im Arbeitsbaum liest, gehen an den Anbieter, bei dem du OpenCode angemeldet hast.
 
-## Effort automatisch wählen
+## Plugins AutoMode und Brewmod
 
-`install.sh --effort-auto effort-router` (standardmäßig aus; mit Claude Code fragt der Installer einmal, gespeichert als
-`EFFORT_AUTO`, `--no-effort-auto` schaltet es wieder ab) lässt Claude Code den Effort jeder Anfrage selbst wählen: niedrig
-für einen Tippfehler, hoch für eine Sicherheitsprüfung. Dafür lädt Claude Code das Plugin
-[effort-router](https://github.com/cfitzgerald-pd/effort-router), fest auf einen Commit, aus den Managed Settings (ein
-Marketplace direkt in den Einstellungen; nichts davon liegt in diesem Repository). Claude stuft jede Anfrage ein und ruft
-einen der Skills `effort-low` bis `effort-max` auf, der den Effort für diese Runde setzt. Das kostet je Anfrage etwa 1 bis
-3 s und ein paar Tokens; das Plugin führt ein Protokoll der Runden (`~/.claude/effort-router/usage`, Bericht mit dem Skill
-`effort-report`). Ein Modell wählt es nicht, das kann Claude Code nicht je Anfrage wechseln.
+`install.sh --mods` (standardmäßig aus; mit Claude Code fragt der Installer einmal, Vorgabe ja, gespeichert als `MODS`,
+`--no-mods` schaltet es wieder ab) lässt Claude Code beim Start zwei Plugins laden: [AutoMode](https://github.com/mralexivy/AutoMode)
+und Brewmod (`brewmod-plan-effort` aus [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Beide stehen in
+den Managed Settings als Marketplace über https, ohne automatisches Update; nichts davon liegt in diesem Repository, sie
+folgen beim ersten Abruf dem Standard-Branch ihrer Repositories. Ihre Optionen (`pluginConfigs` in
+`~/.claude/settings.json`) werden dort geschrieben, wo noch keine stehen; was du geändert hast, bleibt. Sie ersetzen die automatische Effort-Wahl früherer
+Versionen (effort-router): `install.sh` nimmt deren Eintrag und die Konfigzeile (`EFFORT_AUTO`) heraus.
 
 ## Nachrichten anderer Sitzungen
 
@@ -412,6 +425,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `ubuntu` / `rootbridge shell` | normale Ubuntu-Shell in diesem Terminal (startet den Daemon für `androidsu`, aber weder Claude Code noch eine tmux-Sitzung; Widget „Ubuntu“) |
 | `rootbridge attach` | Standardprogramm öffnen: Claude Code, bei einer Installation ohne Claude Code stattdessen Codex |
 | `rootbridge status` | Daemon, Session, Gast-Installation, letzte Audit-Zeilen |
+| `rootbridge root-restore [ID]` | vor Root-Befehlen gesicherte Dateien: auflisten, oder eine Sicherung ansehen und zurückholen |
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
 | `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser) |
 | `rootbridge stop` | Session und Daemon stoppen |
@@ -476,7 +490,7 @@ Standardmäßig an; `--no-voice` lässt es weg (gespeichert als `VOICE`, eine Ne
   von Claude Code danach: `j` nimmt gleich auf, Enter oder `n` fragt beim nächsten Start wieder, „nie“ nicht mehr (Datei `voice-never` neben `voice.wav`); ohne Antwort startet Claude Code nach 60 s.
   **Musik und Anrufe:** Während vorgelesen wird, holt der Daemon in Termux über die Termux:API dieses Repositorys den Audio-Fokus für
   Sprache; Android dreht Musik leiser (wie bei einer Navi-App) und danach wieder auf. Während eines Telefonats wird nichts vorgelesen, ein
-  eingehender Anruf beendet das Vorlesen. Mit der Standard-Termux:API spielt die Musik einfach weiter.
+  eingehender Anruf beendet das Vorlesen. Die Musik wird leiser, sobald der erste Ton eines Textes bereit ist (nicht schon, solange er noch gerechnet wird), und bleibt nach dem letzten Text vier Sekunden leise, damit sie zwischen zwei Texten nicht anschwillt. Mit der Standard-Termux:API spielt die Musik einfach weiter.
 
 **Auslöser ohne Root** (die Termux-App dieses Repositorys, `app/`, zeigt Android „Termux push to talk“ an; jeder führt `ptt toggle` aus: ein
 Ereignis, das erste startet das Sprechen, das nächste stoppt es):

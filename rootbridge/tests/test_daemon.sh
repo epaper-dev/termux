@@ -19,8 +19,14 @@ cat > "$T/fake-su" <<'EOF'
 #!/bin/sh
 while [ "$1" != "-c" ]; do shift; done
 shift
-echo "$1" >> "$(dirname "$0")/su.log"
-exec sh -c "$1"
+# FAKE_SU_SILENT: the backup script "succeeds" without doing anything
+case "$1" in *'# rootbridge-rootbackup.sh'*) [ -z "${FAKE_SU_SILENT:-}" ] || exit 0 ;; esac
+printf '%s\n' "$1" | head -n 1 >> "$(dirname "$0")/su.log"
+# FAKE_SU_NOISE: su writes a line of its own after the command
+sh -c "$1"
+rc=$?
+[ -z "${FAKE_SU_NOISE:-}" ] || echo "su: note" >&2
+exit "$rc"
 EOF
 # fake termux-api client: `fake-ask Dialog --es input_title <t> --es input_hint <text> --es input_yes <Ja> ...`; the answer is
 # the content of ask.answer, what it was asked is in ask.log (title and first line of the text) and ask.extras (the rest)
@@ -76,6 +82,7 @@ printf 'ASK_TIMEOUT=4\n' > "$T/test.cfg"
 export HOME="$T/home" BRIDGE_DIR="$T/bridge" ROOTBRIDGE_DIR="$T/bridge" TMPDIR="$T/tmp"
 export RB_SU="$T/fake-su" RB_ASK_CMD="$T/fake-ask" RB_OPEN_CMD="$T/fake-open" RB_CLIP_CMD="$T/fake-clip"
 export RB_PROC_DIR="$T/proc" RB_ASK_MIN_MS=0 RB_LANG=en   # a Yes of the fake dialog comes at once; English unless a test says otherwise
+export RB_ROOTBACKUP_DIR="$T/backups"
 export TERMUX_BIN="$T/no-termux-bin"
 export ROOTBRIDGE_CONF="$T/none.conf" ROOTBRIDGE_CONFIG="$T/test.cfg"
 unset CLAUDECODE ROOTBRIDGE_TICKET
@@ -268,9 +275,53 @@ check "Config-Datei nicht ausgeführt" "no" "$([ -e "$T/pwned" ] || [ -e "$T/pwn
 ( ROOTBRIDGE_CONFIG="$T/test.cfg"; . "$ROOT/termux/lib/rootbridge-lib.sh"; rb_load_config; echo "$ASK_TIMEOUT" > "$T/cfgresult" )
 check "ASK_TIMEOUT aus der Config" 4 "$(cat "$T/cfgresult")"
 
+echo "== Sicherung vor Änderungen"
+answer yes
+echo alt > "$T/datei"
+n="$(su_runs)"
+run_client "echo neu > $T/datei"
+check "Sicherung, dann der Befehl" "0 neu $(( n + 2 ))" "$CODE $(cat "$T/datei") $(su_runs)"
+b="$(ls "$T/backups")"
+check "Gesichert ist der alte Inhalt" "alt" "$(tar -xOf "$T/backups/$b/files.tar" "${T#/}/datei")"
+contains "Dialog nennt, was vorher gesichert wird, über dem Befehl" "hint=Backup first: $T/datei||echo neu > $T/datei" "$(cat "$T/ask.extras")"
+contains "Audit: Sicherung mit Kennung" "$(printf 'BACKUP\t0\t%s' "$b")" "$(cat "$BRIDGE_DIR/audit.log")"
+answer no
+run_client "echo weg > $T/datei"
+check "Nein: nichts gesichert, nichts geändert" "99 neu 1" "$CODE $(cat "$T/datei") $(ls "$T/backups" | wc -l | tr -d ' ')"
+answer yes
+n="$(su_runs)"
+run_client 'eval true'
+contains "Unklarer Befehl: Warnung im Dialog" "hint=WARNING, cannot see what changes: no backup.||eval true" "$(cat "$T/ask.extras")"
+check "Unklar ohne Dateien: nur der Befehl läuft" "0 $(( n + 1 ))" "$CODE $(su_runs)"
+echo x > "$T/backups/x"
+run_client "echo y > $T/backups/x"
+check "Sicherung gescheitert: 99, Befehl nicht ausgeführt" "99 x" "$CODE $(cat "$T/backups/x")"
+contains "Sicherung gescheitert: Grund" "der Befehl wurde nicht ausgeführt" "$OUT"
+check "Sicherung gescheitert: der Gast erfährt keinen Dateinamen" 0 "$(grep -c "$T/backups" <<< "$OUT")"
+contains "Sicherung gescheitert: Einzelheiten in Termux" "$T/backups" "$(cat "$T/backup-error.log" 2>&1)"
+FAKE_SU_SILENT=1 run_client "echo z > $T/datei"
+check "su ohne Fehler, aber ohne Sicherung: 99, Befehl nicht ausgeführt" "99 neu" "$CODE $(cat "$T/datei")"
+printf 'neu\n' > "$T/noise"
+FAKE_SU_NOISE=1 run_client "echo noisy > $T/noise"
+check "su schreibt eigene Zeilen: die Sicherung zählt trotzdem" "0 noisy" "$CODE $(cat "$T/noise")"
+
+echo "== rootbridge root-restore"
+CLI="$ROOT/termux/bin/rootbridge"
+out="$(bash "$CLI" root-restore)"
+contains "Liste nennt Sicherung und Befehl" "$b  echo neu > $T/datei" "$out"
+printf 'n\n' | bash "$CLI" root-restore "$b" > "$T/out" 2>&1
+check "Nein: nichts zurückgeholt" "neu" "$(cat "$T/datei")"
+contains "Vor der Frage stehen die Dateien" "$T/datei" "$(cat "$T/out")"
+printf 'j\n' | bash "$CLI" root-restore "$b" > "$T/out" 2>&1
+check "Ja: alter Inhalt zurück" "alt" "$(cat "$T/datei")"
+contains "Audit: Wiederherstellung" "ROOT-RESTORE" "$(cat "$BRIDGE_DIR/audit.log")"
+out="$(bash "$CLI" help)"
+contains "Hilfe nennt root-restore" "rootbridge root-restore [ID]" "$out"
+contains "Hilfe vollständig bis zur letzten Zeile" "rootbridge version" "$out"
+
 echo "== Audit-Log"
 log="$(cat "$BRIDGE_DIR/audit.log")"
-for d in ALLOW DENY-USER ASK-FAIL ASK-TIMEOUT STALE; do contains "Audit: $d" "$d" "$log"; done
+for d in ALLOW DENY-USER ASK-FAIL ASK-TIMEOUT STALE BACKUP-FAIL; do contains "Audit: $d" "$d" "$log"; done
 check "Audit: keine Ticket-Entscheidungen mehr" 0 "$(grep -c 'TICKET' "$BRIDGE_DIR/audit.log")"
 
 echo "== URLs öffnen"

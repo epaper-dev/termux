@@ -15,6 +15,7 @@
 #   rootbridge voice start|stop|status|grant   microphone for /voice: PulseAudio, source, Android permission
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
+#   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
 #   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
 #                        and back (asks what of it comes back; --no-device: without the device configuration)
@@ -538,8 +539,8 @@ cmd_status() {
         fi
         if [ "$TOOL_CLAUDE" = on ]; then
             status_review "$root"
-            grep -qsx 'EFFORT_AUTO=effort-router' "$root/etc/termux-rootbridge.conf" \
-                && echo "  Effort-Wahl:         effort-router (Claude stuft jede Anfrage ein)"
+            grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" \
+                && echo "  Plugins:             AutoMode und Brewmod (Claude Code lädt sie beim Start)"
         fi
         if [ "$TOOL_OPENCODE" = on ]; then
             guest_has "$root/root/.opencode/bin/opencode" && echo "  OpenCode:            ok" || echo "  OpenCode:            FEHLT"
@@ -737,6 +738,26 @@ cmd_phantom_killer() {
     esac
 }
 
+# root-restore [ID]: what rootbridge-daemon saved before root commands changed it (30 days); with an ID: shown, asked,
+# brought back (what is there now is saved first)
+cmd_root_restore() {
+    local out answer
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root gibt es keine Sicherungen"
+    if [ -z "${1:-}" ]; then
+        out="$(rb_root_backup list)" || die "$out"
+        if [ -z "$out" ]; then echo "Keine Sicherungen."; return 0; fi
+        printf '%s\n' "$out" "Ansehen und zurückholen: rootbridge root-restore <Kennung>"
+        return 0
+    fi
+    out="$(rb_root_backup show "$1")" || die "$out"
+    printf '%s\n' "$out"
+    read -r -p "Diese Dateien zurückholen? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    out="$(rb_root_backup restore "$1")" || { rb_audit ROOT-RESTORE 1 "$1"; die "$out"; }
+    printf '%s\n' "$out"
+    rb_audit ROOT-RESTORE 0 "$1"
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -746,7 +767,6 @@ cmd_perf() {
     perf_line "Vorlesen (Piper, Articulino):" TEXT_SPEAK
     perf_line "S1-Router (Effort-Wahl):" TEXT_S1
     perf_line "Skejja (Sprachbefehle):" TEXT_SKEJJA
-    echo "effort-router: rechnet nicht auf dem Gerät, kostet 1-3 s je Anfrage."
 }
 
 case "${1:-}" in
@@ -764,11 +784,12 @@ case "${1:-}" in
     theme)        shift; cmd_theme "$@" ;;
     voice)        shift; cmd_voice "$@" ;;
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
+    root-restore) shift; cmd_root_restore "$@" ;;
     perf)         cmd_perf ;;
     backup|restore) exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;
     daemon-stop)  daemon_stop; echo "Daemon gestoppt." ;;
     version|--version) echo "rootbridge $VERSION" ;;
-    ""|help|-h|--help) sed -n '2,21p' "$self" | sed 's/^# \{0,1\}//' ;;
+    ""|help|-h|--help) sed -n '2,/^$/p' "$self" | sed 's/^# \{0,1\}//' ;;
     *) die "unbekannter Befehl: $1 (rootbridge help)" ;;
 esac

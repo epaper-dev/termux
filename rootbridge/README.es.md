@@ -56,6 +56,12 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
 * **Los rechazos llegan al agente.** El daemon deja una nota para el agente que preguntó (`~/.rootbridge/events/`) y el hook
   `rootbridge-hook.py` (PostToolUse y UserPromptSubmit, en los managed settings de Claude Code y en `/etc/codex/requirements.toml`
   para Codex) la entrega como contexto: rechazaste, sin rodeos (`su`, `adb`, archivos del puente).
+* **Lo que cambia un comando root se guarda antes.** Antes de preguntar, el daemon lee en el comando qué archivos cambian
+  (redirecciones, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) y lo dice en el diálogo, o avisa de que no puede saberlo (un
+  script, `settings put`, `find -delete`, …). Tras tu Sí los guarda y solo entonces ejecuta el comando; si la copia falla
+  (más de 50 MB, un error), no se ejecuta. Las copias quedan 30 días en `/data/adb/rootbridge/backups`, que solo el root de
+  Android lee y escribe; `rootbridge root-restore` las muestra y recupera una. Cubren lo que el comando nombra, no lo que
+  hace un script por dentro ni lo que Android guarda en otro sitio.
 * **El invitado está aislado de Termux.** Las sesiones de agentes y shells arrancan con `proot-distro login --isolated` y solo
   enlazan `~/.rootbridge`, el almacenamiento compartido (`/sdcard`) y, para voz, la cookie de PulseAudio: sin home de Termux, sin `usr`, sin daemon, sin el wrapper `su`
   (`GUEST_ISOLATE=off` en la configuración de Termux lo desactiva). Los hooks usan por eso el `python3` propio del invitado.
@@ -313,17 +319,19 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   `git -C`, tras `sudo` / `env` / `time`, dentro de `bash -c '…'` y `$(…)`); el texto entre comillas o en heredocs no cuenta.
   No reconoce alias de git (`git ci`) ni scripts que hacen commit, y la revisión mira todo el árbol de trabajo
   (staged y unstaged, cambios binarios incluidos) y, si el mismo comando ejecuta `git add`, los archivos sin seguimiento
-  que puede incorporar (no aparecen en ningún diff).
+  que ese `git add` puede incorporar (no aparecen en ningún diff): los que nombran sus rutas, tal como git los asocia, o
+  todos si no se puede saber (`git add -A`, una variable, `$(…)` o un patrón como `*.py` en los
+  argumentos, `xargs`, una variable `GIT_` en el comando).
   Codex solo bloquea por gravedad alta (un fallo que rompe algo, una vulnerabilidad, un secreto, pérdida de datos, un
   error silenciado); lo menor llega como notas tras `ALLOW`. La revisión ve el árbol de trabajo tal como está al empezar
   el comando: lo que el mismo comando cambia antes del commit (`sed -i … && git commit -a`, un script de compilación) no
   queda cubierto.
-  Codex revisa con esfuerzo `xhigh` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
+  Codex revisa con esfuerzo `high` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
   1560 s, queda por encima, porque el corte propio de Claude Code termina un hook sin veredicto). Cada llamada a `git` tiene
   un límite de tiempo y de tamaño, el registro es privado (0600), se rota y no contiene argumentos de comandos, y lo que
   llega a Claude se limpia de caracteres de control, se acorta y se marca como texto ajeno. Por dispositivo, el entorno con
   el que arranca Claude Code puede fijar `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5),
-  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) y `CODEX_PRECOMMIT_EFFORT` (`none` a `xhigh`, por defecto `xhigh`) y
+  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) y `CODEX_PRECOMMIT_EFFORT` (`none` a `xhigh`, por defecto `high`) y
   `CODEX_PRECOMMIT_MODEL` (por defecto: el modelo Sol más nuevo con ese nivel de la lista de modelos de Codex
   `~/.codex/models_cache.json`, si no `gpt-6.1-sol`); sube el tiempo límite del hook en
   los Managed Settings junto con el presupuesto.
@@ -343,7 +351,12 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); la comprobación propia de OpenCode está desactivada.
 * **Pautas.** Con `--guidelines` el bloque de calidad de código también va a `~/.config/opencode/AGENTS.md`.
 * **Quién revisa los commits.** `--reviewers codex|opencode|codex,opencode` (se guarda como `REVIEWERS`) elige quién revisa
-  cada `git commit` de Claude Code; con los dos, las revisiones corren a la vez y ambos deben decir `ALLOW`. Con Claude Code,
+  cada `git commit` de Claude Code. Con `codex,opencode` revisa Codex, y solo cuando avisa de que ha agotado su cuota revisa
+  OpenCode en su lugar: con el modelo fijado en OpenCode, o con el primero que responda de los de
+  `OPENCODE_REVIEW_MODEL` en la configuración del invitado (`proveedor/modelo`, separados por comas;
+  `CODEX_PRECOMMIT_OPENCODE_MODEL` gana). El cambio va al proveedor de ese modelo, y los modelos gratuitos pueden guardarlo o
+  entrenar con él. Cualquier otro fallo de Codex bloquea el commit. Los rechazos no se recuerdan: con la cuota agotada, OpenCode puede aprobar
+  un diff que Codex rechazó antes. Con Claude Code,
   Codex y OpenCode instalados, el instalador pregunta una vez. Sin Codex revisa OpenCode. OpenCode revisa con un agente
   propio sin shell que solo lee una instantánea del hook: los diffs (staged y unstaged) y los archivos cambiados en su
   estado nuevo. Los enlaces, los archivos de más de 1 MB y los archivos de instrucciones (`AGENTS.md`, `CLAUDE.md`,
@@ -354,16 +367,16 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   Interruptor de emergencia: `rootbridge review-off` / `review-on` (los nombres antiguos `codex-off` / `codex-on` siguen valiendo).
 * **Datos.** El diff y lo que OpenCode lea en el árbol de trabajo van al proveedor con el que iniciaste sesión en OpenCode.
 
-## Esfuerzo automático
+## Plugins AutoMode y Brewmod
 
-`install.sh --effort-auto effort-router` (desactivado por defecto; con Claude Code el instalador pregunta una vez, se guarda
-como `EFFORT_AUTO`, `--no-effort-auto` lo desactiva) deja que Claude Code elija el esfuerzo de cada petición: bajo para una
-errata, alto para una revisión de seguridad. Claude Code carga el plugin
-[effort-router](https://github.com/cfitzgerald-pd/effort-router), fijado a un commit, desde la configuración gestionada (un
-marketplace declarado en la propia configuración; nada de él está en este repositorio). Claude clasifica cada petición e
-invoca una de las skills `effort-low` a `effort-max`, que fija el esfuerzo para ese turno. Cuesta de 1 a 3 s y unos pocos
-tokens por petición; el plugin registra los turnos (`~/.claude/effort-router/usage`, informe con la skill `effort-report`).
-No elige modelo: Claude Code no puede cambiarlo por petición.
+`install.sh --mods` (desactivado salvo que se elija; con Claude Code el instalador pregunta una vez, por defecto sí, se guarda
+como `MODS`, `--no-mods` lo desactiva) hace que Claude Code cargue dos plugins al arrancar: [AutoMode](https://github.com/mralexivy/AutoMode)
+y Brewmod (`brewmod-plan-effort` de [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Ambos se declaran en
+la configuración gestionada como marketplaces por https, sin actualización automática; nada de ellos está en este
+repositorio y siguen la rama por defecto de sus repositorios cuando se descargan por primera vez. Sus opciones (`pluginConfigs` en
+`~/.claude/settings.json`) se escriben donde aún no hay ninguna; lo que cambiaste se queda. Sustituyen la elección
+automática del esfuerzo de versiones anteriores (effort-router): `install.sh` quita su declaración y su línea de
+configuración (`EFFORT_AUTO`).
 
 ## Mensajes de tus otras sesiones
 
@@ -384,6 +397,7 @@ root te siguen preguntando.
 | `ubuntu` / `rootbridge shell` | shell Ubuntu simple en este terminal (inicia el daemon para `androidsu`, pero no Claude Code ni una sesión de tmux; widget «Ubuntu») |
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |
 | `rootbridge status` | daemon, sesión, instalación en el invitado, últimas líneas de auditoría |
+| `rootbridge root-restore [ID]` | archivos guardados antes de un comando root: listarlos, o ver una copia y recuperarla |
 | `rootbridge login <server>` | `claude mcp login <server>` con traspaso al navegador |
 | `rootbridge codex-login` | `codex login` con traspaso al navegador (`--device-auth` sin navegador) |
 | `rootbridge stop` | detener sesión y daemon |
@@ -526,7 +540,7 @@ Termux: `~/.config/termux-rootbridge/config` (se interpreta como datos, nunca se
 Invitado: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (segundos para
 la descarga de los paquetes, por defecto 600), `APT_HOLD` (paquetes retenidos en la actualización), `CLAUDE_UPDATE` (`6h`, `<N>h`,
-`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `EFFORT_AUTO` (`off` o `effort-router`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
+`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `MODS` (`on` u `off`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
 
 `NOFILE_LIMIT` (por defecto `2048`, `0` = dejar el límite como está) es el límite de descriptores de archivo con el que
 se inicia Claude Code. Claude Code cierra todos los descriptores hasta ese límite tras cada fork, y bajo proot cada
