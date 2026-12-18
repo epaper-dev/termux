@@ -5,6 +5,20 @@
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **Codex reviews the commits, OpenCode stands in when Codex has no quota left.** With `REVIEWERS=codex,opencode` both reviewed
+  every commit at the same time and both had to say `ALLOW`, so an empty Codex quota blocked every commit. Now Codex reviews
+  alone, and only when an error event of `codex exec --json` says that its usage limit is reached, OpenCode reviews in its
+  place: with the model set in OpenCode, or with the first that answers of the models in `OPENCODE_REVIEW_MODEL` of the guest
+  config (a comma-separated list, for example `openrouter/z-ai/glm-5.3:free,opencode/deepseek-v4.1-flash-free`). Any
+  other failure of Codex still blocks, and an approval by the stand-in is not remembered. Codex reviews at effort `high` by
+  default (was `xhigh`). Of the untracked files, a `git add` in the same command now brings only those into the review that
+  its pathspecs name (git matches them with `git ls-files`, so the rules are its own; `-f` includes ignored files, `-u`
+  none); when that cannot be told (`-A` without a path, a variable, `$(…)`, `{a,b}`, a pattern such as `*.d` (the shell takes a folder it finds
+  with everything in it, git matches the pattern against files only) or a redirection in the arguments,
+  `xargs`, `env`, an option of git itself, a `GIT_` variable in the command, another folder than the commit) every untracked
+  file counts, as before. A `git add -f` that cannot be told (or one with an option the hook does not know, as it may be
+  `-f`) blocks, because it can take ignored files that no listing holds: run `git add` and `git commit` as two commands. A file that OpenCode's snapshot leaves out (link, large, instruction or config file) blocks only when such an add
+  can take it. Tests: `tests/test_codex_precommit.py`, `tests/test_codex_precommit_hardening.py`.
 * **The music stays down between two texts and goes down only when the sound is ready.** The daemon released the audio focus
   as soon as a player was gone, so music swelled for about two seconds between two texts (634 of 920 pauses in one day's
   `daemon.log` were three seconds or shorter), and it asked for it when a player took its turn, two to three seconds before the

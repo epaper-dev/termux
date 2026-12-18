@@ -16,9 +16,9 @@
 #                     managed settings (an existing value in the config stays without the option)
 #   --opencode yes|no OpenCode is part of the installation (default no): rootbridge-opencode (the OpenCode window), the
 #                     update step and ~/.opencode/bin on the PATH (an existing value in the config stays without the option)
-#   --reviewers LIST  who reviews every `git commit` of Claude Code: codex, opencode or codex,opencode (both must say
-#                     ALLOW). Only tools of this installation count; without one of them it is the other. Stored as
-#                     REVIEWERS (the ones that review); without the option the stored value stays, else codex.
+#   --reviewers LIST  who reviews every `git commit` of Claude Code: codex, opencode or codex,opencode (Codex, with
+#                     OpenCode in its place when Codex has no quota left). Only tools of this installation count; without one
+#                     of them it is the other. Stored as REVIEWERS; without the option the stored value stays, else codex.
 #   --codex-bypass yes|no  Codex without its own sandbox (default yes; only with Codex): under proot the bubblewrap
 #                     sandbox fails on every command ("unsupported host mount"), so Codex gets
 #                     CODEX_ARGS="--dangerously-bypass-approvals-and-sandbox" in /etc/termux-rootbridge.conf (your other

@@ -339,19 +339,21 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   `git -C`, hinter `sudo` / `env` / `time`, in `bash -c '…'` und `$(…)`); Text in Anführungszeichen oder Heredocs zählt nicht.
   Git-Aliase (`git ci`) und Skripte, die committen, erkennt er nicht, und die Prüfung betrachtet den ganzen Arbeitsbaum
   (staged und unstaged, Binäränderungen eingeschlossen) sowie, wenn derselbe Befehl `git add` ausführt, die noch nicht
-  verfolgten Dateien, die dabei dazukommen können (sie stehen in keinem Diff).
+  verfolgten Dateien, die dieses `git add` aufnehmen kann (sie stehen in keinem Diff): die, die seine Pfadangaben nennen, so
+  wie git sie zuordnet, oder alle, wenn sich das nicht sagen lässt (`git add -A`, eine Variable, `$(…)` oder ein Muster wie `*.py` in
+  den Argumenten, `xargs`, eine `GIT_`-Variable im Befehl).
   Codex blockiert nur bei Sicherheit (Lücke, Secret), Datenschutz (Daten oder Zugangsdaten gehen nach außen) und Stabilität
   (Absturz, Hänger, Datenverlust, kaputte Funktion, verschluckter Fehler) und nur, wenn es sich sicher ist; alles andere,
   auch echte Randfälle, kommt als Hinweis hinter `ALLOW`. Die Lösungsvorschläge von Codex gehen mit dem Block an Claude und
   werden bei der Behebung berücksichtigt. Beim Start sagt die Prüfung „Codex prüft den Commit“ an (nicht bei ausgeschaltetem Vorlesen): Sie dauert, und der Hinweistext vor dem Commit wird erst danach vorgelesen. Die Prüfung sieht den Arbeitsbaum, wie er beim
   Start des Befehls ist: Was derselbe Befehl vor dem Commit noch ändert (`sed -i … && git commit -a`, ein Build-Skript),
   ist nicht erfasst.
-  Codex prüft mit Effort `xhigh` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
+  Codex prüft mit Effort `high` innerhalb eines Budgets von 1500 s ab Start des Hooks (das Hook-Timeout von 1560 s liegt
   darüber, denn der eigene Abbruch von Claude Code beendet einen Hook ohne Urteil). Jeder `git`-Aufruf hat ein Zeitlimit und
   eine Größenkappe, das Log ist privat (0600), wird rotiert und enthält keine Befehlsargumente, und was an Claude geht,
   wird von Steuerzeichen befreit, gekürzt und als Fremdtext gekennzeichnet. Pro Gerät lassen sich in der Umgebung, mit der
   Claude Code startet, `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5),
-  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) und `CODEX_PRECOMMIT_EFFORT` (`none` bis `xhigh`, Standard `xhigh`) und
+  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) und `CODEX_PRECOMMIT_EFFORT` (`none` bis `xhigh`, Standard `high`) und
   `CODEX_PRECOMMIT_MODEL` (Standard: das neueste Sol-Modell mit dieser Stufe aus Codex' eigener Modellliste
   `~/.codex/models_cache.json`, sonst `gpt-6.1-sol`) setzen; das Hook-Timeout in den
   Managed Settings ist zusammen mit dem Budget anzuheben.
@@ -371,7 +373,13 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); OpenCodes eigene Update-Prüfung ist aus.
 * **Richtlinien.** Mit `--guidelines` kommt der Block zur Codequalität auch nach `~/.config/opencode/AGENTS.md`.
 * **Wer prüft die Commits.** `--reviewers codex|opencode|codex,opencode` (gespeichert als `REVIEWERS`) wählt, wer jeden
-  `git commit` von Claude Code prüft; bei beiden laufen die Prüfungen gleichzeitig, und beide müssen `ALLOW` sagen. Sind
+  `git commit` von Claude Code prüft. Bei `codex,opencode` prüft Codex, und nur wenn es meldet, dass sein Kontingent
+  aufgebraucht ist, prüft OpenCode an seiner Stelle: mit dem Modell, das in OpenCode eingestellt ist, oder mit dem ersten, das antwortet,
+  aus `OPENCODE_REVIEW_MODEL` in der Konfig des Gasts (`anbieter/modell`, durch Kommas getrennt;
+  `CODEX_PRECOMMIT_OPENCODE_MODEL` gewinnt). Die Änderung geht an den Anbieter dieses Modells, und kostenlose Modelle dürfen
+  sie oft speichern oder damit trainieren. Scheitert Codex aus einem anderen Grund, ist der Commit
+  blockiert. Ablehnungen werden nicht gemerkt: Ist das Kontingent leer, kann OpenCode einen Diff freigeben, den Codex vorher
+  abgelehnt hat. Sind
   Claude Code, Codex und OpenCode installiert, fragt der Installer einmal. Ohne Codex prüft OpenCode. OpenCode prüft mit einem
   eigenen Agenten ohne Shell, der nur einen Schnappschuss des Hooks liest: die Diffs (staged und unstaged) und die
   geänderten Dateien im neuen Stand. Links, Dateien über 1 MB und Anweisungsdateien (`AGENTS.md`, `CLAUDE.md`,

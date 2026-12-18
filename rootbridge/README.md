@@ -311,17 +311,19 @@ a new window.
   hook takes the command apart like a shell and reviews a `git commit` that is run (also after `cd`, with `git -C`,
   behind `sudo` / `env` / `time`, inside `bash -c '…'` and `$(…)`); text in quotes or heredocs does not count. Git aliases
   (`git ci`) and scripts that commit are not recognised, and the review looks at the whole working tree (staged and unstaged, binary changes included) plus, when the same command runs
-  `git add`, the untracked files it can bring in (they are in no diff).
+  `git add`, the untracked files that add can bring in (they are in no diff): the ones its pathspecs name, as git matches
+  them, or every untracked file when that cannot be told (`git add -A`, a variable, `$(…)` or a pattern such as `*.py` in the
+  arguments, `xargs`, a `GIT_` variable in the command).
   Codex blocks only for security (a hole, a secret), privacy (data or logins sent where they should not go) and stability
   (a crash, a hang, data loss, broken functionality, a swallowed error), and only when it is confident; everything else, real
   edge cases too, comes as notes after `ALLOW`. Codex's suggested fixes go to Claude with the block and are weighed when fixing. When the review starts it says "Codex prüft den Commit" aloud (not with reading aloud off): it takes a while, and the note before the commit is read only after it. The review sees the working tree as it is when the command
   starts: what the same command changes before the commit (`sed -i … && git commit -a`, a build script) is not covered.
-  Codex reviews at effort `xhigh` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
+  Codex reviews at effort `high` within a budget of 1500 s from the start of the hook (the hook timeout of 1560 s stays
   above it, because Claude Code's own cut-off ends a hook without a verdict). Every `git` call has a time limit and a size
   cap, the log is private (0600) and rotated and holds no command arguments, and what goes to Claude is cleaned of control
   characters, capped and marked as foreign text. Per device, the environment Claude Code starts with can set
   `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5), `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) and
-  `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `xhigh`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
+  `CODEX_PRECOMMIT_EFFORT` (`none` to `xhigh`, default `high`) and `CODEX_PRECOMMIT_MODEL` (default: the newest Sol model with
   that effort in Codex' own model list `~/.codex/models_cache.json`, else `gpt-6.1-sol`); raise the hook timeout in the managed settings together with the budget.
 * **Data.** The diff, the changed files and the new files the commit can bring in go to OpenAI, under the account you
   logged in with. Codex reads nothing else during the review.
@@ -339,7 +341,11 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
   `--opencode-update M`, `--no-opencode-update`); OpenCode's own update check is off.
 * **Guidelines.** With `--guidelines` the code quality block also goes into `~/.config/opencode/AGENTS.md`.
 * **Who reviews the commits.** `--reviewers codex|opencode|codex,opencode` (stored as `REVIEWERS`) chooses who reviews every
-  `git commit` of Claude Code; with both, the reviews run at the same time and both must say `ALLOW`. With Claude Code,
+  `git commit` of Claude Code. With `codex,opencode`, Codex reviews, and only when it reports that its usage limit is reached
+  does OpenCode review in its place, with the model set in OpenCode, or with the first that answers of the
+  models in `OPENCODE_REVIEW_MODEL` of the guest config (`provider/model`, separated by commas; `CODEX_PRECOMMIT_OPENCODE_MODEL`
+  wins). The change goes to the provider of that model, and free models may store it or train on it. Any other failure of Codex blocks the commit. Rejections are not remembered: once the quota
+  is used up, OpenCode can approve a diff that Codex rejected before. With Claude Code,
   Codex and OpenCode installed the installer asks once. Without Codex, OpenCode reviews. OpenCode reviews with an agent of
   its own that has no shell and reads only a snapshot the hook makes: the staged and unstaged diff and the changed files as
   they are now. Links, files over 1 MB and instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, which OpenCode

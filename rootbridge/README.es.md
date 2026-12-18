@@ -313,17 +313,19 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   `git -C`, tras `sudo` / `env` / `time`, dentro de `bash -c '…'` y `$(…)`); el texto entre comillas o en heredocs no cuenta.
   No reconoce alias de git (`git ci`) ni scripts que hacen commit, y la revisión mira todo el árbol de trabajo
   (staged y unstaged, cambios binarios incluidos) y, si el mismo comando ejecuta `git add`, los archivos sin seguimiento
-  que puede incorporar (no aparecen en ningún diff).
+  que ese `git add` puede incorporar (no aparecen en ningún diff): los que nombran sus rutas, tal como git los asocia, o
+  todos si no se puede saber (`git add -A`, una variable, `$(…)` o un patrón como `*.py` en los
+  argumentos, `xargs`, una variable `GIT_` en el comando).
   Codex solo bloquea por gravedad alta (un fallo que rompe algo, una vulnerabilidad, un secreto, pérdida de datos, un
   error silenciado); lo menor llega como notas tras `ALLOW`. La revisión ve el árbol de trabajo tal como está al empezar
   el comando: lo que el mismo comando cambia antes del commit (`sed -i … && git commit -a`, un script de compilación) no
   queda cubierto.
-  Codex revisa con esfuerzo `xhigh` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
+  Codex revisa con esfuerzo `high` dentro de un presupuesto de 1500 s desde el inicio del hook (el tiempo límite del hook,
   1560 s, queda por encima, porque el corte propio de Claude Code termina un hook sin veredicto). Cada llamada a `git` tiene
   un límite de tiempo y de tamaño, el registro es privado (0600), se rota y no contiene argumentos de comandos, y lo que
   llega a Claude se limpia de caracteres de control, se acorta y se marca como texto ajeno. Por dispositivo, el entorno con
   el que arranca Claude Code puede fijar `CODEX_PRECOMMIT_TIMEOUT_S` (60-3000), `CODEX_PRECOMMIT_ATTEMPTS` (1-5),
-  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) y `CODEX_PRECOMMIT_EFFORT` (`none` a `xhigh`, por defecto `xhigh`) y
+  `CODEX_PRECOMMIT_GIT_TIMEOUT_S` (1-300) y `CODEX_PRECOMMIT_EFFORT` (`none` a `xhigh`, por defecto `high`) y
   `CODEX_PRECOMMIT_MODEL` (por defecto: el modelo Sol más nuevo con ese nivel de la lista de modelos de Codex
   `~/.codex/models_cache.json`, si no `gpt-6.1-sol`); sube el tiempo límite del hook en
   los Managed Settings junto con el presupuesto.
@@ -343,7 +345,12 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); la comprobación propia de OpenCode está desactivada.
 * **Pautas.** Con `--guidelines` el bloque de calidad de código también va a `~/.config/opencode/AGENTS.md`.
 * **Quién revisa los commits.** `--reviewers codex|opencode|codex,opencode` (se guarda como `REVIEWERS`) elige quién revisa
-  cada `git commit` de Claude Code; con los dos, las revisiones corren a la vez y ambos deben decir `ALLOW`. Con Claude Code,
+  cada `git commit` de Claude Code. Con `codex,opencode` revisa Codex, y solo cuando avisa de que ha agotado su cuota revisa
+  OpenCode en su lugar: con el modelo fijado en OpenCode, o con el primero que responda de los de
+  `OPENCODE_REVIEW_MODEL` en la configuración del invitado (`proveedor/modelo`, separados por comas;
+  `CODEX_PRECOMMIT_OPENCODE_MODEL` gana). El cambio va al proveedor de ese modelo, y los modelos gratuitos pueden guardarlo o
+  entrenar con él. Cualquier otro fallo de Codex bloquea el commit. Los rechazos no se recuerdan: con la cuota agotada, OpenCode puede aprobar
+  un diff que Codex rechazó antes. Con Claude Code,
   Codex y OpenCode instalados, el instalador pregunta una vez. Sin Codex revisa OpenCode. OpenCode revisa con un agente
   propio sin shell que solo lee una instantánea del hook: los diffs (staged y unstaged) y los archivos cambiados en su
   estado nuevo. Los enlaces, los archivos de más de 1 MB y los archivos de instrucciones (`AGENTS.md`, `CLAUDE.md`,
