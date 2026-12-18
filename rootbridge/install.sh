@@ -61,8 +61,8 @@
 # --opencode / --no-opencode: OpenCode as a third tool, off by default (widget "OpenCode", `opencode`, its own session).
 #   Asked once on a terminal and stored (TOOL_OPENCODE); the login is /connect in the OpenCode window. --opencode-update
 #   sets how often the update of OpenCode 2 runs at the start of a session (6h default; stored as OPENCODE_UPDATE).
-# --reviewers codex|opencode|codex,opencode: who reviews every `git commit` of Claude Code (with both, each one must say
-#   ALLOW). Asked once when Claude Code, Codex and OpenCode are all installed, stored as REVIEWERS; default codex. Only
+# --reviewers codex|opencode|codex,opencode: who reviews every `git commit` of Claude Code (with both, Codex reviews and
+#   OpenCode stands in when Codex has no quota left). Asked once when Claude Code, Codex and OpenCode are all installed, stored as REVIEWERS; default codex. Only
 #   tools of the installation review: without Codex it is OpenCode. Emergency switch: `rootbridge review-off`.
 # --effort-auto effort-router|off / --no-effort-auto: Claude Code picks the reasoning effort of each request (off by default;
 #   needs Claude Code). effort-router (github.com/cfitzgerald-pd/effort-router, pinned to one commit, loaded by Claude Code
@@ -625,7 +625,7 @@ if [ "$REVIEWERS_SET" != 1 ]; then
 fi
 if [ "$REVIEWERS_SET" != 1 ] && [ -z "$REVIEWERS" ] && [ "$USE_CLAUDE$USE_CODEX$USE_OPENCODE" = yesyesyes ] \
         && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
-    printf '%s ' "Wer prüft die Commits von Claude Code: Codex, OpenCode oder beide (beide müssen zustimmen)? [C/o/b]"
+    printf '%s ' "Wer prüft die Commits von Claude Code: Codex, OpenCode oder beide (OpenCode springt ein, wenn Codex kein Kontingent mehr hat)? [C/o/b]"
     IFS= read -r v || echo
     case "$v" in o|O|opencode|OpenCode) REVIEWERS=opencode ;; b|B|beide|Beide) REVIEWERS=codex,opencode ;; *) REVIEWERS=codex ;; esac
     REVIEWERS_SET=1
