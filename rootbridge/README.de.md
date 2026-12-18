@@ -396,7 +396,8 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
 `--no-mods` schaltet es wieder ab) lässt Claude Code beim Start zwei Plugins laden: [AutoMode](https://github.com/mralexivy/AutoMode)
 und Brewmod (`brewmod-plan-effort` aus [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Beide stehen in
 den Managed Settings als Marketplace über https, ohne automatisches Update; nichts davon liegt in diesem Repository, sie
-folgen beim ersten Abruf dem Standard-Branch ihrer Repositories. Sie ersetzen die automatische Effort-Wahl früherer
+folgen beim ersten Abruf dem Standard-Branch ihrer Repositories. Ihre Optionen (`pluginConfigs` in
+`~/.claude/settings.json`) werden dort geschrieben, wo noch keine stehen; was du geändert hast, bleibt. Sie ersetzen die automatische Effort-Wahl früherer
 Versionen (effort-router): `install.sh` nimmt deren Eintrag und die Konfigzeile (`EFFORT_AUTO`) heraus.
 
 ## Nachrichten anderer Sitzungen

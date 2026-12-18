@@ -9,7 +9,9 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   as `MODS`) declares the plugins AutoMode (github.com/mralexivy/AutoMode) and Brewmod (`brewmod-plan-effort` of
   github.com/kochetkov-ma/claude-brewcode) in the managed settings, as marketplaces fetched over https without auto update;
   nothing of them is copied. `--effort-auto` and `EFFORT_AUTO` are gone: the next install takes the effort-router declaration
-  and the `EFFORT_AUTO` line out and keeps declarations of yours. `rootbridge status` names the plugins. Test:
+  and the `EFFORT_AUTO` line out and keeps declarations of yours. The options of both plugins (`pluginConfigs` in
+  `~/.claude/settings.json`, as set up on the author's device) are written where none are set yet; options you changed stay.
+  `rootbridge status` names the plugins. Test:
   `tests/test_mods.sh` (was `tests/test_effort.sh`)
 * **Codex reviews the commits, OpenCode stands in when Codex has no quota left.** With `REVIEWERS=codex,opencode` both reviewed
   every commit at the same time and both had to say `ALLOW`, so an empty Codex quota blocked every commit. Now Codex reviews

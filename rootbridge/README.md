@@ -361,7 +361,8 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
 `--no-mods` turns it off again) lets Claude Code load two plugins at startup: [AutoMode](https://github.com/mralexivy/AutoMode)
 and Brewmod (`brewmod-plan-effort` of [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Both are declared
 in the managed settings as marketplaces fetched over https, without auto update; nothing of them is in this repository, so
-they follow the default branch of their repositories when they are fetched first. They replace the automatic effort of
+they follow the default branch of their repositories when they are fetched first. Their options (`pluginConfigs` in
+`~/.claude/settings.json`) are written where none are set yet; options you changed stay. They replace the automatic effort of
 earlier versions (effort-router): `install.sh` takes its declaration and its config line (`EFFORT_AUTO`) away.
 
 ## Messages from your other sessions

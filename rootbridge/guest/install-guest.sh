@@ -924,6 +924,13 @@ if [ "$CLAUDE_ON" = yes ]; then
     fi
 fi
 
+# The settings of the plugins AutoMode and Brewmod (--mods, only with Claude Code), as they are set up on the device of the
+# author: written where the plugin has none yet in settings.json (pluginConfigs); options you changed stay.
+if [ "$CLAUDE_ON" = yes ] && [ "$MODS_ON" = yes ]; then
+    settings_queue 'pluginConfigs.automode@automode' '{"options": {"mode": "auto", "policy": "auto", "completionGate": "block", "learning": "on", "delegation": "default", "executor": "judge", "strongStep": "effort-first", "consult": "priced", "packet": "fork-gated", "forkRung": "on", "strategy": "v6c", "start": "default", "recovery": "default", "review": "default", "builder": "off", "haikuFirst": "off", "opusStart": "evidence", "routeModels": "on", "subagentsEverySession": "on", "guardianMode": "recommend", "guardianEverySession": "on", "hardPause": "off", "autoCompact": "off", "reduceOutputs": "on", "layout": "expanded", "theme": "native", "appearance": "auto"}}' missing
+    settings_queue 'pluginConfigs.brewmod-plan-effort@claude-brewcode' '{"options": {"planEffort": "xhigh"}}' missing
+fi
+
 # model: "opusplan" (Opus plans, Sonnet works) unless you already have one; --model always writes
 if [ "$MODEL" != none ] && [ "$CLAUDE_ON" = yes ]; then
     if [ "$MODEL_SET" = 1 ]; then

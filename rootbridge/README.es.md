@@ -367,7 +367,8 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
 como `MODS`, `--no-mods` lo desactiva) hace que Claude Code cargue dos plugins al arrancar: [AutoMode](https://github.com/mralexivy/AutoMode)
 y Brewmod (`brewmod-plan-effort` de [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Ambos se declaran en
 la configuración gestionada como marketplaces por https, sin actualización automática; nada de ellos está en este
-repositorio y siguen la rama por defecto de sus repositorios cuando se descargan por primera vez. Sustituyen la elección
+repositorio y siguen la rama por defecto de sus repositorios cuando se descargan por primera vez. Sus opciones (`pluginConfigs` en
+`~/.claude/settings.json`) se escriben donde aún no hay ninguna; lo que cambiaste se queda. Sustituyen la elección
 automática del esfuerzo de versiones anteriores (effort-router): `install.sh` quita su declaración y su línea de
 configuración (`EFFORT_AUTO`).
 

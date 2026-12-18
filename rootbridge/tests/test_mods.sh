@@ -69,6 +69,34 @@ ginstall "$S" --uninstall
 check "Gast --uninstall: unsere Plugins weg, deines bleibt" "mine@elsewhere |  | -" "$(plugins "$S")"
 ginstall "$S" --mods immer
 check "Gast --mods immer: abgelehnt"                       2 "$GRC"
+# the settings of the plugins (pluginConfigs of settings.json): written with --mods yes where none are set, yours stay
+pcfg() {   # pcfg <stage>: AutoMode mode, its option count, Brewmod planEffort
+    python3 -I - "$1/home/tester/.claude/settings.json" <<'PY'
+import json, sys
+try:
+    c = json.load(open(sys.argv[1])).get("pluginConfigs", {})
+except OSError:
+    c = {}
+a = c.get("automode@automode", {}).get("options", {})
+b = c.get("brewmod-plan-effort@claude-brewcode", {}).get("options", {})
+print(a.get("mode"), len(a), b.get("planEffort"))
+PY
+}
+C="$T/cfg"
+ginstall "$C" --mods no
+check "Gast --mods no: keine Plugin-Einstellungen"         "None 0 None" "$(pcfg "$C")"
+ginstall "$C" --mods yes
+check "Gast --mods yes: Einstellungen beider Plugins"      "auto 27 xhigh" "$(pcfg "$C")"
+python3 -I - "$C/home/tester/.claude/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["pluginConfigs"]["automode@automode"]["options"]["mode"] = "manual"
+d["pluginConfigs"]["brewmod-plan-effort@claude-brewcode"]["options"]["planEffort"] = "low"
+json.dump(d, open(sys.argv[1], "w"))
+PY
+ginstall "$C" --mods yes
+check "Gast: geänderte Plugin-Einstellungen bleiben"       "manual 27 low" "$(pcfg "$C")"
+
 # what the old effort option left: its plugin, its marketplace and its config line go with the next install
 O="$T/old"
 ginstall "$O" --mods no
