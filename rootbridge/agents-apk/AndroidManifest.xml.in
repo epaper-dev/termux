@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app of one agent (@NAME@): it holds the INTERNET permission and nothing else, no code and no screen. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.epaper.rootbridge.agent.@NAME@"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:hasCode="false"
+        android:label="Rootbridge @NAME@" />
+</manifest>

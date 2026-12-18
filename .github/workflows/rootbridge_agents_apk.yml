@@ -1,0 +1,66 @@
+name: Rootbridge agent apps
+
+# The three apps that give Claude Code, Codex and OpenCode a user number with network (user separation, step 2).
+# They have no code, so the build needs no Gradle: rootbridge/agents-apk/build.sh makes, signs and checks them.
+# By hand (Run workflow) with signing=release-key they are signed with the key of the release set (the same four
+# repository secrets as release_set.yml); with a release tag they are attached to that existing release as well.
+on:
+  push:
+    paths: ['rootbridge/agents-apk/**', '.github/workflows/rootbridge_agents_apk.yml']
+  pull_request:
+    paths: ['rootbridge/agents-apk/**', '.github/workflows/rootbridge_agents_apk.yml']
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: 'ephemeral-key: a throwaway key (test) / release-key: the key of the release set'
+        type: choice
+        options: [ephemeral-key, release-key]
+        default: ephemeral-key
+      tag:
+        description: 'Existing release tag to attach the APKs to (only with release-key; empty: no attaching)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SIGNING: ${{ inputs.signing || 'ephemeral-key' }}
+      SIGNING_KEYSTORE_BASE64: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEYSTORE_BASE64 || '' }}
+      SIGNING_KEYSTORE_PASSWORD: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEYSTORE_PASSWORD || '' }}
+      SIGNING_KEY_ALIAS: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEY_ALIAS || '' }}
+      SIGNING_KEY_PASSWORD: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEY_PASSWORD || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build, sign and check the three apps
+        run: bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/apks"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rootbridge-agent-apps
+          path: ${{ runner.temp }}/apks/*.apk
+          retention-days: 14
+
+  # A separate job: only this one may write to the repository, and only when started by hand. The build job above also
+  # runs for pull requests and could be changed by them.
+  attach:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.signing == 'release-key' && inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: rootbridge-agent-apps
+          path: apks
+      - name: Attach the apps to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        # no --clobber: it deletes the published APK before the new one is up, and a failed upload would leave the release without it
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" apks/*.apk
