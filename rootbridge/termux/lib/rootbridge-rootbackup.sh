@@ -200,7 +200,8 @@ restore() {
     # a folder that was swapped for a link since would lead the writes of root somewhere else (of a folder that is gone,
     # the nearest one that is there counts)
     cut -d' ' -f5- "$old/meta" | sed 's|/[^/]*$||; s|^$|/|' | sort -u | while IFS= read -r folder; do
-        while [ ! -e "$folder" ] && [ ! -L "$folder" ]; do folder=${folder%/*}; folder=${folder:-/}; done
+        case $folder in /*) ;; *) exit 1 ;; esac      # a name that is no path would never come to an end below
+        while [ "$folder" != / ] && [ ! -e "$folder" ] && [ ! -L "$folder" ]; do folder=${folder%/*}; folder=${folder:-/}; done
         [ "$(readlink -f "$folder")" = "$folder" ] || exit 1
     done || fail "Nichts wiederhergestellt: ein Ordner von damals ist jetzt eine Verknüpfung"
     limit_kb=1048576        # what is there now may be large: the very mistake that is undone
