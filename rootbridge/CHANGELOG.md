@@ -58,10 +58,50 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **After `rootbridge separation setup`, the agents start under the user number of their app** (third piece of the user
+  separation). `rootbridge start|attach|shell|login|codex-login` open the session with `rootbridge agent-run <agent> <command>`:
+  root first gets the start ready (`rootbridge-agent-start.sh`), then `su` starts proot under the agent's user number with the
+  groups 3003 (internet) and 5700 (the shared folder), and a umask of 007 so that what an agent leaves in the shared folder is
+  writable for the others. The guest sees the home as `/root`, the agent's own work folder as `/root/work` (nobody else gets
+  in: the first start of Claude takes over the old work folder that the move left behind, the others start empty), the folder
+  all agents share as `/root/share` (the way to hand something to another agent) and the exchange folder (owned by Termux,
+  the agent's number as its group, the SELinux label of `~/.rootbridge`) where the bridge directory lies in Termux. The setup writes the agents it found to `~/.config/termux-rootbridge/separation` (one name per line); while that
+  file is there, a tool without an app of its own does not start (`rootbridge agents-install`).
+  The home of an agent is built once from `/root` of the guest, from named paths only (no shell history, no recorded voice,
+  no other folders of `.config` and `.local`; a link in the template is never followed): the GitHub login and the
+  SSH keys for all agents (the shell files come from the template of the system, `/etc/skel`, with a PATH line, not from `/root`, where a tool may keep a key in an export), the program, data and login of a tool only for its agent. Claude's home also gets the
+  program and settings of the reviewers that `REVIEWERS` in the config of the guest names, Codex and OpenCode, not their
+  conversations and not the settings of OpenCode and Codex (a provider setting or an authorization header may hold a key); no login of the reviewers is copied (a refresh token in two homes would let a refresh in one cancel the
+  other), so after the move `rootbridge codex-login` logs in each home that has an app on its
+  own, Codex's and Claude's, and OpenCode as a reviewer in Claude's home needs its own settings and `opencode auth login` (`--with-api-key` reads the key once for both; Claude's only when `REVIEWERS` names Codex, which root reads from the config
+  of the guest before anything starts in Claude's home).
+  Repositories live in the work folder of one agent, so no agent can plant a git hook for another; what is handed over in `/root/share`
+  is the receiver's to check. The state of the guest
+  scripts (`/var/lib/termux-rootbridge`: locks, the stamps of the updates) is a folder of its own for each agent, as the one
+  of the guest is root's. Only `/root/work` is carried over: with another `WORKDIR` (Termux config or config of the guest)
+  neither the move nor a start happens. A copy is only ever activated in the run that made it: the old guest goes on being used
+  until then, so a finished copy that is not active is old and `separation setup` refuses it (nothing is overwritten, nothing is
+  lost; to start anew remove the folder as root after saving the work folders), and a copy that this script began and no run
+  finished (`.building`) is made again. An app that was installed again with another user number stops the setup before
+  anything changes (the files of the agent belong to the old number), and so does a number that Android gave to another agent after
+  the app of the first was removed (the record of an agent without an app stays in `agents`).
+  Each start asks Android for the number of the app and refuses when it is not the one
+  stored (Android may give a number away after an uninstall), and `rootbridge start` says so when the new session ends at once.
+  `rootbridge codex-login --with-api-key` wants the key on its standard input, not
+  typed at the terminal.
+  Not yet: the daemon does not read the exchange folders (so `androidsu` and the Android browser hand-off do not work in a
+  separated session), there is no sound and no microphone (no PulseAudio cookie: the switch for reading aloud lies in the bridge
+  directory of Termux, which the guest does not see), `/sdcard` is not bound in (the numbers of the apps have no storage
+  permission; the work lives in `/root/work`), the package update of the guest does not start (the system is root's),
+  `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the old guest, which
+  the agents no longer run in), `install.sh` leaves the guest alone (only `--no-guest` runs: what it would change in the
+  guest does not reach the copy), and `status` still looks at the old guest. To be seen on the device: a new hard link made
+  by an agent (proot's emulation writes into `/.l2s` of the guest, which an agent cannot write). Test:
+  `tests/test_agent_run.sh`.
 * **`rootbridge separation setup` moves the guest to where the agents will run under their own user numbers** (second piece of the
-  user separation; the agents still run in the old guest). The command asks, then copies the guest to `/data/local/rootbridge`
+  user separation; until the next piece the agents still run in the old guest). The command asks, then copies the guest to `/data/local/rootbridge`
   as Android root: root owns everything there, so no agent can change a program, a hook or a setting; the hard links of proot
-  become files; `/root/work` moves out into a work folder that the group 5700 shares (2770); each installed agent app gets a
+  become files; `/root/work` moves out into a folder that only root enters until the first start of Claude takes it over; each installed agent app gets a
   home that only its user number enters; proot, its loader and its libraries are copied (the prefix of Termux is closed to
   other user numbers). It refuses while a session runs (a copy of a guest in use is half written) and when less than 3 GB
   would stay free. The old guest stays as the way back. Run again, it copies nothing a second time and adds the homes of

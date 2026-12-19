@@ -101,6 +101,23 @@ check "Nein: kein Fehler" 0 "$RC"
 check "Nein: nichts angelegt" 0 "$([ -e "$DEST" ] && echo 1 || echo 0)"
 check "Nein: es steht, dass nichts geändert wurde" 1 "$(grep -c 'Nichts geändert' "$T/out.txt")"
 
+# --- a session of an agent runs, which Termux does not see (the processes of other apps are hidden from it): root stops the move
+# before it changes anything. The script alone, with a made-up /proc.
+mkdir -p "$T/rootproc/200"; printf 'proot\n' > "$T/rootproc/200/comm"
+printf '%s\n' "$DEST" "$OLD" "$P" dev.epaper.rootbridge.agent "claude codex" "$T/rootproc" 0 \
+    | env PATH="$T/stubs:$PATH" STUB_LOG="$STUB_LOG" STUB_APPS="$STUB_APPS" sh "$T/lib/termux-rootbridge/rootbridge-separation.sh" > "$T/out.txt" 2>&1
+check "Sitzung nur für Root sichtbar: Fehler" 1 "$?"
+check "Sitzung nur für Root sichtbar: der Grund steht in der Ausgabe" 1 "$(grep -c 'rootbridge stop' "$T/out.txt")"
+check "Sitzung nur für Root sichtbar: nichts angelegt" 0 "$([ -e "$DEST" ] && echo 1 || echo 0)"
+
+# --- another work folder than /root/work in the config of the guest: it would stay behind in the template
+echo 'WORKDIR=/root/src' > "$OLD/etc/termux-rootbridge.conf"
+run j
+check "Anderer Arbeitsordner im Gast: Fehler" 1 "$RC"
+check "Anderer Arbeitsordner im Gast: der Grund steht in der Ausgabe" 1 "$(grep -c 'kennt nur /root/work' "$T/out.txt")"
+check "Anderer Arbeitsordner im Gast: nichts kopiert" 0 "$([ -e "$DEST/guest" ] || [ -e "$DEST/guest.part" ] && echo 1 || echo 0)"
+echo 'WORKDIR=/root/work' > "$OLD/etc/termux-rootbridge.conf"; rm -rf "$DEST"
+
 # --- yes
 run j
 check "Ja: Erfolg" 0 "$RC"
@@ -118,13 +135,12 @@ check "Ja: /root/work im Gast bleibt als leerer Ordner" 0 "$(find "$DEST/guest/r
 check "Ja: die Datei mit zwei Namen hat im Arbeitsordner eine eigene Kopie" shared "$(cat "$DEST/work/shared")"
 check "Ja: ... das Ziel eines Links mit dem Namen einer Kopie bleibt unberührt" phone "$(cat "$T/outside/secret")"
 check "Ja: ... und nicht dieselbe Datei wie im Gast" 0 "$([ "$DEST/work/shared" -ef "$DEST/guest/usr/bin/shared" ] && echo 1 || echo 0)"
-check "Ja: ... die Datei im Gast bleibt ohne Gruppenrechte" 1 "$(stat -c %A "$DEST/guest/usr/bin/shared" | grep -c '^-rw-------\|^-rw-r--r--')"
-check "Ja: ... die im Arbeitsordner hat sie" 1 "$(stat -c %A "$DEST/work/shared" | grep -c '^-rw-rw----')"
-check "Ja: ein Skript des Arbeitsordners bleibt für die Gruppe ausführbar" -rwxrwx--- "$(stat -c %A "$DEST/work/run.sh")"
-check "Ja: Arbeitsordner mit setgid und Gruppenrechten" 2770 "$(stat -c %a "$DEST/work/repo")"
-check "Ja: Dateien im Arbeitsordner für die Gruppe schreibbar" 1 "$(stat -c %A "$DEST/work/repo/.git/config" | grep -c '^-rw-rw----')"
-check "Ja: Besitzer des Gastes Root, die Gruppe des Arbeitsordners gesetzt" 1 "$(calls 'chown -hR 0:0 .*/guest.part')"
-check "Ja: Gruppe 5700 für den Arbeitsordner" 1 "$(calls 'chown -hR 0:5700 .*/work')"
+check "Ja: ... die Datei im Gast behält ihre Rechte" 1 "$(stat -c %A "$DEST/guest/usr/bin/shared" | grep -c '^-rw-------\|^-rw-r--r--')"
+check "Ja: ... die im Arbeitsordner ist nur für Root" -rw------- "$(stat -c %A "$DEST/work/shared")"
+check "Ja: ein Skript des Arbeitsordners bleibt für Root ausführbar" -rwx------ "$(stat -c %A "$DEST/work/run.sh")"
+check "Ja: Arbeitsordner nur für Root (keine Gruppe, kein setgid)" 700 "$(stat -c %a "$DEST/work/repo")"
+check "Ja: Dateien im Arbeitsordner ohne Gruppenrechte" -rw------- "$(stat -c %A "$DEST/work/repo/.git/config")"
+check "Ja: Besitzer des Gastes Root, der Arbeitsordner Root (beim Bauen und noch einmal beim Schließen)" "1 2" "$(calls 'chown -hR 0:0 .*/guest.part') $(calls 'chown -hR 0:0 .*/work')"
 check "Ja: Home von claude mit der Nummer der App" 1 "$(calls "chown 10209:10209 $DEST/home/claude")"
 check "Ja: Home von codex mit der Nummer der App" 1 "$(calls "chown 10210:10210 $DEST/home/codex")"
 check "Ja: Home von claude ist 700" 700 "$(stat -c %a "$DEST/home/claude")"
@@ -150,6 +166,13 @@ check "Nochmal: der Gast wird nicht erneut kopiert" git "$(cat "$DEST/guest/usr/
 check "Nochmal: Home von opencode" 700 "$(stat -c %a "$DEST/home/opencode")"
 check "Nochmal: agents mit drei Apps" "claude 10209 codex 10210 opencode 10211" "$(tr '\n' ' ' < "$DEST/agents" | sed 's/ $//')"
 
+# --- a run that fails while the agents already run in the copy: the way to the copy stays open, the old programs stay
+mv "$P/libexec/proot/loader" "$P/libexec/proot/loader.keep"
+run j
+check "Nochmal, proot nicht kopierbar: Fehler" 1 "$RC"
+check "Nochmal, proot nicht kopierbar: der Ordner bleibt 711, die alten Programme bleiben" "711 talloc" "$(stat -c %a "$DEST") $(cat "$DEST/bin/libtalloc.so.2")"
+mv "$P/libexec/proot/loader.keep" "$P/libexec/proot/loader"
+
 # --- an interrupted copy is started again, with the work folder it left
 rm -rf "$DEST/guest"; mkdir -p "$DEST/guest.part/leftover" "$DEST/work/old"
 printf 'git' > "$OLD/usr/bin/git"
@@ -157,6 +180,53 @@ run j
 check "Abgebrochen: Erfolg" 0 "$RC"
 check "Abgebrochen: der Rest ist weg" 0 "$([ -e "$DEST/guest/leftover" ] || [ -e "$DEST/work/old" ] && echo 1 || echo 0)"
 check "Abgebrochen: der Gast ist da" git "$(cat "$DEST/guest/usr/bin/git")"
+
+# --- a finished copy in which the agents do not run (switched off, or never activated) is old: nothing is activated, nothing is lost
+FLAG="$T/home/.config/termux-rootbridge/separation"
+cp "$FLAG" "$T/flag.keep"; rm -f "$FLAG"
+printf 'newer' > "$OLD/usr/bin/git"
+run j
+check "Fertige, nicht aktive Kopie: Fehler" 1 "$RC"
+check "Fertige, nicht aktive Kopie: der Grund steht in der Ausgabe" 1 "$(grep -c 'veraltet' "$T/out.txt")"
+check "Fertige, nicht aktive Kopie: nichts überschrieben, keine Trennung eingeschaltet" "git 0" "$(cat "$DEST/guest/usr/bin/git") $([ -e "$FLAG" ] && echo 1 || echo 0)"
+
+# --- a finished copy of an earlier version (no .complete, no .building) that is not active is old as well: it is kept
+rm -f "$DEST/.complete" "$DEST/.building"
+run j
+check "Kopie der früheren Version, nicht aktiv: Fehler, nichts überschrieben" "1 git" "$RC $(cat "$DEST/guest/usr/bin/git")"
+
+# --- a copy that this script began and no run finished (.building) and that nobody uses is made again from the old guest
+: > "$DEST/.building"; rm -rf "$DEST/workdirs"
+run j
+check "Unfertige Kopie: neu gebaut" "0 newer" "$RC $(cat "$DEST/guest/usr/bin/git")"
+check "Unfertige Kopie: danach fertig markiert, ohne .building" "1 0" "$([ -e "$DEST/.complete" ] && echo 1 || echo 0) $([ -e "$DEST/.building" ] && echo 1 || echo 0)"
+
+# --- ... unless the agents' work lies in it already: then nothing is touched
+cp "$FLAG" "$T/flag.new"; rm -f "$FLAG"; rm -f "$DEST/.complete"; : > "$DEST/.building"; mkdir -p "$DEST/workdirs/claude"; printf 'w' > "$DEST/workdirs/claude/f"
+printf 'newest' > "$OLD/usr/bin/git"
+run j
+check "Unfertige Kopie mit Arbeit der Agenten: Fehler, nichts verändert" "1 newer w" "$RC $(cat "$DEST/guest/usr/bin/git") $(cat "$DEST/workdirs/claude/f")"
+rm -rf "$DEST/workdirs"; rm -f "$DEST/.building"; touch "$DEST/.complete"; mkdir -p "$(dirname "$FLAG")"; cp "$T/flag.new" "$FLAG"; printf 'git' > "$OLD/usr/bin/git"
+
+# --- an active copy of an earlier version (no markers) is kept as it is
+rm -f "$DEST/.complete" "$DEST/.building"
+run j
+check "Aktive Kopie ohne Markierung: bleibt, Erfolg" "0 newer" "$RC $(cat "$DEST/guest/usr/bin/git")"
+
+# --- an app that was installed again with another number: nothing changes, the reason is said
+cp "$DEST/agents" "$T/agents.keep"
+STUB_APPS="claude:10300 codex:10210 opencode:10211" run j
+check "App mit neuer Nummer: Fehler" "1 1" "$RC $(grep -c 'hat jetzt die Nummer 10300, die Dateien des Agenten gehören der Nummer 10209' "$T/out.txt")"
+check "App mit neuer Nummer: agents unverändert, Home bei der alten Nummer" "1 0" "$(cmp -s "$DEST/agents" "$T/agents.keep" && echo 1 || echo 0) $(calls 'chown 10300')"
+
+# --- the app of an agent is gone and Android gives its number to another agent: stop; the record of the gone one is kept otherwise
+grep -v '^codex ' "$DEST/agents" > "$T/agents.new" && cat "$T/agents.new" > "$DEST/agents"    # codex had no record yet
+STUB_APPS="claude:10209 codex:10211" run j
+check "Nummer von Android neu vergeben: Fehler" "1 1" "$RC $(grep -c 'Nummer 10211, unter der die Dateien von opencode liegen' "$T/out.txt")"
+cp "$T/agents.keep" "$DEST/agents"
+STUB_APPS="claude:10209 codex:10210" run j
+check "App eines Agenten weg: Erfolg" 0 "$RC"
+check "App eines Agenten weg: sein Eintrag bleibt in agents" "claude 10209 codex 10210 opencode 10211" "$(tr '\n' ' ' < "$DEST/agents" | sed 's/ $//')"
 
 # --- no app is installed: nothing is built
 rm -rf "$DEST"; export STUB_APPS=""; : > "$BRIDGE_DIR/audit.log"

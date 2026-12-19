@@ -128,6 +128,14 @@ check "Wechsel: Widget Debian mit dem Icon, Ubuntu weg" "ja nein mine" \
       "$(has "$H/.shortcuts/Debian") $(has "$H/.shortcuts/Ubuntu") $(cat "$H/.shortcuts/icons/Debian.png" 2>/dev/null)"
 check "Wechsel: Hinweis zum alten Gast"             1 "$(grep -c 'proot-distro remove ubuntu' "$T/install.log")"
 
+# --- while the agents are separated (rootbridge separation setup) the installer leaves the guest alone: the agents run in a copy of it
+mkdir -p "$H/.config/termux-rootbridge"; echo claude > "$H/.config/termux-rootbridge/separation"
+dinst $'n\nn\n' --distro ubuntu
+check "Getrennte Agenten: kein Wechsel, Hinweis" "1 debian 1" "$IRC $(cget DISTRO) $(grep -c 'Die Agenten laufen getrennt' "$T/install.log")"
+dinst '' --no-guest
+check "Getrennte Agenten: ohne Gast (nur Termux) läuft der Installer" 0 "$IRC"
+rm -f "$H/.config/termux-rootbridge/separation"
+
 # --- back to Ubuntu, nothing along: no installation, nothing copied over the work folder
 echo anders > "$ROOTFS/debian/rootfs/root/work/proj/a.txt"
 dinst $'n\nn\n' --distro ubuntu

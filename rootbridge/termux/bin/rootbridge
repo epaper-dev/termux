@@ -95,8 +95,89 @@ guest_free() {
     die "Der Gast wird gerade umgezogen (rootbridge separation setup läuft); danach geht es weiter"
 }
 
-guest_login() {   # guest_login <command...>
+# separated [<agent>]: the agents start under the user number of their app (rootbridge separation setup wrote their names in
+# the flag file); with a name: that agent is one of them
+separated() {
+    [ -s "$RB_SEPARATION_FLAG" ] || return 1
+    [ -z "${1:-}" ] || grep -qxF -- "$1" "$RB_SEPARATION_FLAG"
+}
+
+# need_agent <agent>: the agent has a user number (its app is installed and rootbridge separation setup knows it)
+need_agent() {
+    separated "$1" || die "Für $1 gibt es keine eigene Benutzernummer (rootbridge agents-install, dann rootbridge separation setup)"
+}
+
+# old_guest_only <command>: these commands change the old guest (the one of proot-distro), which the separated agents do not
+# run in: they refuse as long as the agents are separated (they would report a success that changes nothing for the agents)
+old_guest_only() {
+    ! separated || die "$1 kennt das getrennte Gast-System noch nicht (es würde nur den alten Gast ändern, den die Agenten nicht mehr nutzen)"
+}
+
+# prepare_session <tool>: before a window is made for the tool, root gets its start ready, so that a failure is seen here and not
+# in a window that closes (the window runs the preparation once more, which changes nothing)
+prepare_session() {
+    separated || return 0
+    ( agent_prepare "$(agent_for "$1")" ) || exit 1
+}
+
+# agent_for <tool>: the agent a tool starts as, the tool's own (claude, codex, opencode); a shell starts as the agent of the
+# default tool, or the first agent there is
+agent_for() {
+    local t="$1"
+    if [ "$t" = shell ]; then t="$(default_tool)"; separated "$t" || t="$(head -n 1 "$RB_SEPARATION_FLAG")"; fi
+    printf '%s' "$t"
+}
+
+# agent_run <agent> <command...>: <command> in the guest of the separation, as the user number of the agent's app (replaces
+# this process). Root gets everything ready first (the home, the exchange folder: rootbridge-agent-start.sh), then su starts
+# proot under that number and the group of the shared folder (3003: the internet). The guest sees the home of the agent as /root,
+# its own work folder as /root/work, the folder all agents share as /root/share and its exchange folder where the bridge
+# directory lies in Termux. The shared storage
+# (/sdcard) is not bound in: the user numbers of the apps have no permission for it. No PulseAudio cookie either, so no sound
+# and no microphone: the switch for reading aloud lies in the bridge directory of Termux, which the guest does not see.
+agent_prepare() {
+    local agent="$1" top="$RB_SEPARATION_DIR" script out
+    local -a su_args
     guest_free
+    [[ "$agent" =~ ^[a-z]+$ ]] || die "unbekannter Agent: $agent"
+    need_agent "$agent"
+    [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nichts unter der Nummer des Agenten starten"
+    script="$(cat "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
+    read -r -a su_args <<< "$SU_ARGS"
+    # one start at a time per agent (the first one fills the home); the lock goes away with the process
+    mkdir -p "$HOME/.cache" && { exec 8>"$HOME/.cache/rootbridge-agent-$agent.lock"; } 2>/dev/null && flock 8 \
+        || die "Die Sperre für den Start von $agent ließ sich nicht nehmen"
+    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+        || die "Der Start von $agent ließ sich nicht vorbereiten: $out"
+    exec 8>&-
+    RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
+    [ -n "$RB_UID" ] || die "Die Benutzernummer von $agent ließ sich nicht lesen: $out"
+    RB_REVIEWERS="$(printf '%s\n' "$out" | sed -n 's/^reviewers=//p' | tail -n 1)"
+}
+
+agent_run() {
+    local agent="$1" top="$RB_SEPARATION_DIR" term="${TERM:-}" cmd arg
+    shift
+    agent_prepare "$agent"
+    [[ "$term" =~ ^[A-Za-z0-9._-]+$ ]] || term=xterm-256color
+    # umask 007: what an agent leaves in /root/share is writable for the others (the group), and for nobody else
+    # -L corrects the size that lstat returns for links; it is not the emulation of hard links (that one writes into /.l2s of the
+    # guest, where an agent cannot write: a new hard link may fail, to be seen on the device)
+    cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent $top/bin/proot -0 -L --kill-on-exit"
+    cmd="$cmd -r $top/guest -b /dev -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /proc -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge"
+    cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
+    cmd="$cmd PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
+    exec "$RB_SU" -g "$RB_UID" -G 3003 -G "$RB_AGENT_GROUP" "$RB_UID" -c "$cmd"
+}
+
+# guest_login <agent> <command...>: <command> in the guest on this terminal (as <agent> when the agents are separated)
+guest_login() {
+    local agent="$1"
+    shift
+    guest_free
+    if separated; then ( agent_run "$(agent_for "$agent")" "$@" ); return; fi
     # shellcheck disable=SC2046  # the options are a list of words on purpose
     proot-distro login "$DISTRO" $(rb_login_opts) -- "$@"
 }
@@ -132,10 +213,15 @@ pick_tool() {
         opencode) [ "$TOOL_OPENCODE" = on ] || die "OpenCode ist nicht Teil dieser Installation (install.sh --opencode)" ;;
         *) die "unbekanntes Programm: $t (claude, codex oder opencode)" ;;
     esac
+    ! separated || need_agent "$t"
     printf '%s' "$t"
 }
 
 tool_cmd() {
+    if separated && [ "$1" != apt ]; then
+        printf '%q agent-run %q %s/rootbridge-%s' "$self" "$(agent_for "$1")" "$GUEST_BIN" "$1"
+        return
+    fi
     printf 'proot-distro login %s %s -- %s/rootbridge-%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1"
 }
 
@@ -145,6 +231,7 @@ tool_cmd() {
 # else holds it (Termux:Boot takes it).
 apt_start() {
     guest_free
+    separated && return 0     # the system of the guest is root's: its updates are not started by an agent
     tmux has-session -t "=$SESSION-apt" 2>/dev/null && return 0
     tmux new-session -d -s "$SESSION-apt" "$(tool_cmd apt) --background" \
         || echo "Warnung: das Paket-Update konnte nicht gestartet werden" >&2
@@ -157,13 +244,21 @@ session_create() {
     command -v tmux >/dev/null 2>&1 || die "tmux fehlt (pkg install tmux)"
     session_exists "$tool" && return 0
     guest_free
-    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" && apt_start
+    prepare_session "$tool"
+    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" || return 1
+    if separated; then      # su or proot that fails at once ends the window with the session: say so
+        sleep 1
+        tmux has-session -t "=$(session_of "$tool")" 2>/dev/null \
+            || die "Die Sitzung von $tool endete sofort (rootbridge shell zeigt den Grund)"
+    fi
+    apt_start
 }
 
 # window_ensure <tool>: the window of that tool in its running session (a window that ended cleanly is gone)
 window_ensure() {
     tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" && return 0
     guest_free
+    prepare_session "$1"
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
 }
 
@@ -217,7 +312,7 @@ cmd_start() {
     guest_free
     daemon_start
     extras_start
-    [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return 0; }
+    [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return; }
     if ! session_exists "$tool"; then
         local label="Claude Code"
         case "$tool" in codex) label="Codex" ;; opencode) label="OpenCode" ;; esac
@@ -235,8 +330,9 @@ cmd_start() {
 # daemon is started, so that `androidsu` works in the shell.
 cmd_shell() {
     guest_free
-    command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
+    separated || command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
     daemon_start
+    if separated; then agent_run "$(agent_for shell)" /bin/bash -l; fi
     # shellcheck disable=SC2046  # the options are a list of words on purpose
     exec proot-distro login "$DISTRO" $(rb_login_opts)
 }
@@ -588,7 +684,7 @@ cmd_login() {
     local server="${1:-}"
     [[ "$server" =~ ^[A-Za-z0-9._:-]+$ ]] || die "Aufruf: rootbridge login <mcp-server>"
     daemon_start
-    guest_login bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; claude mcp login "$1"' _ "$server"
+    guest_login claude bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; claude mcp login "$1"' _ "$server"
 }
 
 # codex-login [args]: `codex login` with the browser hand-off (the link opens in Android's browser; the
@@ -596,12 +692,43 @@ cmd_login() {
 # a usable browser: rootbridge codex-login --device-auth
 cmd_codex_login() {
     [ "$TOOL_CODEX" = on ] || die "Codex ist in dieser Installation abgeschaltet (install.sh --no-codex)"
-    local a
+    local a withkey=0 key=""
     for a in "$@"; do
         [[ "$a" =~ ^--?[A-Za-z0-9-]+$ ]] || die "Aufruf: rootbridge codex-login [--device-auth] [--with-api-key]"
+        [ "$a" != --with-api-key ] || withkey=1
     done
     daemon_start
-    guest_login bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+    if [ "$withkey" = 1 ]; then      # read once: every login below gets the key on its standard input
+        [ ! -t 0 ] || die "--with-api-key liest den Schlüssel von der Standardeingabe, zum Beispiel: printenv OPENAI_API_KEY | rootbridge codex-login --with-api-key"
+        key="$(cat)"
+    fi
+    if ! separated; then codex_login_as codex "$@"; return; fi
+    # each home has a login of its own: Codex's, and Claude's (its review hook calls Codex from there)
+    local did=0
+    if separated codex; then codex_login_as codex "$@" || return; did=1; fi
+    if separated claude && [ "$TOOL_CLAUDE" = on ]; then
+        # REVIEWERS of the guest, as root reads it: the key goes to Claude's home only when Codex reviews the commits
+        agent_prepare claude
+        case " $RB_REVIEWERS " in
+            *" codex "*)
+                echo "Für die Prüfung der Commits in Claude Code (sein Home hat ein eigenes Codex-Login):"
+                codex_login_as claude "$@" || return
+                did=1 ;;
+            *) echo "Codex prüft die Commits in Claude Code nicht (REVIEWERS): dort ist kein Login nötig." ;;
+        esac
+    fi
+    [ "$did" = 1 ] || die "Kein Home braucht ein Codex-Login: es gibt keine App für Codex, und Claude ruft Codex nicht auf (rootbridge agents-install; REVIEWERS)"
+}
+
+# codex_login_as <agent> [args]: `codex login` as that agent (withkey and key are those of cmd_codex_login)
+codex_login_as() {
+    local agent="$1"
+    shift
+    if [ "$withkey" = 1 ]; then
+        printf '%s\n' "$key" | guest_login "$agent" bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+    else
+        guest_login "$agent" bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+    fi
 }
 
 # review-off | review-on (also codex-off | codex-on): switch the pre-commit review off / on again. Only you can do this: the
@@ -667,7 +794,7 @@ cmd_theme() {
         || { rm -f "$tmp"; return 1; }
     if [ "$THEME_RESTART" = on ] && session_exists; then
         tmux respawn-pane -k -t "=$SESSION:claude" \
-            "proot-distro login $DISTRO $(rb_login_opts) -- $GUEST_BIN/rootbridge-claude --continue" 2>/dev/null || true
+            "$(tool_cmd claude) --continue" 2>/dev/null || true
     fi
 }
 
@@ -836,6 +963,7 @@ cmd_separation() {
     local src script answer out
     local -a su_args
     [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup"
+    [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
     # a copy of a guest in use would have files that are half written
@@ -852,10 +980,14 @@ cmd_separation() {
     trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
     read -r -a su_args <<< "$SU_ARGS"
-    if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$PREFIX" "$RB_AGENT_PACKAGE" "$RB_AGENT_GROUP" "claude codex opencode" \
+    if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$PREFIX" "$RB_AGENT_PACKAGE" "claude codex opencode" "$RB_PROC_DIR" "$(separated && echo 1 || echo 0)" \
             | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
         printf '%s\n' "$out"
         rb_audit SEPARATION-SETUP 0 "$RB_SEPARATION_DIR"
+        [ "$TOOL_CODEX" != on ] || echo "Als Nächstes: rootbridge codex-login (jedes Home bekommt sein eigenes Codex-Login, das alte wird nicht kopiert). Soll OpenCode die Commits in Claude Code prüfen, dort einmal opencode auth login."
+        # from now on the agents start under their numbers: the names of the apps that have one
+        mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
+            && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"
     else
         rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
         die "$out"
@@ -881,18 +1013,20 @@ case "${1:-}" in
     status)       cmd_status ;;
     login)        shift; cmd_login "$@" ;;
     codex-login)  shift; cmd_codex_login "$@" ;;
-    codex-off|review-off) cmd_codex_precommit off ;;
-    codex-on|review-on)   cmd_codex_precommit on ;;
-    guard-off)    cmd_guard off ;;
-    guard-on)     cmd_guard on ;;
-    theme)        shift; cmd_theme "$@" ;;
+    codex-off|review-off) old_guest_only "$1"; cmd_codex_precommit off ;;
+    codex-on|review-on)   old_guest_only "$1"; cmd_codex_precommit on ;;
+    guard-off)    old_guest_only "$1"; cmd_guard off ;;
+    guard-on)     old_guest_only "$1"; cmd_guard on ;;
+    theme)        old_guest_only "$1"; shift; cmd_theme "$@" ;;
     voice)        shift; cmd_voice "$@" ;;
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
     root-restore) shift; cmd_root_restore "$@" ;;
     agents-install) shift; cmd_agents_install "$@" ;;
     separation)   shift; cmd_separation "$@" ;;
+    agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
     perf)         cmd_perf ;;
-    backup|restore) exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
+    backup|restore) old_guest_only "$1"
+                  exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;
     daemon-stop)  daemon_stop; echo "Daemon gestoppt." ;;
     version|--version) echo "rootbridge $VERSION" ;;
