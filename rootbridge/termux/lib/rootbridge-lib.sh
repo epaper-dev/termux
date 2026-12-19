@@ -58,6 +58,7 @@ RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/ho
 RB_AGENT_GROUP="${RB_AGENT_GROUP:-5700}"                              # group number of the shared work folder (OEM range of Android)
 RB_GUEST_VOICE=/usr/local/share/rootbridge-voice/voice.wav   # where the guest of an agent finds the recorded voice (Articulino), bound in from $RB_SEPARATION_DIR/audio/voice-<agent>.wav
 RB_STAGE_DIR="${RB_STAGE_DIR:-$RB_SEPARATION_DIR/stage}"      # where the daemon works on requests of the agents (made by rootbridge-agent-start.sh)
+RB_PROTECT_LIST="${RB_PROTECT_LIST:-${RB_CONFIG%/*}/protect.list}"   # the files the user added to the protected ones (rootbridge protect add), paths in the guest
 RB_SEPARATION_FLAG="${RB_SEPARATION_FLAG:-${RB_CONFIG%/*}/separation}"   # the agents of rootbridge separation setup, one name per line: while it is there they start under the user number of their app
 
 # --- config (parsed as data, never sourced) ---------------------------------

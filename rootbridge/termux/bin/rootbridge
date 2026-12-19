@@ -18,6 +18,9 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
 #   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
+#   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
+#                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
+#                        as each agent, to change them
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
 #   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
 #                        and back (asks what of it comes back; --no-device: without the device configuration)
@@ -1035,10 +1038,95 @@ cmd_separation() {
         # from now on the agents start under their numbers: the names of the apps that have one
         mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
             && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"
+        # the copy is done: its hooks and settings get the protection (owner root, immutable)
+        rm -f "$RB_SEPARATION_LOCK"
+        ( cmd_protect on ) || echo "Hinweis: Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on" >&2
     else
         rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
         die "$out"
     fi
+}
+
+# protect_root <action>: rootbridge-protect.sh as Android root, with the list of the user (protect.list, one path of the guest per
+# line); its output is on stdout, the exit code is its own
+protect_root() {
+    local script listtext=""
+    local -a su_args
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nichts schützen"
+    script="$(cat "$RB_LIB_DIR/rootbridge-protect.sh" 2>&1)" || die "$script"
+    # a list that is there but cannot be read must not become an empty one (the files in it would go unprotected, or lose the flag)
+    if [ -e "$RB_PROTECT_LIST" ]; then listtext="$(cat "$RB_PROTECT_LIST")" || die "Die Liste $RB_PROTECT_LIST ließ sich nicht lesen"; fi
+    read -r -a su_args <<< "$SU_ARGS"
+    { printf '%s\n' "$RB_SEPARATION_DIR" "$1"; [ -z "$listtext" ] || printf '%s\n' "$listtext"; } | "$RB_SU" "${su_args[@]}" "$script" 2>&1
+}
+
+# protect_check: for each separated agent, the check script (rootbridge-protect-check.sh) runs in the guest under its number and
+# tries to change the protected files; all of them have to fail. The script is the command itself (nothing the agent could
+# replace before it runs) and the list of the files comes on its standard input. An agent that cannot be started is not tested,
+# and that is a failure.
+protect_check() {
+    local agent list out bad=0 tested=0 b64
+    list="$(protect_root list)" || die "$list"
+    [ -n "$list" ] || die "Keine geschützte Datei gefunden (rootbridge protect on)"
+    b64="$(base64 -w0 < "$RB_LIB_DIR/rootbridge-protect-check.sh")" || die "Das Prüfprogramm ließ sich nicht lesen"
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        if out="$(printf '%s\n' "$list" | ( agent_run "$agent" sh -c 'eval "$(printf %s "$1" | base64 -d)"' sh "$b64" ) 2>&1)"; then
+            tested=$((tested + 1)); echo "$agent: $out"
+        else
+            case $out in *"ließ sich nicht vorbereiten"*|*"keine eigene Benutzernummer"*) echo "$agent: nicht geprüft: $out" ;; *) tested=$((tested + 1)); echo "$agent: $out" ;; esac
+            bad=1
+        fi
+    done < "$RB_SEPARATION_FLAG"
+    [ "$tested" -gt 0 ] || { echo "Kein Agent wurde geprüft"; return 1; }
+    return "$bad"
+}
+
+# cmd_protect: the protected files of the separated guest
+cmd_protect() {
+    local action="${1:-status}" path out
+    separated || die "Der Schutz gehört zur Trennung (rootbridge separation setup)"
+    case $action in
+        on|off|status|list)
+            [ $# -le 1 ] || die "Aufruf: rootbridge protect [on|off|status|list|add PFAD|remove PFAD|check]"
+            guest_free
+            if out="$(protect_root "$action")"; then
+                printf '%s\n' "$out"
+                [ "$action" != on ] && [ "$action" != off ] || rb_audit "PROTECT-$action" 0 "$RB_SEPARATION_DIR"
+            else
+                rb_audit "PROTECT-$action" 1 "$RB_SEPARATION_DIR"
+                die "$out"
+            fi ;;
+        add|remove)
+            path="${2:-}"; [ $# -eq 2 ] || die "Aufruf: rootbridge protect $action PFAD (ein Pfad im Gast, z. B. /etc/mein-hook)"
+            [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] || die "Ungültiger Pfad: $path (nur Buchstaben, Ziffern und . _ / -, ohne ..)"
+            # what a session sees there is not the file of the guest copy (the homes, the work folders, the exchange folder, the state)
+            case $path in /root|/root/*|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*|/var/lib/termux-rootbridge|/var/lib/termux-rootbridge/*|"$BRIDGE_DIR"|"$BRIDGE_DIR"/*)
+                die "$path liegt in einem Ordner, den jede Sitzung für sich eingebunden bekommt (Home, Arbeitsordner, Austausch, Zustand, /dev, /proc, /sys): dort schützt die Kopie des Gastes nichts" ;; esac
+            mkdir -p "${RB_PROTECT_LIST%/*}" || die "$RB_PROTECT_LIST ließ sich nicht anlegen"
+            touch "$RB_PROTECT_LIST"
+            if [ "$action" = add ]; then
+                grep -qxF -- "$path" "$RB_PROTECT_LIST" || printf '%s\n' "$path" >> "$RB_PROTECT_LIST" \
+                    || die "$path ließ sich nicht in $RB_PROTECT_LIST aufnehmen"
+                echo "Aufgenommen: $path. Jetzt schützen: rootbridge protect on"
+            else
+                # the new list takes the place of the old one (which is kept), and the flag goes off the files that only this path
+                # protected (protect on or off stays as it is for everything else); when that fails, the old list is back
+                guest_free
+                grep -vxF -- "$path" "$RB_PROTECT_LIST" > "$RB_PROTECT_LIST.new"
+                [ $? -le 1 ] || { rm -f "$RB_PROTECT_LIST.new"; die "Die neue Liste ließ sich nicht schreiben"; }
+                cp -p "$RB_PROTECT_LIST" "$RB_PROTECT_LIST.old" && mv -f "$RB_PROTECT_LIST.new" "$RB_PROTECT_LIST" \
+                    || { rm -f "$RB_PROTECT_LIST.new" "$RB_PROTECT_LIST.old"; die "Die Liste ließ sich nicht ersetzen (die alte gilt)"; }
+                if ! out="$(protect_root "drop:$path")"; then
+                    mv -f "$RB_PROTECT_LIST.old" "$RB_PROTECT_LIST"
+                    die "$out (die Liste ist wie vorher)"
+                fi
+                rm -f "$RB_PROTECT_LIST.old"
+                echo "Entfernt: $path. $out"
+            fi ;;
+        check) [ $# -eq 1 ] || die "Aufruf: rootbridge protect check"; guest_free; protect_check ;;
+        *) die "Aufruf: rootbridge protect [on|off|status|list|add PFAD|remove PFAD|check]" ;;
+    esac
 }
 
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
@@ -1070,6 +1158,7 @@ case "${1:-}" in
     root-restore) shift; cmd_root_restore "$@" ;;
     agents-install) shift; cmd_agents_install "$@" ;;
     separation)   shift; cmd_separation "$@" ;;
+    protect)      shift; cmd_protect "$@" ;;
     agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
     perf)         cmd_perf ;;
     backup|restore) old_guest_only "$1"

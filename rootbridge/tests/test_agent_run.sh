@@ -18,7 +18,8 @@ mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/home/.rootbri
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
 printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" "$T/lib/termux-rootbridge/"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" \
+    "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$T/lib/termux-rootbridge/"
 printf 'proot' > "$DEST/bin/proot"; chmod +x "$DEST/bin/proot"
 printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"
 # the template (/root of the guest): data of the three tools, shared files, and things that lie around
@@ -123,7 +124,7 @@ for port in 47080:8000 47160:16000 47220:22050 47240:24000; do
 done > "$T/modules.txt"
 mkdir -p "$DEST/guest/usr/local/bin"; printf '#!/bin/sh\n' > "$DEST/guest/usr/local/bin/rootbridge-speak-play"; chmod +x "$DEST/guest/usr/local/bin/rootbridge-speak-play"
 chmod +x "$T/bin/rootbridge" "$T/stubs/"*
-export STUB_LOG="$T/stub.log" STUB_APPS="claude:10209 codex:10210 opencode:10211" T_TMUX_SESSION="$T/tmux-session"
+export T_DEST="$DEST" STUB_LOG="$T/stub.log" STUB_APPS="claude:10209 codex:10210 opencode:10211" T_TMUX_SESSION="$T/tmux-session"
 : > "$STUB_LOG"
 
 # run <args...>: rootbridge <args>; RC and $T/out.txt
@@ -515,5 +516,22 @@ printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU
     RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
 check "Umzug: Erfolg" 0 "$?"
 check "Umzug: die Liste nennt die Agenten mit Nummer" "claude codex" "$(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//')"
+
+# --- rootbridge protect check: the check script is the command itself (no file in the exchange folder that the agent could replace)
+# and the list of the protected files comes on its standard input
+: > "$DEST/.complete"
+mkdir -p "$DEST/guest/etc/claude-code"
+printf 'x' > "$DEST/guest/etc/claude-code/managed-settings.json"
+: > "$STUB_LOG"
+STUB_READ_STDIN=1 run protect check
+check "Prüfung: Erfolg" 0 "$RC"
+check "Prüfung: das Programm läuft im Gast unter der Nummer von claude, als Befehl (sh -c) mit base64" 1 "$(grep -c "^su-agent -g 10209 .* sh -c .*base64" "$STUB_LOG")"
+check "Prüfung: und unter der Nummer von codex" 1 "$(grep -c "^su-agent -g 10210 .*base64" "$STUB_LOG")"
+check "Prüfung: die Liste kommt auf der Standardeingabe (beide Agenten)" 2 "$(grep -c "^stdin of 102[01][09]: .*/etc/claude-code/managed-settings.json" "$STUB_LOG")"
+check "Prüfung: nichts im Austausch-Ordner" "nein nein" "$(exists "$DEST/bridge/claude/protect-check.sh") $(exists "$DEST/bridge/claude/protect.list")"
+
+# an agent whose start cannot be prepared (no app, so no number) is not tested, and that is a failure, not a success
+STUB_APPS="claude:10209" run protect check
+check "Prüfung: Agent ohne App wird gemeldet, der Aufruf scheitert" "1 1" "$RC $(grep -c 'codex: nicht geprüft' "$T/out.txt")"
 
 finish

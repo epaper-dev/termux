@@ -85,6 +85,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   starts: what the same command changes before the commit (`sed -i … && git commit -a`, a build script) is not covered. It also reads the
   approved-diff state from a file that a process in the guest could write, and nothing stops it. It is a safety net against
   slips, not a sandbox.
+* **Protected files of the separated guest.** In the copy of the guest that `rootbridge separation setup` makes, root owns everything and an
+  agent runs under the user number of its own app without root: it cannot change a program, a hook or a setting. `rootbridge protect on`
+  adds the immutable flag to the hooks, the settings and the programs of the guest scripts and closes the folders above them, so that
+  not even a root command that you confirm changes them by accident (`protect off` first); `rootbridge protect check` tries to change
+  them as each agent and reports every way that works. This covers the files, not the course of a hook in the agent: an agent that acts on
+  purpose can still avoid its own review (a commit from a script, a made-up approval file). The agent's own program and its home are its own
+  and it can change them.
 * **Voice and the side key.** PulseAudio (installed with the voice part) listens on `127.0.0.1` only and lets a client in only with its cookie
   (`~/.config/pulse/cookie`, private to Termux). Anonymous access would let every app on the phone record the microphone through Termux'
   permission, because every app reaches `127.0.0.1`; the isolated guest gets the cookie bound in (`PULSE_COOKIE`), so any process in

@@ -58,6 +58,8 @@ jobs:
         run: bash tests/test_separation.sh
       - name: Sessions under the user number of an agent (home, exchange folder, cookie; stub su / chown / chcon / stat / tmux)
         run: bash tests/test_agent_run.sh
+      - name: Protected files of the separated guest (owner root, immutable flag, the check as each agent; stub su / chattr / lsattr / stat)
+        run: bash tests/test_protect.sh
       - name: Daemon and the exchange folders of the agents of the separation (links, folders, answers; fake su / dialog)
         run: bash tests/test_daemon_exchange.sh
       - name: Messages of your other sessions (--cross-session, settings.json; install-guest / install.sh)
@@ -81,6 +83,6 @@ jobs:
           sudo apt-get install -y shellcheck
           shellcheck -x -S warning \
             install.sh uninstall.sh \
-            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh termux/lib/rootbridge-separation.sh termux/lib/rootbridge-agent-start.sh \
+            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh termux/lib/rootbridge-separation.sh termux/lib/rootbridge-agent-start.sh termux/lib/rootbridge-protect.sh termux/lib/rootbridge-protect-check.sh \
             guest/bin/androidsu guest/bin/rootbridge-open guest/bin/rootbridge-claude guest/bin/rootbridge-codex guest/bin/rootbridge-update guest/bin/rootbridge-apt guest/bin/rootbridge-speak \
             guest/install-guest.sh guest/setup-guest.sh tests/*.sh

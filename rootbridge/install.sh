@@ -911,6 +911,10 @@ put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-protect.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-protect.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-protect-check.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect-check.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-protect-check.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/backup.list"   "$PREFIX/lib/termux-rootbridge/backup.list" 644 || true
 chmod 644 "$PREFIX/lib/termux-rootbridge/rootbridge-lib.sh" "$PREFIX/lib/termux-rootbridge/keyreader.py"
 # A running daemon keeps its old code in memory (an old one wants tickets that nothing issues any more): stop it. The new
