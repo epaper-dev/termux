@@ -107,6 +107,21 @@ case "$1" in
 esac
 exit 0
 STUB
+# pulseaudio --check (fails when $T/pa-down exists) and pactl list short modules (from $T/modules.txt): the inputs of default.pa
+cat > "$T/stubs/pulseaudio" <<'STUB'
+#!/bin/bash
+[ ! -e "$T_PA_DOWN" ]
+STUB
+cat > "$T/stubs/pactl" <<'STUB'
+#!/bin/bash
+[ "$*" = "list short modules" ] && cat "$T_MODULES"
+exit 0
+STUB
+export T_PA_DOWN="$T/pa-down" T_MODULES="$T/modules.txt"
+for port in 47080:8000 47160:16000 47220:22050 47240:24000; do
+    printf '1%s\tmodule-simple-protocol-tcp\tport=%s listen=127.0.0.1 rate=%s format=s16le channels=1 playback=true record=false\n' "${port%%:*}" "${port%%:*}" "${port##*:}"
+done > "$T/modules.txt"
+mkdir -p "$DEST/guest/usr/local/bin"; printf '#!/bin/sh\n' > "$DEST/guest/usr/local/bin/rootbridge-speak-play"; chmod +x "$DEST/guest/usr/local/bin/rootbridge-speak-play"
 chmod +x "$T/bin/rootbridge" "$T/stubs/"*
 export STUB_LOG="$T/stub.log" STUB_APPS="claude:10209 codex:10210 opencode:10211" T_TMUX_SESSION="$T/tmux-session"
 : > "$STUB_LOG"
@@ -147,9 +162,9 @@ check "Ablage des Daemons: Termux, Modus 700, mit dem Etikett des Austausch-Ordn
 check "Start: der Austausch-Ordner liegt, wo der Gast die Brücke sucht" 1 "$(has "$call" " -b $DEST/bridge/claude:$T/home/.rootbridge ")"
 check "Start: der Zustand der Gast-Skripte liegt im Ordner des Agenten" 1 "$(has "$call" " -b $DEST/state/claude:/var/lib/termux-rootbridge ")"
 check "Zustand: dem Agenten übereignet, nur er kommt hinein" "1 700" "$(grep -c "^chown 10209:10209 $DEST/state/claude" "$STUB_LOG") $(stat -c %a "$DEST/state/claude")"
-check "Start: kein Cookie, kein Ton (der Schalter zum Vorlesen liegt in Termux)" 0 "$(has "$call" 'pulse')"
+check "Start: kein Cookie, kein PulseAudio im Gast (der Ton geht über rootbridge-speak-play)" 0 "$(has "$call" 'pulse')"
 check "Start: kein /sdcard (die Nummer der App hat kein Recht darauf)" 0 "$(has "$call" 'sdcard')"
-check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
+check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp RB_SPEAK_VOICE_SAMPLE=/usr/local/share/rootbridge-voice/voice.wav RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
 check "Start: kein Zugriff auf die Dateien von Termux (nur die gebundenen Ordner)" 0 "$(has "$call" " -b $T/home ")"
 check "Home: beim ersten Start aus der Vorlage gefüllt" login-of-claude "$(cat "$DEST/home/claude/.claude/credentials")"
 check "Home: dem Agenten übereignet" 1 "$(grep -c "^chown -hR 10209:10209 $DEST/home/.fill-claude" "$STUB_LOG")"
@@ -371,6 +386,111 @@ run start --no-attach claude
 check "Vorbereitung scheitert: start meldet den Fehler" "1 1" "$RC $(grep -c 'keine Benutzernummer' "$T/out.txt")"
 check "Vorbereitung scheitert: kein Fenster angelegt" 0 "$(grep -c '^tmux new-' "$STUB_LOG")"
 mv -f "$DEST/agents.keep" "$DEST/agents"
+
+# --- sound: claude and codex play through rootbridge-speak-play (RB_SPEAK_PLAY), and get the recorded voice; no PulseAudio cookie
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+guestvoice=/usr/local/share/rootbridge-voice/voice.wav
+mkdir -p "$T/home/.config/pulse"; printf 'cookie-1' > "$T/home/.config/pulse/cookie"
+rm -rf "$DEST/audio"
+: > "$STUB_LOG"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: Claude spielt über rootbridge-speak-play, auch mit Spracheingabe (VOICE=on)" 1 \
+    "$(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play")"
+check "Ton: kein PulseAudio-Cookie im Gast (nicht gebunden, nichts im Austausch-Ordner, keine PULSE_COOKIE)" "0 0 nein" \
+    "$(has "$call" "cookie") $(has "$call" "PULSE_COOKIE") $(exists "$DEST/bridge/claude/pulse-cookie")"
+check "Ton: Claude bekommt auch die aufgenommene Stimme, gebunden und im Programm angegeben" "1 1" \
+    "$(has "$call" " -b $DEST/audio/voice-claude.wav:$guestvoice ") $(has "$call" " RB_SPEAK_VOICE_SAMPLE=$guestvoice ")"
+check "Ton: die Stimme ist die aus /root des Gastes, nur für die Gruppe dieses Agenten (nicht die gemeinsame)" "my-voice 1 0" \
+    "$(cat "$DEST/audio/voice-claude.wav") $(grep -c "^chown 0:10209 $DEST/audio/voice-claude.wav.new" "$STUB_LOG") $(grep -c "^chown 0:5700 $DEST/audio/voice" "$STUB_LOG")"
+check "Ton: Einhängepunkt der Stimme im Gast (Datei, vom Root gemacht, Ordner 755)" "ja 755" \
+    "$(exists "$DEST/guest$guestvoice") $(stat -c %a "$DEST/guest/usr/local/share/rootbridge-voice")"
+check "Ton: nichts davon im Home des Agenten" "nein" "$(exists "$DEST/home/claude/.local/share/rootbridge")"
+
+cp "$DEST/agents" "$T/agents.keep3"; cp "$CFG/separation" "$T/flag.keep3"
+echo "opencode 10211" >> "$DEST/agents"; echo opencode >> "$CFG/separation"; mkdir -p "$DEST/home/opencode"
+run agent-run opencode /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: OpenCode liest nichts vor: weder Ton-Programm noch Stimme" "0 0 0" \
+    "$(has "$call" "RB_SPEAK_PLAY") $(has "$call" "voice-") $(has "$call" "RB_SPEAK_VOICE_SAMPLE")"
+cp "$T/agents.keep3" "$DEST/agents"; cp "$T/flag.keep3" "$CFG/separation"; rm -rf "$DEST/home/opencode" "$DEST/home/.filled-opencode" "$DEST/bridge/opencode" "$DEST/tmp/opencode" "$DEST/state/opencode" "$DEST/workdirs/opencode"
+
+run agent-run codex /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: Codex ebenso wie Claude (Ton-Programm und eigene Stimme)" "1 1" \
+    "$(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play") $(has "$call" " -b $DEST/audio/voice-codex.wav:")"
+
+# the player is only set when the guest has it and PulseAudio holds the four inputs itself
+chmod -x "$DEST/guest/usr/local/bin/rootbridge-speak-play"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: ein Gast ohne rootbridge-speak-play (Kopie von vor dem Programm): kein RB_SPEAK_PLAY (stattdessen /bin/false, nicht das play des Gastes)" "0 1" "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "RB_SPEAK_PLAY=/bin/false")"
+chmod +x "$DEST/guest/usr/local/bin/rootbridge-speak-play"
+cp "$T/modules.txt" "$T/modules.keep"; sed -i '/port=47220/d' "$T/modules.txt"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: fehlt einer der vier Eingänge (Port von einer anderen App belegt): kein RB_SPEAK_PLAY (stattdessen /bin/false, nicht das play des Gastes)" "0 1" "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "RB_SPEAK_PLAY=/bin/false")"
+cp "$T/modules.keep" "$T/modules.txt"; : > "$T/pa-down"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: PulseAudio läuft nicht: kein RB_SPEAK_PLAY (stattdessen /bin/false, nicht das play des Gastes)" "0 1" "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "RB_SPEAK_PLAY=/bin/false")"
+rm -f "$T/pa-down"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: wieder alles da: RB_SPEAK_PLAY gesetzt" 1 "$(has "$call" "RB_SPEAK_PLAY")"
+
+# the voice assistant on but reading aloud off (VOICE=on, SPEAK=off): neither the player nor the recording of the voice
+printf 'DISTRO=debian\nVOICE=on\nSPEAK=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: VOICE=on, aber SPEAK=off: kein Ton-Programm (false statt play), keine gespeicherte Stimme, die Kopie ist weg" "0 0 nein" \
+    "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "voice-") $(exists "$DEST/audio/voice-claude.wav")"
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
+
+# without reading aloud (SPEAK=off, VOICE=off) nothing of it, and what was copied goes
+printf 'DISTRO=debian\nVOICE=off\nSPEAK=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "Ton: Vorlesen aus: kein Ton-Programm, keine Stimme, die Kopie ist weg" "0 0 nein" \
+    "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "voice-") $(exists "$DEST/audio/voice-claude.wav")"
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
+
+# the switches set in Termux before the folder of an agent existed come along with its first start, and only then
+mkdir -p "$T/home/.rootbridge"
+rm -f "$T/home/.cache/rootbridge-speak-seeded-codex" "$DEST/bridge/codex/speak-off" "$DEST/bridge/codex/speak-first"
+: > "$T/home/.rootbridge/speak-off"
+run agent-run codex /bin/true
+check "Schalter aus Termux: beim ersten Start in den Ordner übernommen (speak-off ja, speak-first nein)" "ja nein" \
+    "$(exists "$DEST/bridge/codex/speak-off") $(exists "$DEST/bridge/codex/speak-first")"
+rm -f "$T/home/.rootbridge/speak-off"
+run agent-run codex /bin/true
+check "Schalter: bei den nächsten Starts nicht mehr überschrieben (was der Gast selbst gesetzt hat, bleibt)" ja "$(exists "$DEST/bridge/codex/speak-off")"
+rm -f "$DEST/bridge/codex/speak-off"
+
+# --- the switches of reading aloud and the stop go to the exchange folder of each agent
+: > "$STUB_LOG"
+run voice speak off
+check "Vorlesen aus: speak-off in beiden Austausch-Ordnern der Liste, nicht im ohne App" "ja ja" "$(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
+check "Vorlesen aus: die Marke speak-stopped (Modus 666) in den Ordnern" "666 666" "$(stat -c %a "$DEST/bridge/claude/speak-stopped") $(stat -c %a "$DEST/bridge/codex/speak-stopped")"
+run voice speak on
+check "Vorlesen an: speak-off ist weg" "nein nein" "$(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
+run voice speak first
+check "Nur die Kurzfassung: speak-first in den Ordnern" "ja ja" "$(exists "$DEST/bridge/claude/speak-first") $(exists "$DEST/bridge/codex/speak-first")"
+run voice speak all
+check "Die ganze Antwort: speak-first ist weg" "nein nein" "$(exists "$DEST/bridge/claude/speak-first") $(exists "$DEST/bridge/codex/speak-first")"
+
+# toggle and status read the state in the exchange folder of claude (the guest can switch there too)
+: > "$DEST/bridge/claude/speak-off"; rm -f "$T/home/.rootbridge/speak-off"
+run voice speak status
+check "Vorlesen status: der Schalter in Claudes Ordner zählt (aus), auch wenn Termux ihn nicht hat" "Vorlesen: aus" "$(cat "$T/out.txt")"
+run voice speak toggle
+check "Vorlesen toggle: schaltet von aus auf an, in Termux und in den Ordnern" "Vorlesen: an nein nein nein" \
+    "$(cat "$T/out.txt") $(exists "$T/home/.rootbridge/speak-off") $(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
+run voice speak toggle
+check "Vorlesen toggle: und wieder aus" "Vorlesen: aus ja ja" "$(cat "$T/out.txt") $(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
+run voice speak on
 
 # --- backup and restore do not know the homes of the agents: they refuse
 for c in backup restore guard-off guard-on review-off review-on codex-off codex-on theme; do

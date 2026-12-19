@@ -177,6 +177,90 @@ check "Keine Ablage: die Anfrage bleibt liegen, su nicht aufgerufen" "1 $n" "$(c
 rm -f "$T/sep/bridge/claude"/*
 mv "$T/sep/stage.keep" "$T/sep/stage"
 
+echo "== Der Satz zum Leeren der Eingabezeile (prompt-clear) aus dem Ordner des Agenten"
+cat > "$T/fake-tmux" <<'EOS'
+#!/bin/sh
+d="$(dirname "$0")"
+case "$1" in
+    list-panes) echo "claude %1" ;;
+    capture-pane) printf '%s\n' "❯ $(cat "$d/screen.line")" '────────' ;;
+    send-keys) echo "$*" >> "$d/tmux.log" ;;
+esac
+EOS
+chmod +x "$T/fake-tmux"
+clear_round() { ( export RB_TMUX="$T/fake-tmux"; . "$ROOT/termux/lib/rootbridge-lib.sh"; rb_load_config; rb_prompt_clear ) 2> "$T/clear.err"; }
+printf 'stoppe das vorlesen' > "$T/screen.line"; : > "$T/tmux.log"
+printf 'stoppe das vorlesen' > "$T/sep/bridge/claude/prompt-clear"
+clear_round
+check "Satz aus dem Ordner: die Zeile wird geleert (Ctrl+U), die Datei ist weg (Ordner und Ablage)" "1 0 0" \
+    "$(grep -c 'send-keys -t %1 C-u' "$T/tmux.log") $(count "$T/sep/bridge/claude" 'prompt-clear') $(count "$T/sep/stage" 'prompt-clear-*')"
+: > "$T/tmux.log"
+printf 'rm -rf /' > "$T/sep/bridge/claude/prompt-clear"
+clear_round
+check "Etwas anderes als ein Satz zum Vorlesen: nicht geleert, Datei weg" "0 0" "$(grep -c 'C-u' "$T/tmux.log") $(count "$T/sep/bridge/claude" 'prompt-clear')"
+printf 'stoppe das vorlesen' > "$T/victim/sentence"
+ln -s "$T/victim/sentence" "$T/sep/bridge/claude/prompt-clear"
+clear_round
+check "Link statt der Datei: nicht gelesen, nicht geleert, Link weg" "0 0 0" \
+    "$(grep -c 'C-u' "$T/tmux.log") $(count "$T/sep/bridge/claude" 'prompt-clear') $(count "$T/sep/stage" 'prompt-clear-*')"
+mkdir -p "$T/sep/bridge/claude/prompt-clear/inner"; : > "$T/sep/bridge/claude/prompt-clear/inner/x"
+clear_round
+check "Ordner statt der Datei: nicht angefasst (nichts gelöscht, nichts in der Ablage), nichts geleert" "0 ja 0" \
+    "$(grep -c 'C-u' "$T/tmux.log") $([ -e "$T/sep/bridge/claude/prompt-clear/inner/x" ] && echo ja || echo nein) $(count "$T/sep/stage" 'prompt-clear-*')"
+rm -rf "$T/sep/bridge/claude/prompt-clear"
+head -c 100000 /dev/zero | tr '\0' 'a' > "$T/sep/bridge/claude/prompt-clear"
+clear_round
+check "Eine zu große Datei: weg, nichts gelesen, nichts geleert" "0 0 0" \
+    "$(grep -c 'C-u' "$T/tmux.log") $(count "$T/sep/bridge/claude" 'prompt-clear') $(count "$T/sep/stage" 'prompt-clear-*')"
+
+: > "$T/tmux.log"
+printf 'stoppe das vorlesen' > "$T/sep/bridge/codex/prompt-clear"
+clear_round
+check "prompt-clear aus dem Ordner von Codex: nicht gelesen (das Fenster ist Claudes), bleibt liegen" "0 ja" \
+    "$(grep -c 'C-u' "$T/tmux.log") $([ -e "$T/sep/bridge/codex/prompt-clear" ] && echo ja || echo nein)"
+rm -f "$T/sep/bridge/codex/prompt-clear"
+
+echo "== Marken des Vorlesens (Stopp) in den Ordnern der Liste"
+( . "$ROOT/termux/lib/rootbridge-lib.sh"; rb_load_config; rb_speak_mark speak-stopped )
+check "speak-stopped in Claudes und Codex' Ordner (666), nicht im Ordner ohne App" "666 666 nein" \
+    "$(mode "$T/sep/bridge/claude/speak-stopped") $(mode "$T/sep/bridge/codex/speak-stopped") $([ -e "$T/sep/bridge/opencode/speak-stopped" ] && echo ja || echo nein)"
+rm -f "$T/sep/bridge/claude/speak-stopped" "$T/sep/bridge/codex/speak-stopped"
+ln -s "$T/victim/file" "$T/sep/bridge/claude/speak-stopped"
+( . "$ROOT/termux/lib/rootbridge-lib.sh"; rb_load_config; rb_speak_mark speak-stopped )
+check "Link an der Stelle der Marke: ersetzt, die Datei dahinter bleibt" "regular empty file victim-keeps" "$(stat -c %F "$T/sep/bridge/claude/speak-stopped") $(cat "$T/victim/file")"
+rm -f "$T/sep/bridge/claude/speak-stopped" "$T/sep/bridge/codex/speak-stopped"
+
+echo "== Audiofokus und Anrufschutz für den Player eines Agenten"
+cat > "$T/fake-api" <<'API'
+#!/bin/bash
+case "$*" in
+    *"action request"*) echo "${T_REQ:-granted}" ;;
+    *"action release"*) echo released ;;
+    *) echo "${T_STATUS:-none}" ;;
+esac
+API
+chmod +x "$T/fake-api"
+focus_round() { ( export RB_ASK_CMD="$T/fake-api" TMPDIR="$T/tmp-focus" RB_FOCUS_HOLD=0; . "$ROOT/termux/lib/rootbridge-lib.sh"; rb_load_config; rb_speak_focus; echo "${RB_SPEAK_FOCUS:-leer}" ) 2> "$T/focus.err"; }
+mkdir -p "$T/tmp-focus"
+echo 4711 > "$T/sep/bridge/claude/speak.pid"; echo 4711 > "$T/sep/bridge/claude/speak-ready"
+check "Der Player liest im Ordner von Claude: der Fokus wird geholt, speak-focus dort" "held 4711 granted" \
+    "$(focus_round) $(head -n 1 "$T/sep/bridge/claude/speak-focus")"
+rm -f "$T/sep/bridge/claude/speak-stopped"
+export T_STATUS=call
+focus_round > /dev/null
+check "Ein Anruf: speak-stopped in beiden Ordnern, der Player liest call" "ja ja 4711 call" \
+    "$([ -e "$T/sep/bridge/claude/speak-stopped" ] && echo ja || echo nein) $([ -e "$T/sep/bridge/codex/speak-stopped" ] && echo ja || echo nein) $(head -n 1 "$T/sep/bridge/claude/speak-focus")"
+unset T_STATUS
+rm -f "$T/sep/bridge/claude/speak-focus" "$T/sep/bridge/claude/speak-ready"
+check "Ohne speak-ready (der erste Ton ist noch nicht fertig): kein Fokus" "leer" "$(focus_round)"
+echo 4711 > "$T/sep/bridge/claude/speak-ready"; touch -d '1 minute ago' "$T/sep/bridge/claude/speak.pid"
+check "Ein speak.pid ohne Lebenszeichen (älter als 10 s, Sitzung mitten im Text geschlossen) zählt nicht" "leer" "$(focus_round)"
+echo 4711 > "$T/sep/bridge/claude/speak.pid"; touch -d '1 hour' "$T/sep/bridge/claude/speak-ready"
+check "Ein speak-ready mit Zeit in der Zukunft zählt nicht" "leer" "$(focus_round)"
+touch -d '1 minute ago' "$T/sep/bridge/claude/speak-ready"
+check "Ein speak-ready ohne Lebenszeichen zählt auch nicht" "leer" "$(focus_round)"
+rm -f "$T/sep/bridge/claude/speak.pid" "$T/sep/bridge/claude/speak-ready" "$T/sep/bridge/claude/speak-focus" "$T/sep/bridge/claude/speak-stopped" "$T/sep/bridge/codex/speak-stopped"
+
 echo "== Ordner ohne App (nicht in der Liste): nicht angesehen"
 n="$(su_runs)"
 printf 'echo no\n' > "$T/sep/bridge/opencode/req-5_1.txt"

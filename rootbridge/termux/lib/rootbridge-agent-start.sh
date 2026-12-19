@@ -1,10 +1,10 @@
 # shellcheck shell=sh
 # rootbridge-agent-start.sh - gets everything ready that a session of one agent needs, before it starts under the user number
 # of the agent's app. It runs as Android root: `rootbridge agent-run` hands this text to `su -c`. Only Android's own tools
-# (toybox), never programs of Termux, apart from the one file that is copied (the PulseAudio cookie).
+# (toybox), never programs of Termux, apart from the one file that is copied (the recorded voice).
 #
 # stdin: the folder of the separation, the agent (claude, codex, opencode), the group number of the shared folder, the name of the
-# apps (<name>.claude, ...), the home of Termux
+# apps (<name>.claude, ...), the home of Termux, and 1 when sound is on (0 when not: then nothing of it is handed to the guest)
 # What it does (the folder of the separation is the one `rootbridge separation setup` built):
 #   home/<agent>   filled once from the template (/root of the guest: the GitHub login, SSH keys, the shell settings, and the
 #                  program, data and login of the agent's own tool; Claude's home also gets the program, settings and logins of
@@ -21,7 +21,8 @@
 #                  rename (no copy, whatever the encryption of the phone does with the folders of the apps)
 #   bridge/<agent> the folder where the agent hands in requests (androidsu): Termux owns it, the agent's number is its group
 #                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
-# It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing) and, as its last line,
+# It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing), "audio=<words>" (voice: the
+# recorded voice for Articulino is there for the guest, readable by this agent only; play: the guest has rootbridge-speak-play) and, as its last line,
 # "uid=<user number of the agent>".
 [ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
 export PATH
@@ -30,10 +31,11 @@ umask 077
 die() { echo "$*" >&2; exit 1; }
 plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
 
-{ read -r top && read -r name && read -r group && read -r apps && read -r thome; } || die "Eingabe unvollständig"
+{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$thome" || die "unerwarteter Pfad"
 case $name in ''|*[!a-z]*) die "unerwarteter Name des Agenten" ;; esac
 case $group in ''|*[!0-9]*) die "unerwartete Gruppennummer" ;; esac
+case $audio in 0|1) ;; *) die "unerwartete Angabe zum Ton" ;; esac
 case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
 
 # what separation setup built: the folder is root's, and the agent has a number
@@ -167,5 +169,56 @@ mkdir -p "$stage" && chown "$tuid:$tuid" "$stage" && chmod 700 "$stage" || die "
 label=$(stat -c %C "$thome/.rootbridge" 2>/dev/null)
 case $label in ''|'?'|'(null)') ;; *) chcon "$label" "$top" "$top/bridge" "$bridge" "$stage" || echo "Warnung: das Etikett von $bridge ließ sich nicht setzen" >&2 ;; esac
 
+# sound: a copy of the recorded voice for each agent that reads aloud, that only root and the group of that agent's own number
+# can read. The guest gets it bound in over a file that root makes in the guest for it; nothing in the home of an agent is
+# touched. (Sound itself goes through the playback-only inputs of PulseAudio, rootbridge-speak-play: no cookie.)
+# copy_audio <source> <name> <max bytes> <group>: when the source is an ordinary file (every folder up to the home of Termux or
+# the template a real one) and not too big, it becomes $top/audio/<name>, owned by root and that group (640), if it differs
+copy_audio() {
+    p=${1%/*}
+    while [ "$p" != "$thome" ] && [ "$p" != "$tpl" ]; do
+        [ -d "$p" ] && [ ! -L "$p" ] || return 1
+        p=${p%/*}
+        [ -n "$p" ] || return 1
+    done
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s "$1")" -le "$3" ] || return 1
+    mkdir -p "$top/audio" && chown 0:0 "$top/audio" && chmod 755 "$top/audio" || die "audio ließ sich nicht anlegen"
+    if cmp -s "$1" "$top/audio/$2" && [ "$(stat -c %a "$top/audio/$2")" = 640 ]; then return 0; fi
+    rm -f "$top/audio/$2.new"
+    cp "$1" "$top/audio/$2.new" && chown "0:$4" "$top/audio/$2.new" && chmod 640 "$top/audio/$2.new" \
+        && mv -f "$top/audio/$2.new" "$top/audio/$2" || die "$2 ließ sich nicht kopieren"
+}
+# mount_point <path in the guest>: the file the guest gets a sound file bound over (real folders only, in the copy of root's)
+mount_point() {
+    p=$top/guest; rest=${1#/}
+    while [ "${rest#*/}" != "$rest" ]; do
+        p=$p/${rest%%/*}; rest=${rest#*/}
+        [ ! -L "$p" ] || return 1
+        [ -d "$p" ] || ( umask 022; mkdir "$p" ) || return 1      # the agent has to be able to walk through it
+    done
+    p=$p/$rest
+    [ ! -L "$p" ] || return 1
+    [ -e "$p" ] || : > "$p"
+}
+tpl="$top/guest/root"
+audio_out=
+# only the agents that read aloud (claude, codex) get anything: opencode none, so it cannot record what the others say
+case $name in claude|codex) ;; *) audio=0 ;; esac
+if [ "$audio" = 1 ]; then
+    case $name in claude|codex)
+        # the voice only in the group of that agent alone (its own number): the group that all agents share must not read it
+        if copy_audio "$tpl/.local/share/rootbridge/voice.wav" "voice-$name.wav" 100000000 "$uid" \
+                && mount_point /usr/local/share/rootbridge-voice/voice.wav; then
+            audio_out="$audio_out voice"
+        fi ;;
+    esac
+fi
+# the program that plays for the guest (rootbridge-speak-play): the guest is a copy from `rootbridge separation setup`; one made
+# before this program existed does not have it, and then the agent gets no sound until setup is run again
+case $name in claude|codex) [ "$audio" = 1 ] && [ -x "$top/guest/usr/local/bin/rootbridge-speak-play" ] && audio_out="$audio_out play" ;; esac
+# what is not handed over any more goes
+case " $audio_out " in *" voice "*) ;; *) rm -f "$top/audio/voice-$name.wav" ;; esac
+
 echo "reviewers=$reviewers"
+echo "audio=${audio_out# }"
 echo "uid=$uid"

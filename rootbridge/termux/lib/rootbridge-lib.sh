@@ -56,6 +56,7 @@ RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where ro
 RB_SEPARATION_DIR="${RB_SEPARATION_DIR:-/data/local/rootbridge}"      # the guest of the separation, the homes of the agents (rootbridge separation)
 RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/home}/.cache/rootbridge-separation-running}"   # holds the pid of rootbridge separation setup while it copies
 RB_AGENT_GROUP="${RB_AGENT_GROUP:-5700}"                              # group number of the shared work folder (OEM range of Android)
+RB_GUEST_VOICE=/usr/local/share/rootbridge-voice/voice.wav   # where the guest of an agent finds the recorded voice (Articulino), bound in from $RB_SEPARATION_DIR/audio/voice-<agent>.wav
 RB_STAGE_DIR="${RB_STAGE_DIR:-$RB_SEPARATION_DIR/stage}"      # where the daemon works on requests of the agents (made by rootbridge-agent-start.sh)
 RB_SEPARATION_FLAG="${RB_SEPARATION_FLAG:-${RB_CONFIG%/*}/separation}"   # the agents of rootbridge separation setup, one name per line: while it is there they start under the user number of their app
 
@@ -298,6 +299,29 @@ rb_separated_agents() {
     return 0
 }
 
+# rb_exchange_ready: the stage is there and is ours; without it the exchange folders are left alone
+rb_exchange_ready() { [ -d "$RB_STAGE_DIR" ] && [ ! -L "$RB_STAGE_DIR" ] && [ -O "$RB_STAGE_DIR" ]; }
+
+# rb_exchange_flag_set|clear <name> <exchange folder>: a switch file of reading aloud (speak-off, speak-first) in an exchange folder
+rb_exchange_flag_set() { rb_exchange_put "$2" "$1" < /dev/null; }
+rb_exchange_flag_clear() { rm -f "$2/$1"; }
+
+# rb_exchange_each <command...>: the command for the exchange folder of each agent of the separation, as its last argument
+rb_exchange_each() { rb_exchange_each_of "" "$@"; }
+
+# rb_exchange_each_of <agent|""> <command...>: the same for that agent only (empty: for all)
+rb_exchange_each_of() {
+    local only="$1" agent xdir
+    shift
+    rb_exchange_ready || return 0
+    for agent in $(rb_separated_agents); do
+        [ -z "$only" ] || [ "$agent" = "$only" ] || continue
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] || continue
+        "$@" "$xdir" || true
+    done
+}
+
 # rb_agent_label <agent>: the name in the dialog
 rb_agent_label() {
     case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; opencode) echo "OpenCode" ;; esac
@@ -309,7 +333,7 @@ rb_agent_label() {
 rb_exchange_put() {
     local tmp
     tmp="$(mktemp "$RB_STAGE_DIR/put.XXXXXX" 2>/dev/null)" || return 1
-    cat > "$tmp" && chmod 644 "$tmp" && mv -fT "$tmp" "$1/$2" 2>/dev/null && return 0
+    cat > "$tmp" && chmod "${3:-644}" "$tmp" && mv -fT "$tmp" "$1/$2" 2>/dev/null && return 0
     rm -f "$tmp"
     return 1
 }
@@ -339,11 +363,14 @@ rb_url_host() {
 # of Termux and moved with mv -T (replaces a link instead of following it), like the switches of reading aloud.
 rb_speak_mark() {
     local tmp
+    # the agents of the separation: the same mark in each exchange folder (mode 666: the guest touches speak-stopped itself)
+    rb_exchange_each rb_speak_mark_in "$1"
     tmp="$(mktemp 2>/dev/null)" || return 1
     mv -fT "$tmp" "$BRIDGE_DIR/$1" 2>/dev/null && return 0
     rm -f "$tmp"
     return 1
 }
+rb_speak_mark_in() { rb_exchange_put "$2" "$1" 666 < /dev/null; }       # rb_speak_mark_in <name> <exchange folder>
 
 # rb_speak_stop: end what the guest is reading aloud. Its player writes the id of its process group to speak.pid in the
 # bridge directory (no pid namespace under proot). The guest can write there, so the pid only counts when that process is
@@ -412,7 +439,32 @@ RB_SPEAK_SENTENCES=(
 # A line is emptied (Ctrl+U) only while it still holds just that sentence, so nothing typed since is lost. Claude Code may
 # put it back a little later, and a failed tmux call is logged: tried again each round for a few seconds, then the file goes.
 rb_prompt_clear() {
-    local f="$BRIDGE_DIR/prompt-clear" want sentence panes pane screen line cleared=0 failed=0
+    rb_prompt_clear_file "$BRIDGE_DIR/prompt-clear"
+    # only the exchange folder of claude: the line that is emptied is in its window, nobody else may touch it
+    case " $(rb_separated_agents | tr '\n' ' ') " in *" claude "*) rb_exchange_each_of claude rb_prompt_clear_agent ;; esac
+}
+
+# rb_prompt_clear_agent <exchange folder>: the same for an agent of the separation. What it leaves in its folder is moved into
+# the stage first (a link or a folder there is not read), and stays there for the rounds that the line needs.
+rb_prompt_clear_agent() {
+    local staged="$RB_STAGE_DIR/prompt-clear-${1##*/}" f="$1/prompt-clear"
+    if [ ! -e "$staged" ] && [ ! -L "$staged" ]; then
+        [ -e "$f" ] || [ -L "$f" ] || return 0
+        # only a small ordinary file is taken; a link goes, a folder or anything else is left alone (never walked into)
+        if [ -L "$f" ]; then rm -f "$f"; return 0; fi
+        if [ ! -f "$f" ] || [ "$(stat -c %s "$f" 2>/dev/null || echo 99999)" -gt 4096 ]; then
+            [ ! -f "$f" ] || rm -f "$f"
+            return 0
+        fi
+        mv -fT "$f" "$staged" 2>/dev/null || return 0
+    fi
+    # what the move brought is not a file after all (the folder changed in between): taken away without walking into it
+    [ -f "$staged" ] && [ ! -L "$staged" ] || { rm -f "$staged" 2>/dev/null; rmdir "$staged" 2>/dev/null; return 0; }
+    rb_prompt_clear_file "$staged"
+}
+
+rb_prompt_clear_file() {
+    local f="$1" want sentence panes pane screen line cleared=0 failed=0
     [ -e "$f" ] || [ -L "$f" ] || return 0
     if [ ! -f "$f" ] || [ -L "$f" ] || [ $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )) -gt 3 ]; then
         [ -f "$f" ] && [ ! -L "$f" ] && echo "$(date '+%F %T') Eingabezeile nicht geleert: der Satz kam in keinem Claude-Code-Fenster an" >&2
@@ -469,10 +521,38 @@ rb_speak_player() {
     printf '%s\n' "$pid"
 }
 
-# rb_speak_ready <pid>: the player has said that its first sound is ready (speak-ready names its pid): the music is turned
+# rb_exchange_fresh <file>: changed in the last RB_SPEAK_FRESH seconds (10); a time in the future (the guest can set it) is not fresh
+rb_exchange_fresh() {
+    local t age
+    t="$(stat -c %Y "$1" 2>/dev/null)" && [[ "$t" =~ ^[0-9]+$ ]] || return 1
+    age=$(( $(date +%s) - t ))
+    [ "$age" -ge 0 ] && [ "$age" -le "${RB_SPEAK_FRESH:-10}" ]
+}
+
+# rb_exchange_speaker: "<exchange folder> <pid>" of a player of an agent of the separation whose first sound is ready, else
+# fails. Its process lies in /proc of another user number, which Termux does not see: speak.pid and speak-ready (the guest can
+# write there) have to do, and they count only while they are fresh (the player touches them every 2 s, speak.py keep_fresh;
+# a session that was closed in the middle of a text leaves them behind). The worst a made-up file does is the music turned
+# down or the reading stopped.
+rb_exchange_speaker() {
+    local agent xdir f pid
+    rb_exchange_ready || return 1
+    for agent in $(rb_separated_agents); do
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"; f="$xdir/speak.pid"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue
+        rb_exchange_fresh "$f" && rb_exchange_fresh "$xdir/speak-ready" || continue
+        pid="$(timeout 1 head -c 16 "$f" 2>/dev/null | tr -d '[:space:]')"
+        [[ "$pid" =~ ^[0-9]{1,9}$ ]] && rb_speak_ready "$pid" "$xdir" || continue
+        printf '%s %s\n' "$xdir" "$pid"
+        return 0
+    done
+    return 1
+}
+
+# rb_speak_ready <pid> [folder]: the player has said that its first sound is ready (speak-ready names its pid): the music is turned
 # down from then on, not while the text is still being computed
 rb_speak_ready() {
-    local f="$BRIDGE_DIR/speak-ready"
+    local f="${2:-$BRIDGE_DIR}/speak-ready"
     [ -f "$f" ] && [ ! -L "$f" ] || return 1
     [ "$(timeout 1 head -c 16 "$f" 2>/dev/null | tr -d '[:space:]')" = "$1" ]
 }
@@ -578,12 +658,14 @@ rb_focus_missed() {
     rb_focus_skip=$((1 << (rb_focus_miss < 7 ? rb_focus_miss : 7)))
 }
 rb_speak_focus() {
-    local pid answer why
+    local pid answer why fdir="$BRIDGE_DIR" sep=""
     [ "$rb_focus_skip" -eq 0 ] || rb_focus_skip=$((rb_focus_skip - 1))
     REC_PIDS=()
     [ "$VOICE" != on ] || rb_find_recorders "$RB_PROC_DIR"
     rb_fresh_recorders
     pid="$(rb_speak_player)" && rb_speak_ready "$pid" || pid=""
+    # a player of an agent of the separation counts like the one in the guest: the music goes down, a call stops it
+    if [ -z "$pid" ] && sep="$(rb_exchange_speaker)"; then fdir="${sep% *}"; pid="${sep##* }"; fi
     if [ -n "$pid" ] || [ "${#REC_PIDS[@]}" -gt 0 ]; then
         rb_focus_idle=0
         why="Vorleser $pid"; [ -n "$pid" ] || why="Aufnahme ${REC_PIDS[*]}"
@@ -606,8 +688,8 @@ rb_speak_focus() {
             off) rb_focus_log "für $why: Termux:API antwortet nicht auf AudioFocus (die Musik bleibt laut)" ;;
             *) rb_focus_log "für $why: $answer" ;;
         esac
-        if [ -n "$pid" ] && [ "$pid" != "$RB_SPEAK_FOCUS_PID" ]; then
-            rb_speak_focus_tell "$pid $answer" && RB_SPEAK_FOCUS_PID="$pid"
+        if [ -n "$pid" ] && [ "$fdir:$pid" != "$RB_SPEAK_FOCUS_PID" ]; then
+            rb_speak_focus_tell "$pid $answer" "$fdir" && RB_SPEAK_FOCUS_PID="$fdir:$pid"
         fi
     elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ] && [ "$((rb_focus_idle += 1))" -ge "$RB_FOCUS_HOLD" ]; then
         case "$(rb_audio_focus release)" in
@@ -618,10 +700,12 @@ rb_speak_focus() {
     fi
 }
 
-# rb_speak_focus_tell <line>: speak-focus for the player; made in the own temp folder of Termux and moved with mv -T
+# rb_speak_focus_tell <line> [exchange folder]: speak-focus for the player; made in the own temp folder of Termux and moved with mv -T
 # (replaces a link of the guest instead of following it)
 rb_speak_focus_tell() {
-    local tmp
+    local tmp dir="${2:-$BRIDGE_DIR}"
+    # an exchange folder of the separation: put in place by rb_exchange_put (through the stage)
+    [ "$dir" = "$BRIDGE_DIR" ] || { printf '%s\n' "$1" | rb_exchange_put "$dir" speak-focus; return; }
     tmp="$(mktemp 2>/dev/null)" || return 1
     if printf '%s\n' "$1" > "$tmp" && mv -fT "$tmp" "$BRIDGE_DIR/speak-focus" 2>/dev/null; then return 0; fi
     rm -f "$tmp"

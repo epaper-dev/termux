@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+"""rootbridge-speak-play: plays the raw sound on its standard input, in the place of `play` (speak.py: RB_SPEAK_PLAY).
+
+The guests of the agents under their own user numbers have no PulseAudio cookie: they could record with it and control the
+streams of others. Termux' PulseAudio has an input for each rate that takes raw 16-bit mono sound and nothing else
+(termux/pulse/default.pa, module-simple-protocol-tcp, 127.0.0.1): this program sends the sound there. It takes the arguments
+of play and looks only at -r <rate>; the rest is the format that speak.py always uses (-t raw -e signed -b 16 -c 1).
+
+It sends in real time (at most LEAD seconds ahead of what has been played), so that a stop is heard at once: a connection that
+ends cuts the sound off after what the server holds, which is about half a second at most. At the end of the input it waits
+until the sound has been played, as play does, so the next text does not start over it. Exit status 1 when the input is not
+there (nothing listens on the port; the message goes to the standard error)."""
+import os
+import socket
+import sys
+import time
+
+HOST = os.environ.get("RB_SPEAK_PLAY_HOST", "127.0.0.1")
+PORTS = {rate: 47000 + rate // 100 for rate in (8000, 16000, 22050, 24000)}   # the same as in termux/pulse/default.pa
+LEAD = 0.25       # seconds of sound that may be ahead of the clock
+TAIL = 0.4        # what the server and the speaker still need after the last byte
+BLOCK = 4096
+
+
+def rate_of(args):
+    for i, arg in enumerate(args[:-1]):
+        if arg == "-r":
+            try:
+                return int(args[i + 1])
+            except ValueError:
+                return 0
+    return 0
+
+
+def play(stdin, out, rate, now=time.monotonic, sleep=time.sleep):
+    """Sends everything from stdin to out at the pace of the sound; returns the seconds of sound sent. `end` is the time at which
+    everything sent so far has been played: a pause of the input (the next sentence is still being made) moves it to the
+    present, so the sound that comes after is not sent in a burst, and the wait at the end is for the last sound, not for the clock."""
+    end, seconds = now(), 0.0
+    while True:
+        data = stdin.read(BLOCK)
+        if not data:
+            break
+        out.sendall(data)
+        length = len(data) / (rate * 2)
+        seconds += length
+        t = now()
+        end = max(end, t) + length
+        if end - t > LEAD:
+            sleep(end - t - LEAD)
+    wait = end + TAIL - now()
+    if wait > 0:
+        sleep(wait)
+    return seconds
+
+
+def main(args):
+    rate = rate_of(args)
+    if rate not in PORTS:
+        print("rootbridge-speak-play: rate %s is not offered (%s)" % (rate or "?", ", ".join(map(str, PORTS))), file=sys.stderr)
+        return 1
+    try:
+        out = socket.create_connection((HOST, PORTS[rate]), timeout=5)
+    except OSError as e:
+        print("rootbridge-speak-play: no sound input at %s:%d: %s" % (HOST, PORTS[rate], e), file=sys.stderr)
+        return 1
+    out.settimeout(None)
+    try:
+        play(sys.stdin.buffer, out, rate)
+    except OSError as e:
+        print("rootbridge-speak-play: %s" % e, file=sys.stderr)
+        return 1
+    finally:
+        out.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

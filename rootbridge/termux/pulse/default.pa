@@ -9,6 +9,14 @@
 # can reach 127.0.0.1, and without the cookie any of them could record the microphone through Termux' permission.
 # No auth-anonymous and no auth-ip-acl: a match of the ACL authenticates the client WITHOUT the cookie (protocol-native.c).
 load-module module-native-protocol-tcp listen=127.0.0.1
+# the guests of the separated agents (rootbridge agent-run) play through these: raw 16-bit mono sound in, nothing out. No cookie
+# goes into those guests, so nothing in them can record or control anything. One input per rate (port 47000 + rate / 100; the
+# table in guest/bin/rootbridge-speak-play is the same): 8000 (signals), 16000 and 22050 (Piper), 24000 (Articulino). Every app on
+# the phone can reach 127.0.0.1 and play sound through them; none can record (record=false).
+load-module module-simple-protocol-tcp port=47080 listen=127.0.0.1 rate=8000 format=s16le channels=1 playback=true record=false
+load-module module-simple-protocol-tcp port=47160 listen=127.0.0.1 rate=16000 format=s16le channels=1 playback=true record=false
+load-module module-simple-protocol-tcp port=47220 listen=127.0.0.1 rate=22050 format=s16le channels=1 playback=true record=false
+load-module module-simple-protocol-tcp port=47240 listen=127.0.0.1 rate=24000 format=s16le channels=1 playback=true record=false
 # the microphone, and 200 % gain (65536 = 100 %): Android's "voice recognition" source is quiet
 load-module module-sles-source
 set-source-volume OpenSL_ES_source 131072

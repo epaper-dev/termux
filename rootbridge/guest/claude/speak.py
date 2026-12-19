@@ -482,6 +482,7 @@ def launch(parts, first=0, end=None, replace=None):
 def write_pidfile(pid):
     tmp = "%s.%d" % (PIDFILE, pid)
     with open(tmp, "w", encoding="ascii") as fh:
+        os.fchmod(fh.fileno(), 0o644)   # the daemon of Termux reads it (an agent under its own user number has umask 007)
         fh.write("%d\n" % pid)
     os.replace(tmp, PIDFILE)
 
@@ -489,6 +490,7 @@ def write_pidfile(pid):
 def write_ready(pid):
     tmp = "%s.%d" % (READY, pid)
     with open(tmp, "w", encoding="ascii") as fh:
+        os.fchmod(fh.fileno(), 0o644)
         fh.write("%d\n" % pid)
     os.replace(tmp, READY)
 
@@ -854,18 +856,54 @@ def wait_turn(ticket, mark, since, after=0):
     return False
 
 
+def touch_if_mine(path, me):
+    """Touch a file of the player (speak.pid, speak-ready) while it names this process: its time is the sign of life."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        if os.read(fd, 32).decode("ascii", "replace").strip() == me:
+            os.utime(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def keep_fresh(me, done, mark, every=2.0, poll=0.1):
+    """While the player lives, its speak.pid and speak-ready get a new time every 2 s. The daemon of a session under its own
+    user number cannot see the process, and takes the files for a player only while they are fresh (a session that was closed
+    in the middle of a text leaves them behind). It also ends the player when a stop comes (speak-stopped is no longer as it
+    was, mark): the daemon cannot signal the process either, and the reading would go on to the end."""
+    last = time.monotonic()
+    while not done.wait(poll):
+        if stop_mark() != mark:
+            try:
+                os.killpg(int(me), signal.SIGTERM)   # the player is the leader of its own group; its handler ends it
+            except OSError:
+                pass
+            return
+        if time.monotonic() - last >= every:
+            last = time.monotonic()
+            for path in (PIDFILE, READY):
+                touch_if_mine(path, me)
+
+
 def run(ticket, mark):
     """The player: waits for its turn, then reads sentence by sentence with speak-server.py or --piper-worker into play, in
     its own process group (the group id is in speak.pid while it reads)."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # a stop still removes speak.pid and the ticket (finally below)
     env = pulse_env()
     me = str(os.getpid())
+    done = threading.Event()   # set at the end: the sign of life stops
     try:
         job = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         parts, first, end, since, after = job["parts"], job["first"], job["end"], int(job["since"]), int(job["after"])
         TIMES.append(("hook", since / 1e9))
         if not wait_turn(ticket, mark, since, after):
             return
+        threading.Thread(target=keep_fresh, args=(me, done, mark), daemon=True).start()
         if stop_mark() != mark:   # a stop between the check and speak.pid missed this player
             return
         tick("turn")
@@ -904,6 +942,7 @@ def run(ticket, mark):
     except (OSError, ValueError, KeyError, TypeError) as e:
         log("Abspielen ging nicht: %s" % e)
     finally:
+        done.set()
         for path in (PIDFILE, READY):
             try:
                 with open(path, encoding="ascii") as fh:
@@ -1108,6 +1147,7 @@ def clear_prompt(prompt):
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            os.fchmod(fd, 0o644)   # Termux reads it (an agent under its own user number has umask 007)
             fh.write(prompt.strip())
         os.replace(tmp, PROMPT_CLEAR)
     except OSError as e:
@@ -1176,6 +1216,11 @@ def command():
 def switch(path, on):
     """A switch file in the bridge directory (speak-off, speak-first): there or not, not through a link."""
     if on:
+        try:
+            if stat.S_ISREG(os.lstat(path).st_mode):   # already there (Termux made it, the guest may not write to it)
+                return
+        except FileNotFoundError:
+            pass
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
     elif os.path.lexists(path):
         os.remove(path)

@@ -133,10 +133,12 @@ agent_for() {
 # proot under that number and the group of the shared folder (3003: the internet). The guest sees the home of the agent as /root,
 # its own work folder as /root/work, the folder all agents share as /root/share and its exchange folder where the bridge
 # directory lies in Termux. The shared storage
-# (/sdcard) is not bound in: the user numbers of the apps have no permission for it. No PulseAudio cookie either, so no sound
-# and no microphone: the switch for reading aloud lies in the bridge directory of Termux, which the guest does not see.
+# (/sdcard) is not bound in: the user numbers of the apps have no permission for it. Sound: for claude and codex
+# a copy of the recorded voice that root makes at each start (rootbridge-agent-start.sh) and binds in, and rootbridge-speak-play,
+# which sends the sound to the playback-only inputs of PulseAudio (no cookie goes into the guest); the switches of reading aloud are
+# put into each exchange folder (rb_exchange_each).
 agent_prepare() {
-    local agent="$1" top="$RB_SEPARATION_DIR" script out
+    local agent="$1" top="$RB_SEPARATION_DIR" script out audio=0
     local -a su_args
     guest_free
     [[ "$agent" =~ ^[a-z]+$ ]] || die "unbekannter Agent: $agent"
@@ -148,12 +150,44 @@ agent_prepare() {
     # one start at a time per agent (the first one fills the home); the lock goes away with the process
     mkdir -p "$HOME/.cache" && { exec 8>"$HOME/.cache/rootbridge-agent-$agent.lock"; } 2>/dev/null && flock 8 \
         || die "Die Sperre für den Start von $agent ließ sich nicht nehmen"
-    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+    # sound: the recorded voice (Articulino) whenever reading aloud is on (SPEAK, as VOICE when it says nothing)
+    if [ "${SPEAK:-$VOICE}" = on ]; then audio=1; fi
+    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
         || die "Der Start von $agent ließ sich nicht vorbereiten: $out"
     exec 8>&-
     RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
     [ -n "$RB_UID" ] || die "Die Benutzernummer von $agent ließ sich nicht lesen: $out"
     RB_REVIEWERS="$(printf '%s\n' "$out" | sed -n 's/^reviewers=//p' | tail -n 1)"
+    RB_AUDIO="$(printf '%s\n' "$out" | sed -n 's/^audio=//p' | tail -n 1)"
+    # the program plays only while the inputs of PulseAudio (default.pa) are held by PulseAudio itself: another app that had taken
+    # a port first would get the sound
+    case " $RB_AUDIO " in *" play "*) rb_play_inputs_ok || { RB_AUDIO=" $RB_AUDIO "; RB_AUDIO="${RB_AUDIO// play / }"; } ;; esac
+    case " $RB_AUDIO " in *" play "*) ;; *)
+        # no sound for this session: agent_run sets RB_SPEAK_PLAY to false, so speak.py does not fall back to play and the
+        # native port of PulseAudio
+        case $agent in claude|codex) [ "${SPEAK:-$VOICE}" != on ] || echo "rootbridge: Vorlesen für $agent ohne Ton: rootbridge-speak-play fehlt im Gast, oder PulseAudio hält die vier Eingänge nicht (bash install.sh; rootbridge separation setup)" >&2 ;; esac ;;
+    esac
+    speak_seed "$agent"
+}
+
+# rb_play_inputs_ok: the server runs and holds the four inputs for rootbridge-speak-play (the ports of termux/pulse/default.pa)
+rb_play_inputs_ok() {
+    local modules port
+    voice_running && modules="$(pactl list short modules 2>/dev/null)" || return 1
+    for port in 47080 47160 47220 47240; do
+        grep -q "module-simple-protocol-tcp.*port=$port" <<< "$modules" || return 1
+    done
+}
+
+# speak_seed <agent>: the switches of reading aloud that were set in Termux before the folder of the agent existed (rootbridge
+# voice speak off|first) reach it with its first start; afterwards they are put into the folders when they are set
+speak_seed() {
+    local marker="$HOME/.cache/rootbridge-speak-seeded-$1" xdir="$RB_SEPARATION_DIR/bridge/$1" f
+    [ ! -e "$marker" ] && rb_exchange_ready && [ -d "$xdir" ] && [ ! -L "$xdir" ] || return 0
+    for f in speak-off speak-first; do
+        if [ -e "$BRIDGE_DIR/$f" ]; then rb_exchange_flag_set "$f" "$xdir"; else rb_exchange_flag_clear "$f" "$xdir"; fi
+    done
+    : > "$marker"
 }
 
 agent_run() {
@@ -166,7 +200,15 @@ agent_run() {
     # guest, where an agent cannot write: a new hard link may fail, to be seen on the device)
     cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent $top/bin/proot -0 -L --kill-on-exit"
     cmd="$cmd -r $top/guest -b /dev -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /proc -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge"
+    # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
+    # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
+    case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
     cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
+    case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE" ;; esac
+    case " $RB_AUDIO " in
+        *" play "*) cmd="$cmd RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play" ;;
+        *) case $agent in claude|codex) cmd="$cmd RB_SPEAK_PLAY=/bin/false" ;; esac ;;   # never the play of the guest (native PulseAudio port)
+    esac
     cmd="$cmd PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
     exec "$RB_SU" -g "$RB_UID" -G 3003 -G "$RB_AGENT_GROUP" "$RB_UID" -c "$cmd"
@@ -564,16 +606,21 @@ speak_flag() {
 # voice_speak: the switches of reading aloud in the bridge directory: speak-off (nothing is read) and speak-first (the hook
 # reads only a short version of an answer: first paragraph and the paragraph of the last question)
 voice_speak() {
-    local off="$BRIDGE_DIR/speak-off" first="$BRIDGE_DIR/speak-first"
+    local off="$BRIDGE_DIR/speak-off" first="$BRIDGE_DIR/speak-first" now_off now_first xdir="$RB_SEPARATION_DIR/bridge/claude"
+    # what is on: the state in the exchange folder of claude when there is one (the guest can switch there too), else here
+    now_off="$off"; now_first="$first"
+    if separated claude && [ -d "$xdir" ] && [ ! -L "$xdir" ]; then now_off="$xdir/speak-off"; now_first="$xdir/speak-first"; fi
     case "$1" in
-        on)     rm -f "$off" || die "voice speak on: $off ließ sich nicht entfernen"; echo "Vorlesen: an" ;;
-        off)    speak_flag "$off"; rb_speak_stop; echo "Vorlesen: aus" ;;
-        toggle) if [ -e "$off" ]; then voice_speak on; else voice_speak off; fi ;;
+        on)     rm -f "$off" || die "voice speak on: $off ließ sich nicht entfernen"
+                rb_exchange_each rb_exchange_flag_clear speak-off; echo "Vorlesen: an" ;;
+        off)    speak_flag "$off"; rb_exchange_each rb_exchange_flag_set speak-off; rb_speak_stop; echo "Vorlesen: aus" ;;
+        toggle) if [ -e "$now_off" ]; then voice_speak on; else voice_speak off; fi ;;
         stop)   rb_speak_stop ;;
-        first)  speak_flag "$first"; echo "Vorlesen: nur die Kurzfassung" ;;
-        all)    rm -f "$first" || die "voice speak all: $first ließ sich nicht entfernen"; echo "Vorlesen: die ganze Antwort" ;;
-        status) if [ -e "$off" ]; then echo "Vorlesen: aus"
-                elif [ -e "$first" ]; then echo "Vorlesen: an, nur die Kurzfassung"
+        first)  speak_flag "$first"; rb_exchange_each rb_exchange_flag_set speak-first; echo "Vorlesen: nur die Kurzfassung" ;;
+        all)    rm -f "$first" || die "voice speak all: $first ließ sich nicht entfernen"
+                rb_exchange_each rb_exchange_flag_clear speak-first; echo "Vorlesen: die ganze Antwort" ;;
+        status) if [ -e "$now_off" ]; then echo "Vorlesen: aus"
+                elif [ -e "$now_first" ]; then echo "Vorlesen: an, nur die Kurzfassung"
                 else echo "Vorlesen: an"; fi ;;
         *) die "voice speak: on | off | toggle | stop | first | all | status" ;;
     esac
