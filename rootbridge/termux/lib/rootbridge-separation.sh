@@ -139,7 +139,7 @@ rm -rf "$top/bin.new"; mkdir "$top/bin.new" || die "bin ließ sich nicht anlegen
 cp "$prefix/bin/proot" "$top/bin.new/proot" && cp "$prefix/libexec/proot/loader" "$top/bin.new/loader" \
     && cp -L "$prefix"/lib/libtalloc.so* "$prefix/lib/libandroid-shmem.so" "$top/bin.new/" \
     || die "proot und seine Bibliotheken ließen sich nicht kopieren"
-chown -hR 0:0 "$top/bin.new" && chmod -R a+rX "$top/bin.new" && rm -rf "$top/bin" && mv "$top/bin.new" "$top/bin" \
+chown -hR 0:0 "$top/bin.new" && chmod -R a+rX "$top/bin.new" && rm -rf "${top:?}/bin" && mv "$top/bin.new" "$top/bin" \
     || die "bin ließ sich nicht herrichten"
 
 chmod 711 "$top" || die "$top ließ sich nicht öffnen"
