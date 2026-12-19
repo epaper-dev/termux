@@ -304,6 +304,101 @@ w.writeframes(b"\0\0" * int(24000 * float(sys.argv[2]))); w.close()' "$3" "${STU
 """
 
 
+class TestSignOfLife(unittest.TestCase):
+    """speak.pid and speak-ready get a new time while the player lives: the daemon of a session under its own user number
+    cannot see the process and takes the files for a player only while they are fresh."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def old_file(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as fh:
+            fh.write(text)
+        os.utime(path, (1000, 1000))
+        return path
+
+    def test_a_file_that_names_this_player_gets_a_new_time(self):
+        path = self.old_file("speak-ready", "123\n")
+        speak.touch_if_mine(path, "123")
+        self.assertGreater(os.stat(path).st_mtime, time.time() - 5)
+
+    def test_a_file_of_another_player_or_a_link_is_left_alone(self):
+        other = self.old_file("speak.pid", "999\n")
+        speak.touch_if_mine(other, "123")
+        self.assertEqual(os.stat(other).st_mtime, 1000)
+        target = self.old_file("target", "123\n")
+        link = os.path.join(self.dir, "link")
+        os.symlink(target, link)
+        speak.touch_if_mine(link, "123")
+        self.assertEqual(os.stat(target).st_mtime, 1000)
+
+    def test_the_sign_of_life_goes_on_until_the_end(self):
+        path = self.old_file("speak-ready", "123\n")
+        old_pid, old_ready = speak.PIDFILE, speak.READY
+        speak.PIDFILE, speak.READY = os.path.join(self.dir, "none"), path
+        self.addCleanup(setattr, speak, "PIDFILE", old_pid)
+        self.addCleanup(setattr, speak, "READY", old_ready)
+        done = threading.Event()
+        thread = threading.Thread(target=speak.keep_fresh, args=("123", done, speak.stop_mark(), 0.05, 0.01))
+        thread.start()
+        time.sleep(0.3)
+        done.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertGreater(os.stat(path).st_mtime, time.time() - 5)
+
+    def test_a_stop_ends_the_player_through_its_group(self):
+        """Termux cannot signal a player of another user number: the player watches speak-stopped itself."""
+        old_stopped = speak.STOPPED
+        speak.STOPPED = os.path.join(self.dir, "speak-stopped")
+        self.addCleanup(setattr, speak, "STOPPED", old_stopped)
+        killed = []
+        real_killpg = os.killpg
+        os.killpg = lambda pgid, sig: killed.append((pgid, sig))
+        self.addCleanup(setattr, os, "killpg", real_killpg)
+        mark = speak.stop_mark()
+        done = threading.Event()
+        thread = threading.Thread(target=speak.keep_fresh, args=("4242", done, mark, 60, 0.01))
+        thread.start()
+        time.sleep(0.1)
+        self.assertEqual(killed, [])   # nothing changed: nothing happens
+        with open(speak.STOPPED, "w"):
+            pass   # a new speak-stopped
+        thread.join(2)
+        done.set()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(killed, [(4242, speak.signal.SIGTERM)])
+
+    def test_a_switch_that_exists_is_on_also_when_the_guest_may_not_write_to_it(self):
+        """Termux makes speak-first (644, its owner): turning it on again must not fail; a link is still refused."""
+        flag = os.path.join(self.dir, "speak-first")
+        with open(flag, "w"):
+            pass
+        os.chmod(flag, 0o444)
+        speak.switch(flag, True)
+        self.assertTrue(os.path.isfile(flag))
+        link = os.path.join(self.dir, "speak-off")
+        os.symlink(os.path.join(self.dir, "target"), link)
+        with self.assertRaises(OSError):
+            speak.switch(link, True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "target")))
+
+    def test_the_files_for_termux_are_readable_for_it(self):
+        """An agent under its own user number has umask 007: speak.pid, speak-ready and prompt-clear are made 644."""
+        old = (speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR)
+        speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR = (os.path.join(self.dir, n) for n in ("speak.pid", "speak-ready", "prompt-clear"))
+        self.addCleanup(lambda: setattr(speak, "PIDFILE", old[0]) or setattr(speak, "READY", old[1])
+                        or setattr(speak, "PROMPT_CLEAR", old[2]))
+        old_umask = os.umask(0o007)
+        self.addCleanup(os.umask, old_umask)
+        speak.write_pidfile(os.getpid())
+        speak.write_ready(os.getpid())
+        speak.clear_prompt("Stoppe das Vorlesen")
+        self.assertEqual([oct(os.stat(p).st_mode & 0o777) for p in (speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR)], ["0o644"] * 3)
+
+
 class TestPlayer(unittest.TestCase):
     """speak.py as Claude Code runs it, with stubs for piper and play."""
 

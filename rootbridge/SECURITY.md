@@ -88,7 +88,11 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 * **Voice and the side key.** PulseAudio (installed with the voice part) listens on `127.0.0.1` only and lets a client in only with its cookie
   (`~/.config/pulse/cookie`, private to Termux). Anonymous access would let every app on the phone record the microphone through Termux'
   permission, because every app reaches `127.0.0.1`; the isolated guest gets the cookie bound in (`PULSE_COOKIE`), so any process in
-  the guest can record while PulseAudio runs. The microphone
+  the guest can record while PulseAudio runs. The agents under their own user numbers (`rootbridge separation setup`) get no cookie:
+  they play through inputs that take raw sound and nothing else (`module-simple-protocol-tcp`, `127.0.0.1`, one port per rate, `record=false`;
+  `rootbridge-speak-play` in the guest), so they can neither record nor control the streams of others. Every app on the phone can reach those
+  ports and play sound through them (not record). A session gets the player only while PulseAudio itself holds the four ports (checked
+  at every start); an app that grabbed a port before PulseAudio started could take the sound of a session that is already running. The microphone
   permission for Termux is granted with a root command (`pm grant ... RECORD_AUDIO`, to Termux:API and for the shared user id to every Termux app) that `install.sh` runs **only on a terminal**, where the root manager asks you,
   and `rootbridge voice grant` runs on request; neither goes through the Claude Code hook. `--sidekey` keeps a root `cat` on `/dev/input/event2` alive
   (reads the side key and the volume key, writes nothing); `--no-sidekey` or `uninstall.sh` removes it. `--headset` runs a root

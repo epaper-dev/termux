@@ -58,6 +58,39 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **Reading aloud works in the sessions of the separation** (fifth piece of the user separation). The agents get no PulseAudio
+  cookie (with it they could record, and control the streams of others). Claude and Codex play through `rootbridge-speak-play`
+  (`RB_SPEAK_PLAY`, installed with the speech output by `install-guest.sh`), which sends the raw sound to inputs of PulseAudio
+  that take nothing else: `termux/pulse/default.pa` loads a `module-simple-protocol-tcp` per rate (8000, 16000, 22050 and
+  24000 Hz; port 47000 + rate / 100, `127.0.0.1` only, `playback=true record=false`, after `.nofail`). The program sends at the
+  pace of the sound (at most 0.25 s ahead), so a stop is heard at once (measured on the A9: 0.5 s until the sound has run out),
+  and waits for the end of the sound like `play`. Reading aloud works with the voice assistant on too, and OpenCode gets none of
+  it. Run `bash install.sh` again after the update: it writes the new `default.pa` and restarts PulseAudio, and
+  `rootbridge separation setup` again for a guest copy that was made before (it has no `rootbridge-speak-play`: root reports
+  `audio=play` only for a guest that has it, and without it the agent gets no sound). The program is set only while PulseAudio
+  itself holds the four inputs (`rb_play_inputs_ok`: the server runs and lists the four `module-simple-protocol-tcp` ports), checked
+  at every start of a session: another app that had taken a port first, so that PulseAudio could not, would otherwise get the sound. Without the program the session gets
+  `RB_SPEAK_PLAY=/bin/false` (and a note on the terminal), never the `play` of the guest: that one would use the native port. Every app on the phone
+  can reach those ports and play sound (not record); this is in `SECURITY.md`. For Claude and Codex root also copies the recorded
+  voice for Articulino (`audio/voice-<agent>.wav`, readable only by root and the group of that agent's own number), bound at
+  `/usr/local/share/rootbridge-voice/voice.wav` and named in `RB_SPEAK_VOICE_SAMPLE`; the file that is bound over is made by
+  root in the copy of the guest (real folders only, mode 755). The switches `rootbridge voice speak off|on|first|all` and the
+  marks `speak-stopped` and `speak-hold` (mode 666, so that the guest can touch them too) are put into the exchange folder of
+  each agent; switches set in Termux before the folder existed come along with the first start of the agent, and `toggle` and
+  `status` read the state in the folder of Claude. A switch that Termux has made already counts as on for `speak.py`
+  (`switch()` no longer opens it for writing). A sentence that `speak.py` leaves in `prompt-clear` is read only from the folder
+  of Claude (the input line is in its window), moved into the stage first and read only as a small ordinary file (a link goes, a
+  folder is left alone). `speak.py` makes `speak.pid`, `speak-ready` and `prompt-clear` mode 644 (an agent has umask 007, and the
+  daemon would not be able to read them). The audio focus and the call guard work for the player of an agent too: the daemon
+  takes `speak.pid` and `speak-ready` of the exchange folder for the player while both are fresh (10 s, not in the future; the
+  player touches them every 2 s, `keep_fresh` in `speak.py`; its process is in another user number's `/proc`, which Termux does
+  not see), turns the music down, answers in `speak-focus`, and a phone call stops the reading through the stop mark. As Termux
+  cannot signal that process, the player watches the stop mark itself and ends its process group when a stop comes. Not yet:
+  the microphone (`/voice`, ptt, recorders) does not work in separated sessions, and a guest copy that was made before this
+  piece is not brought up to date (the player and the new `speak.py` are copied by `install-guest.sh` into the copy; running that
+  against an existing copy is the update step of the next piece, protection and updates; no separated guest exists on a device
+  yet, so a copy that was made before is only a copy of a test). Test: `tests/test_speak_play.py`,
+  `tests/test_agent_run.sh`, `tests/test_daemon_exchange.sh`, `tests/test_speak.py`.
 * **The daemon answers the agents of the separation through their exchange folders** (fourth piece of the user separation).
   After `rootbridge separation setup`, `androidsu` and `rootbridge-open` of an agent work again: the daemon looks at
   `bridge/<agent>` of each agent of the flag file, next to the bridge directory, and the folder tells who asks (the dialog
@@ -72,8 +105,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   now takes as well as `events/<pid>-*` (Termux does not know the pid of the agent; the hook is a file of the guest, so it
   reaches the copy of the separation only with the guest installation that `separation setup` copies). `androidsu` and
   `rootbridge-open` write their request with mode 644 whatever the umask (007 for an agent under its own user number), as the
-  daemon is another user number and could not read it otherwise. Not yet: sound and
-  reading aloud (the files of `speak.py` and the PulseAudio cookie). Test: `tests/test_daemon_exchange.sh`.
+  daemon is another user number and could not read it otherwise. Test: `tests/test_daemon_exchange.sh`.
 * **After `rootbridge separation setup`, the agents start under the user number of their app** (third piece of the user
   separation). `rootbridge start|attach|shell|login|codex-login` open the session with `rootbridge agent-run <agent> <command>`:
   root first gets the start ready (`rootbridge-agent-start.sh`), then `su` starts proot under the agent's user number with the
@@ -105,8 +137,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   stored (Android may give a number away after an uninstall), and `rootbridge start` says so when the new session ends at once.
   `rootbridge codex-login --with-api-key` wants the key on its standard input, not
   typed at the terminal.
-  Not yet: there is no sound and no microphone (no PulseAudio cookie: the switch for reading aloud lies in the bridge
-  directory of Termux, which the guest does not see), `/sdcard` is not bound in (the numbers of the apps have no storage
+  Not yet: `/sdcard` is not bound in (the numbers of the apps have no storage
   permission; the work lives in `/root/work`), the package update of the guest does not start (the system is root's),
   `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the old guest, which
   the agents no longer run in), `install.sh` leaves the guest alone (only `--no-guest` runs: what it would change in the

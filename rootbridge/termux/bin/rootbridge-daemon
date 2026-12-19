@@ -33,7 +33,7 @@ chmod 700 "$BRIDGE_DIR" "$BRIDGE_DIR/events" 2>/dev/null
 # rootbridge-agent-start.sh next to the exchange folders, so a move into it is a rename and never copies what an agent made)
 STAGE="$RB_STAGE_DIR"
 # exchange_ready: the stage is there and is ours; without it the exchange folders are left alone
-exchange_ready() { [ -d "$STAGE" ] && [ ! -L "$STAGE" ] && [ -O "$STAGE" ]; }
+exchange_ready() { rb_exchange_ready; }
 
 # RB_XDIR: the exchange folder of the agent whose request is handled; empty for the bridge directory itself (one guest, one user)
 RB_XDIR=""
