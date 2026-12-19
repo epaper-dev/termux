@@ -4,6 +4,21 @@
 
 Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
 
+### Added
+* **Protected files in the guest of the separation** (sixth piece of the user separation, first half). `rootbridge protect on`
+  (run at the end of `rootbridge separation setup`) makes the hooks and their settings (`/etc/claude-code`,
+  `/etc/codex`, `/etc/termux-rootbridge.conf`, `/usr/local/lib/termux-rootbridge`) and the programs of the guest scripts in the copy
+  of the guest owned by root without write for others, with the immutable flag (`chattr +i`: not even root can change, rename or
+  delete them until `rootbridge protect off`); the folders that hold only protected files carry the flag too (they cannot be renamed
+  or emptied), the shared ones above (`/usr/local/bin`) are owned by root and closed to others without it, because other programs need them. A file system without that flag still
+  has owner and modes (an agent has no root in the guest); `on` says so. `rootbridge protect add|remove PATH` keeps your own
+  list (`~/.config/termux-rootbridge/protect.list`, paths in the guest), `status` and `list` show what is protected. `rootbridge protect check`
+  puts a test into the exchange folder of each agent and runs it in the guest under that agent's number: it tries to open each
+  protected file for writing, set its mode, rename it and create a file in its folder (what deleting would need), undoes what
+  works at once and reports every way that did. Links are never followed. Tests: `tests/test_protect.sh`, `tests/test_agent_run.sh`.
+  A copy with the flag cannot be deleted until `rootbridge protect off` has run.
+  The updates of the copy (the new player and `speak.py` for a copy made before) and `apt` through the Rootbridge follow.
+
 ### Changed
 * **AutoMode and Brewmod instead of effort-router.** `--mods` / `--no-mods` (asked once with Claude Code, default yes, stored
   as `MODS`) declares the plugins AutoMode (github.com/mralexivy/AutoMode) and Brewmod (`brewmod-plan-effort` of
