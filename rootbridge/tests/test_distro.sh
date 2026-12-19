@@ -134,6 +134,10 @@ dinst $'n\nn\n' --distro ubuntu
 check "Getrennte Agenten: kein Wechsel, Hinweis" "1 debian 1" "$IRC $(cget DISTRO) $(grep -c 'Die Agenten laufen getrennt' "$T/install.log")"
 dinst '' --no-guest
 check "Getrennte Agenten: ohne Gast (nur Termux) läuft der Installer" 0 "$IRC"
+n_before="$(calls 'install-guest.sh')"
+dinst ''
+check "Getrennte Agenten: derselbe Gast wird aufgefrischt, mit dem Hinweis auf rootbridge update" "0 1 debian 1" \
+      "$IRC $(( $(calls 'install-guest.sh') - n_before )) $(cget DISTRO) $(grep -c 'danach rootbridge update' "$T/install.log")"
 rm -f "$H/.config/termux-rootbridge/separation"
 
 # --- back to Ubuntu, nothing along: no installation, nothing copied over the work folder

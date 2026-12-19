@@ -21,6 +21,9 @@
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
 #                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
 #                        as each agent, to change them
+#   rootbridge update [guest|apt|all]   the separated guest: brings the new programs, hooks and settings from the old guest (where
+#                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
+#                        session may run
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
 #   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
 #                        and back (asks what of it comes back; --no-device: without the device configuration)
@@ -1129,6 +1132,67 @@ cmd_protect() {
     esac
 }
 
+# update_cleanup: the end of rootbridge update, in any way: the protection back on when it was taken off, then the lock goes
+RB_UPDATE_UNPROTECTED=0
+update_cleanup() {
+    if [ "$RB_UPDATE_UNPROTECTED" = 1 ]; then
+        protect_root on >/dev/null 2>&1 || echo "Der Schutz ließ sich nicht wieder setzen: rootbridge protect on" >&2
+    fi
+    rm -f "$RB_SEPARATION_LOCK"
+}
+
+# cmd_update [guest|apt|all]: the copy of the guest of the separation is brought up to date (rootbridge-guest-update.sh, as Android
+# root): guest = the programs, hooks and settings that install.sh put into the old guest (guest-sync.list), with the immutable flag
+# taken off for it and set again after; apt = rootbridge-apt in the copy. The tools of the agents (Claude, Codex, OpenCode) update
+# themselves at the start of a session (rootbridge-update in the guest, under the user number of the agent: in its own home).
+cmd_update() {
+    local what="${1:-all}" src script list out answer rc=0
+    local -a su_args
+    separated || die "Dieser Befehl gehört zur Trennung (rootbridge separation setup); sonst: bash install.sh"
+    case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht aktualisieren"
+    src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
+    script="$(cat "$RB_LIB_DIR/rootbridge-guest-update.sh" 2>&1)" || die "$script"
+    list="$(cat "$RB_LIB_DIR/guest-sync.list" 2>&1)" || die "$list"
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    guest_free
+    # the maintainer scripts of the packages run as Android root (under proot, which is no container): asked first
+    if [ "$what" = apt ] || [ "$what" = all ]; then
+        echo "apt führt die Skripte der Pakete des Gastes als Android-Root aus (unter proot, ohne /sys und mit nur wenigen Geräten, aber kein Container)."
+        read -r -p "Pakete des Gastes jetzt aktualisieren? [j/N] " answer || answer=""
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
+    # no session may start meanwhile (guest_free): the lock holds our pid. However the command ends (also Ctrl+C or a kill), the
+    # protection goes back on first, and only then the lock goes
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    RB_UPDATE_UNPROTECTED=0
+    trap update_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    read -r -a su_args <<< "$SU_ARGS"
+    if [ "$what" = guest ] || [ "$what" = all ]; then
+        # the lock is ours: protect_root works without guest_free
+        RB_UPDATE_UNPROTECTED=1
+        out="$(protect_root off)" || die "$out"
+        if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$RB_PROC_DIR" sync "$list" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+            printf '%s\n' "$out"; rb_audit UPDATE-GUEST 0 "$RB_SEPARATION_DIR"
+        else
+            printf '%s\n' "$out" >&2; rb_audit UPDATE-GUEST 1 "$RB_SEPARATION_DIR"; rc=1
+        fi
+        # the protection goes back on in any case
+        if out="$(protect_root on)"; then RB_UPDATE_UNPROTECTED=0
+        else echo "$out" >&2; echo "Der Schutz ließ sich nicht wieder setzen: rootbridge protect on" >&2; rc=1; fi
+        [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    if [ "$what" = apt ] || [ "$what" = all ]; then
+        if printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$RB_PROC_DIR" apt | "$RB_SU" "${su_args[@]}" "$script" 2>&1; then
+            rb_audit UPDATE-APT 0 "$RB_SEPARATION_DIR"
+        else
+            rb_audit UPDATE-APT 1 "$RB_SEPARATION_DIR"; return 1
+        fi
+    fi
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -1159,6 +1223,7 @@ case "${1:-}" in
     agents-install) shift; cmd_agents_install "$@" ;;
     separation)   shift; cmd_separation "$@" ;;
     protect)      shift; cmd_protect "$@" ;;
+    update)       shift; cmd_update "$@" ;;
     agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
     perf)         cmd_perf ;;
     backup|restore) old_guest_only "$1"

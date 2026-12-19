@@ -541,11 +541,6 @@ find_guest_root() {
     return 1
 }
 
-# The agents of the separation (rootbridge separation setup) run in a copy of the guest, which this installer does not set up
-# yet: whatever it changed in the guest (the settings, the tools, another distribution) would not reach them.
-if [ "$DO_GUEST" = 1 ] && [ -s "$(dirname "$CFG")/separation" ]; then
-    die "Die Agenten laufen getrennt (rootbridge separation setup): der Installer richtet den Gast der Trennung noch nicht ein. Nur Termux: bash install.sh --no-guest"
-fi
 # The guest: an option wins, else the config, else asked once on a terminal when there is no guest yet (Ubuntu or Debian).
 # Another one than the installed guest is a switch: the old one stays; its settings and logins can come along (a backup of
 # it, restored into the new one, which asks what of it) and so can the work folder. DISTRO is stored once the guest is there.
@@ -568,6 +563,13 @@ elif [ "$DISTRO_SET" != 1 ]; then
             echo
         fi
     fi
+fi
+# The agents of the separation (rootbridge separation setup) run in a copy of the guest. The guest of this installer stays the old
+# one (where the new programs come from), so a run refreshes it and changes nothing for the agents until `rootbridge update` has
+# brought the programs into the copy; another distribution would not reach them at all, so there is no switch.
+if [ "$DO_GUEST" = 1 ] && [ -s "$(dirname "$CFG")/separation" ]; then
+    [ "$DISTRO" = "$OLD_DISTRO" ] || die "Die Agenten laufen getrennt (rootbridge separation setup): der Gast kann nicht gewechselt werden ($OLD_DISTRO bleibt). Nur Termux: bash install.sh --no-guest"
+    say "  Die Agenten laufen getrennt: dieser Lauf frischt den alten Gast auf; danach rootbridge update, damit die Kopie der Agenten ihn bekommt"
 fi
 GUEST_ALIAS="$DISTRO"; GUEST_WIDGET=Ubuntu   # the shell of the guest: its alias and its widget
 if [ "$DISTRO" = debian ]; then GUEST_WIDGET=Debian; fi
@@ -911,6 +913,10 @@ put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-guest-update.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-guest-update.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-guest-update.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/guest-sync.list" "$PREFIX/lib/termux-rootbridge/guest-sync.list" 644 \
+    || [ $? = 1 ] || die "guest-sync.list ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-protect.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-protect.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-protect-check.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect-check.sh" 644 \
