@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Test: `rootbridge update` brings the programs, hooks and settings from the old guest into the copy of the guest of the separation
+# (guest-sync.list), with the immutable flag taken off for it and set again, and runs apt in the copy as root. Nothing real is
+# touched: `su` runs the script of root as a plain shell script, proot is a program that writes down what it was asked to run,
+# chown/chattr/lsattr/stat are stubs (a test is not root).
+#   bash tests/test_update.sh
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+. "$ROOT/tests/lib.sh"
+
+make_tmp
+P="$T/prefix"; DEST="$T/separation"; G="$DEST/guest"
+OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
+CFG="$T/home/.config/termux-rootbridge"
+mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/imm" "$T/proc/100" "$T/outside" "$DEST/bin" \
+    "$G/etc/claude-code" "$G/usr/local/lib/termux-rootbridge" "$G/usr/local/bin" "$G/var/lib/termux-rootbridge" \
+    "$OLD/etc/claude-code" "$OLD/usr/local/lib/termux-rootbridge" "$OLD/usr/local/bin" "$OLD/etc/codex"
+printf 'DISTRO=debian\n' > "$CFG/config"; printf 'claude\ncodex\n' > "$CFG/separation"
+sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-guest-update.sh" \
+    "$ROOT/termux/lib/guest-sync.list" "$T/lib/termux-rootbridge/"
+: > "$DEST/.complete"
+# the copy as it was made, and the old guest as install.sh left it: new programs, a changed config, a removed hook
+printf 'old-hook' > "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py"
+printf 'gone' > "$G/usr/local/lib/termux-rootbridge/obsolete.py"
+printf 'old-apt' > "$G/usr/local/bin/rootbridge-apt"; chmod 755 "$G/usr/local/bin/rootbridge-apt"
+printf 'old-open' > "$G/usr/local/bin/rootbridge-open"; chmod 755 "$G/usr/local/bin/rootbridge-open"
+printf 'mine' > "$G/usr/local/bin/other-program"
+printf 'REVIEWERS=codex\n' > "$G/etc/termux-rootbridge.conf"
+printf '{"old":1}' > "$G/etc/claude-code/managed-settings.json"
+printf 'new-hook' > "$OLD/usr/local/lib/termux-rootbridge/rootbridge-hook.py"
+printf 'new-lib' > "$OLD/usr/local/lib/termux-rootbridge/speak.py"; chmod 644 "$OLD/usr/local/lib/termux-rootbridge/speak.py"; printf 'older-lib' > "$G/usr/local/lib/termux-rootbridge/speak.py"; chmod 600 "$G/usr/local/lib/termux-rootbridge/speak.py"
+printf '#!/bin/sh\nnew-apt\n' > "$OLD/usr/local/bin/rootbridge-apt"; chmod 755 "$OLD/usr/local/bin/rootbridge-apt"
+printf 'new-speak-play' > "$OLD/usr/local/bin/rootbridge-speak-play"; chmod 755 "$OLD/usr/local/bin/rootbridge-speak-play"
+ln -s "$T/outside/secret" "$OLD/usr/local/bin/rootbridge-open"          # a link in the old guest: never followed
+printf 'phone' > "$T/outside/secret"
+printf 'REVIEWERS=codex,opencode\n' > "$OLD/etc/termux-rootbridge.conf"; chmod 600 "$OLD/etc/termux-rootbridge.conf"
+printf '{"new":1}' > "$OLD/etc/claude-code/managed-settings.json"; chmod 664 "$OLD/etc/claude-code/managed-settings.json"
+printf 'req' > "$OLD/etc/codex/requirements.toml"
+printf 'not-listed' > "$OLD/usr/local/bin/other-program"
+cat > "$T/stubs/su" <<'STUB'
+#!/bin/bash
+[ "$1" = -c ] && shift
+# STUB_HANG: the call that makes the file $T_HANG_AT (its name: the action in the script text) waits, to be ended by a signal
+if [ -n "${T_HANG_ON:-}" ] && grep -q -- "$T_HANG_ON" <<< "$1" && [ -z "$(cat "$T_HANGING" 2>/dev/null)" ]; then
+    echo "$$" > "$T_HANGING"; exec sleep 30
+fi
+exec sh -c "$1"
+STUB
+cat > "$T/stubs/chown" <<'STUB'
+#!/bin/bash
+echo "chown $*" >> "$STUB_LOG"
+STUB
+cat > "$T/stubs/chattr" <<'STUB'
+#!/bin/bash
+echo "chattr $*" >> "$STUB_LOG"
+m="$T_IMM/$(echo "$2" | tr / _)"
+case "$1" in +i) : > "$m" ;; -i) rm -f "$m" ;; esac
+STUB
+cat > "$T/stubs/lsattr" <<'STUB'
+#!/bin/bash
+if [ -e "$T_IMM/$(echo "$2" | tr / _)" ]; then echo "----i---------e------- $2"; else echo "--------------e------- $2"; fi
+STUB
+cat > "$T/stubs/stat" <<STUB
+#!/bin/bash
+if [ "\$1" = -c ] && [ "\$2 \$3" = "%u $DEST" ]; then echo 0; exit 0; fi
+exec "$(command -v stat)" "\$@"
+STUB
+# proot: writes down what it was asked to run (here: rootbridge-apt of the copy)
+cat > "$DEST/bin/proot" <<'STUB'
+#!/bin/bash
+echo "proot $*" >> "$STUB_LOG"
+[ ! -e "$T_APT_FAILS" ] || exit 1
+STUB
+chmod +x "$T/bin/rootbridge" "$T/stubs/"* "$DEST/bin/proot"
+export STUB_LOG="$T/stub.log" T_IMM="$T/imm" T_APT_FAILS="$T/apt-fails" T_HANGING="$T/hanging"
+: > "$STUB_LOG"
+
+# run <args...>: rootbridge update <args>; RC and $T/out.txt
+run() {
+    env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" \
+        timeout 120 bash "$T/bin/rootbridge" update "$@" > "$T/out.txt" 2>&1 <<< "${ANSWER:-j}"
+    RC=$?
+}
+imm() { if [ -e "$T_IMM/$(echo "$G$1" | tr / _)" ]; then echo 1; else echo 0; fi; }
+printf 'stamp' > "$G/var/lib/termux-rootbridge/apt-last-success"
+
+# --- a session is running: nothing happens
+printf 'proot\n' > "$T/proc/100/comm"
+run guest
+check "Sitzung läuft: Fehler mit Hinweis" "1 1" "$RC $(grep -c 'rootbridge stop' "$T/out.txt")"
+check "Sitzung läuft: nichts kopiert" "old-hook" "$(cat "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py")"
+rm -f "$T/proc/100/comm"
+
+# --- the protection was on (the flag stubs are files): the update takes it off for the copy and sets it again
+env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_SEPARATION_DIR="$DEST" bash "$T/bin/rootbridge" protect on > /dev/null 2>&1
+check "vorher: die Hook-Datei ist unveränderbar" 1 "$(imm /usr/local/lib/termux-rootbridge/rootbridge-hook.py)"
+: > "$STUB_LOG"
+run guest
+check "guest: Erfolg" 0 "$RC"
+check "guest: die Hook-Datei ist neu" "new-hook" "$(cat "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py")"
+check "guest: eine neue Datei im Ordner kommt dazu" "new-lib" "$(cat "$G/usr/local/lib/termux-rootbridge/speak.py")"
+check "guest: was der alte Gast nicht mehr hat, geht aus dem Ordner" "nein" "$([ -e "$G/usr/local/lib/termux-rootbridge/obsolete.py" ] && echo ja || echo nein)"
+check "guest: das Programm ist neu und ausführbar (755), Besitzer Root" "#!/bin/sh 755 1" \
+    "$(head -n 1 "$G/usr/local/bin/rootbridge-apt") $(stat -c %a "$G/usr/local/bin/rootbridge-apt") $(grep -c "^chown 0:0 $G/usr/local/bin/rootbridge-apt\.[A-Za-z0-9]*$" "$STUB_LOG")"
+check "guest: ein Programm, das es im Gast noch nicht gab, kommt dazu" "new-speak-play" "$(cat "$G/usr/local/bin/rootbridge-speak-play")"
+check "guest: die Einstellungen und die Konfiguration sind neu" "{\"new\":1} REVIEWERS=codex,opencode" "$(cat "$G/etc/claude-code/managed-settings.json") $(cat "$G/etc/termux-rootbridge.conf")"
+check "guest: die Datei von Codex kommt mit" "req" "$(cat "$G/etc/codex/requirements.toml")"
+check "guest: Rechte: privat bleibt privat (600), Schreibrecht für andere fällt weg (664 -> 644), ein engerer Gast-Bestand bleibt (600 gegen 644)" "600 644 600" \
+    "$(stat -c %a "$G/etc/termux-rootbridge.conf") $(stat -c %a "$G/etc/claude-code/managed-settings.json") $(stat -c %a "$G/usr/local/lib/termux-rootbridge/speak.py")"
+check "guest: ein Link im alten Gast wird nicht gefolgt, die alte Datei bleibt" "old-open" "$(cat "$G/usr/local/bin/rootbridge-open")"
+check "guest: was nicht in der Liste steht, bleibt wie es war" "mine" "$(cat "$G/usr/local/bin/other-program")"
+check "guest: der Schutz ist danach wieder da" "1 1 1" "$(imm /usr/local/lib/termux-rootbridge/rootbridge-hook.py) $(imm /etc/claude-code/managed-settings.json) $(imm /usr/local/bin/rootbridge-speak-play)"
+check "guest: apt lief nicht (nur guest verlangt)" 0 "$(grep -c '^proot ' "$STUB_LOG")"
+check "guest: die Sperre für neue Sitzungen ist wieder weg" "nein" "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+
+# --- the command is ended (Ctrl+C, kill) while the flag is off: the protection comes back first, then the lock goes
+rm -f "$T_HANGING"
+env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" \
+    T_HANG_ON="Dateien kopiert" bash "$T/bin/rootbridge" update guest > "$T/out.txt" 2>&1 < /dev/null &
+rpid=$!
+for _ in $(seq 1 100); do [ -s "$T_HANGING" ] && break; sleep 0.1; done
+check "Abbruch: das Kopieren hing, der Schutz war ab" "1 0" "$([ -s "$T_HANGING" ] && echo 1 || echo 0) $(imm /usr/local/lib/termux-rootbridge/rootbridge-hook.py)"
+kill -TERM "$rpid"; kill "$(cat "$T_HANGING")" 2>/dev/null
+wait "$rpid"; rc=$?
+check "Abbruch: beendet mit 143, Schutz wieder da, Sperre weg" "143 1 1 nein" \
+    "$rc $(imm /usr/local/lib/termux-rootbridge/rootbridge-hook.py) $(imm /etc/claude-code) $([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+
+# --- apt
+: > "$STUB_LOG"
+run apt
+check "apt: Erfolg" 0 "$RC"
+check "apt: rootbridge-apt läuft im Gast der Trennung unter proot" 1 "$(grep -c "^proot .* -r $G .*/usr/local/bin/rootbridge-apt" "$STUB_LOG")"
+check "apt: der Zeitpunkt des letzten Laufs ist weg (die Anfrage gilt jetzt)" "nein" "$([ -e "$G/var/lib/termux-rootbridge/apt-last-success" ] && echo ja || echo nein)"
+check "apt: nur wenige Geräte und /proc, kein /sys, kein ganzes /dev" "1 0 0" \
+    "$(grep -c -e ' -b /dev/null ' -e ' -b /dev/urandom ' "$STUB_LOG" | sed 's/^[1-9][0-9]*$/1/') $(grep -c ' -b /sys' "$STUB_LOG") $(grep -c ' -b /dev ' "$STUB_LOG")"
+check "apt: nichts aus dem alten Gast kopiert, der Schutz bleibt" "0 1" "$(grep -c '^chattr' "$STUB_LOG") $(imm /usr/local/bin/rootbridge-speak-play)"
+: > "$T/apt-fails"
+run apt
+check "apt scheitert: der Befehl scheitert" 1 "$RC"
+rm -f "$T/apt-fails"
+
+# --- apt asks first; no is nothing
+: > "$STUB_LOG"
+ANSWER=n run apt
+check "apt: Antwort nein: nichts geändert, Erfolg" "0 0 1" "$RC $(grep -c '^proot ' "$STUB_LOG") $(grep -c 'Nichts geändert' "$T/out.txt")"
+printf 'before' > "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py"
+ANSWER=n run all
+check "all: Antwort nein: auch die Programme bleiben (es wird vorher gefragt)" "0 0 before" "$RC $(grep -c '^proot ' "$STUB_LOG") $(cat "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py")"
+
+# --- all: both, the programs first
+: > "$STUB_LOG"
+printf 'older' > "$G/usr/local/lib/termux-rootbridge/speak.py"
+run
+check "ohne Wort: beides, Erfolg" "0 new-lib 1" "$RC $(cat "$G/usr/local/lib/termux-rootbridge/speak.py") $(grep -c '^proot ' "$STUB_LOG")"
+
+# --- not as it must be
+run frob
+check "unbekanntes Wort: Fehler" 1 "$RC"
+run guest apt
+check "zwei Wörter: Fehler" 1 "$RC"
+rm -f "$CFG/separation"
+run guest
+check "ohne Trennung: Fehler mit Hinweis" "1 1" "$RC $(grep -c 'separation setup' "$T/out.txt")"
+printf 'claude\n' > "$CFG/separation"
+rm -f "$DEST/.complete"
+run guest
+check "Kopie nicht fertig: Fehler" 1 "$RC"
+: > "$DEST/.complete"
+
+# --- the list and the protected files agree: whatever rootbridge protect protects without being asked, update brings
+for p in $(sed -n '/^builtin="/,/"$/p' "$ROOT/termux/lib/rootbridge-protect.sh" | tr '\n' ' ' | tr -d '"' | sed 's/^builtin=//'); do
+    case $p in *.conf|/usr/local/bin/*) want="$p" ;; *) want="$p/" ;; esac
+    check "Liste: $p steht in guest-sync.list" 1 "$(grep -cxF -- "$want" "$ROOT/termux/lib/guest-sync.list")"
+done
+
+finish

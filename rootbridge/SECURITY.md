@@ -92,6 +92,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   them as each agent and reports every way that works. This covers the files, not the course of a hook in the agent: an agent that acts on
   purpose can still avoid its own review (a commit from a script, a made-up approval file). The agent's own program and its home are its own
   and it can change them.
+* **Updates of the separated guest.** `rootbridge update` copies programs, hooks and settings from the old guest into the protected copy as
+  Android root, and runs apt there as root. It trusts the old guest: what stands there when you run it (it is yours, installed by
+  `install.sh`) becomes root's files in the copy. A shell that still works in the old guest could change them before; run `bash install.sh`
+  first, then `rootbridge update`. `update guest` asks no dialog (you typed the command), takes no path through a link, and puts the
+  `protect` flag back, also when it is cut short. `update apt` runs the maintainer scripts of the packages as **Android root** under proot,
+  which is no container: it gets only `null`, `zero`, `full`, `random`, `urandom`, `tty` of `/dev` and `/proc`, no `/sys`, and asks first.
+  What it installs is what the Debian or Ubuntu archive signs; a compromised archive or mirror would run as root there.
 * **Voice and the side key.** PulseAudio (installed with the voice part) listens on `127.0.0.1` only and lets a client in only with its cookie
   (`~/.config/pulse/cookie`, private to Termux). Anonymous access would let every app on the phone record the microphone through Termux'
   permission, because every app reaches `127.0.0.1`; the isolated guest gets the cookie bound in (`PULSE_COOKIE`), so any process in

@@ -17,7 +17,21 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   protected file for writing, set its mode, rename it and create a file in its folder (what deleting would need), undoes what
   works at once and reports every way that did. Links are never followed. Tests: `tests/test_protect.sh`, `tests/test_agent_run.sh`.
   A copy with the flag cannot be deleted until `rootbridge protect off` has run.
-  The updates of the copy (the new player and `speak.py` for a copy made before) and `apt` through the Rootbridge follow.
+  The updates of the copy are `rootbridge update` (below).
+
+* **`rootbridge update` for the separated guest** (sixth piece of the user separation, second half). A copy that `rootbridge separation setup`
+  made does not follow `bash install.sh` (that updates the old guest): `rootbridge update guest` copies the programs, hooks and
+  settings of `guest-sync.list` (the guest scripts, `/usr/local/lib/termux-rootbridge`, `/etc/claude-code`, `/etc/codex`,
+  `/etc/termux-rootbridge.conf`: so also the new `rootbridge-speak-play` and `speak.py` for a copy made before) from the old guest into
+  the copy, as root, each file made beside its place and renamed into it, never through a link, a folder of the list mirrored (what the
+  old guest does not have any more goes). The `protect` flag is taken off for it and set again, also when the copy fails.
+  `rootbridge update apt` asks first, then runs `rootbridge-apt` in the copy as Android root now (under proot, no container: only a few
+  devices and `/proc`, no `/sys`; the interval of `APT_UPGRADE` does not hold back a run that is asked for; `off` still does); without a word both, the programs first. No session may run, and none starts meanwhile. The tools of the agents
+  keep updating themselves at the start of a session (`rootbridge-update` under the number of the agent, in its own home). Modes: what
+  the source has without write for group and others, and no more read than a file in the copy had. `bash install.sh` runs again while the
+  agents are separated: it refreshes the old guest (the source of the programs) and says to run `rootbridge update` next; another distribution
+  (`--distro`) is still refused then. Test:
+  `tests/test_update.sh`.
 
 ### Changed
 * **AutoMode and Brewmod instead of effort-router.** `--mods` / `--no-mods` (asked once with Claude Code, default yes, stored
