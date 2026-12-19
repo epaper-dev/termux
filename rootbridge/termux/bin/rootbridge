@@ -17,6 +17,7 @@
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
+#   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
 #   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
 #                        and back (asks what of it comes back; --no-device: without the device configuration)
@@ -86,7 +87,16 @@ guest_root() {
     return 1
 }
 
+# guest_free: no session may start while rootbridge separation setup copies the guest (the lock holds its pid)
+guest_free() {
+    local pid
+    pid="$(cat "$RB_SEPARATION_LOCK" 2>/dev/null)" || return 0
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
+    die "Der Gast wird gerade umgezogen (rootbridge separation setup läuft); danach geht es weiter"
+}
+
 guest_login() {   # guest_login <command...>
+    guest_free
     # shellcheck disable=SC2046  # the options are a list of words on purpose
     proot-distro login "$DISTRO" $(rb_login_opts) -- "$@"
 }
@@ -134,6 +144,7 @@ tool_cmd() {
 # (a stopped dpkg leaves packages half installed). No wake lock of its own: Termux has only one, shared with whatever
 # else holds it (Termux:Boot takes it).
 apt_start() {
+    guest_free
     tmux has-session -t "=$SESSION-apt" 2>/dev/null && return 0
     tmux new-session -d -s "$SESSION-apt" "$(tool_cmd apt) --background" \
         || echo "Warnung: das Paket-Update konnte nicht gestartet werden" >&2
@@ -145,12 +156,14 @@ session_create() {
     [ -n "$tool" ] || tool="$(default_tool)"
     command -v tmux >/dev/null 2>&1 || die "tmux fehlt (pkg install tmux)"
     session_exists "$tool" && return 0
+    guest_free
     tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" && apt_start
 }
 
 # window_ensure <tool>: the window of that tool in its running session (a window that ended cleanly is gone)
 window_ensure() {
     tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" && return 0
+    guest_free
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
 }
 
@@ -163,6 +176,7 @@ cmd_attach() {
         esac
     done
     tool="$(pick_tool "$tool")" || exit 1
+    guest_free
     daemon_start
     extras_start
     local session
@@ -200,6 +214,7 @@ cmd_start() {
         esac
     done
     tool="$(pick_tool "$tool")" || exit 1
+    guest_free
     daemon_start
     extras_start
     [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return 0; }
@@ -219,6 +234,7 @@ cmd_start() {
 # (session_create would start rootbridge-claude: `claude update`, Claude Code, and apt). Only the
 # daemon is started, so that `androidsu` works in the shell.
 cmd_shell() {
+    guest_free
     command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
     daemon_start
     # shellcheck disable=SC2046  # the options are a list of words on purpose
@@ -814,6 +830,38 @@ pm list packages -U @PKG@ </dev/null 2>&1'
     done
 }
 
+# separation setup: moves the guest to where each agent runs under the user number of its own app (rootbridge-separation.sh,
+# as Android root): a copy that root owns, the shared work folder, a home for each agent. The old guest stays as the way back.
+cmd_separation() {
+    local src script answer out
+    local -a su_args
+    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup"
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
+    src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
+    # a copy of a guest in use would have files that are half written
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    script="$(cat "$RB_LIB_DIR/rootbridge-separation.sh" 2>&1)" || die "$script"
+    echo "Der Gast wird nach $RB_SEPARATION_DIR kopiert (rund $(($(du -sk "$src" | cut -f1) / 1024)) MB). Dort gehört er Android-Root,"
+    echo "der Arbeitsordner wird gemeinsam für alle Agenten, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
+    read -r -p "Jetzt umziehen? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    # no session may start while the guest is copied (guest_free), and none that started during the question may run
+    guest_free
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    # shellcheck disable=SC2064  # the path is fixed now on purpose
+    trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    read -r -a su_args <<< "$SU_ARGS"
+    if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$PREFIX" "$RB_AGENT_PACKAGE" "$RB_AGENT_GROUP" "claude codex opencode" \
+            | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+        printf '%s\n' "$out"
+        rb_audit SEPARATION-SETUP 0 "$RB_SEPARATION_DIR"
+    else
+        rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
+        die "$out"
+    fi
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -842,6 +890,7 @@ case "${1:-}" in
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
     root-restore) shift; cmd_root_restore "$@" ;;
     agents-install) shift; cmd_agents_install "$@" ;;
+    separation)   shift; cmd_separation "$@" ;;
     perf)         cmd_perf ;;
     backup|restore) exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;

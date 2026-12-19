@@ -53,6 +53,9 @@ RB_STORAGE_DIR="${RB_STORAGE_DIR:-/storage/self/primary}"
 RB_ROOTBACKUP_DIR="${RB_ROOTBACKUP_DIR:-/data/adb/rootbridge/backups}"
 RB_AGENT_PACKAGE="${RB_AGENT_PACKAGE:-dev.epaper.rootbridge.agent}"   # the apps of rootbridge/agents-apk: <this>.claude, .codex, .opencode
 RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where root copies an APK to check it (only root reaches it)
+RB_SEPARATION_DIR="${RB_SEPARATION_DIR:-/data/local/rootbridge}"      # the guest of the separation, the homes of the agents (rootbridge separation)
+RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/home}/.cache/rootbridge-separation-running}"   # holds the pid of rootbridge separation setup while it copies
+RB_AGENT_GROUP="${RB_AGENT_GROUP:-5700}"                              # group number of the shared work folder (OEM range of Android)
 
 # --- config (parsed as data, never sourced) ---------------------------------
 rb_load_config() {

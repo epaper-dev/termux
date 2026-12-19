@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Test: `rootbridge separation setup` copies the guest to the folder of the separation: links of proot become files, the work
+# folder moves out of /root, each installed app gets a home, proot and its libraries are copied. Nothing real is touched:
+# the guest is a small fake one, `su` runs the script it is given, `pm` and `chown` are stubs (a test is not root).
+#   bash tests/test_separation.sh
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+. "$ROOT/tests/lib.sh"
+
+make_tmp
+P="$T/prefix"                                   # the fake Termux prefix
+OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
+DEST="$T/separation"
+mkdir -p "$T/home/.config/termux-rootbridge"; echo "DISTRO=debian" > "$T/home/.config/termux-rootbridge/config"
+mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home" "$T/proc/100" "$P/bin" "$P/lib" "$P/libexec/proot" \
+    "$OLD/usr/bin" "$OLD/root/work/repo/.git" "$OLD/.l2s" "$OLD/etc"
+sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-separation.sh" "$T/lib/termux-rootbridge/"
+printf 'proot' > "$P/bin/proot"; chmod +x "$P/bin/proot"
+printf 'loader' > "$P/libexec/proot/loader"
+printf 'talloc' > "$P/lib/libtalloc.so.2.4.2"; ln -s libtalloc.so.2.4.2 "$P/lib/libtalloc.so.2"
+printf 'shmem' > "$P/lib/libandroid-shmem.so"
+# the guest: a program, a work folder with a repository, and two hard links as proot makes them (links into /.l2s, written
+# with the path of the old guest: a link that points to a link that points to the file)
+printf 'git' > "$OLD/usr/bin/git"; printf 'config' > "$OLD/root/work/repo/.git/config"
+printf '#!/bin/sh\n' > "$OLD/root/work/run.sh"; chmod 700 "$OLD/root/work/run.sh"
+# a file with two names, one in the guest and one in the work folder (a clone with hard links)
+printf 'shared' > "$OLD/usr/bin/shared"; ln "$OLD/usr/bin/shared" "$OLD/root/work/shared"
+ln -s "$T/outside/secret" "$OLD/root/work/shared.unshared"      # the name a copy would take if it were predictable
+printf 'pack-content' > "$OLD/.l2s/.l2s.pack0001.0001"
+ln -s "$OLD/.l2s/.l2s.pack0001.0001" "$OLD/.l2s/.l2s.pack0001"
+ln -s "$OLD/.l2s/.l2s.pack0001" "$OLD/root/work/repo/.git/pack"
+ln -s "$OLD/.l2s/.l2s.pack0001" "$OLD/usr/bin/pack-link"
+ln -s "$OLD/.l2s/.l2s.pack0001" "$OLD/usr/bin/pack-link2"
+ln -s /etc/hostname "$OLD/etc/hostname-link"                # an ordinary link stays one
+mkdir -p "$T/outside"; printf 'phone' > "$T/outside/secret"
+cat > "$T/stubs/su" <<'STUB'
+#!/bin/bash
+# su -c <script>: runs the script as a shell script (no root here); its standard input goes on
+[ "$1" = -c ] && shift
+exec sh -c "$1"
+STUB
+cat > "$T/stubs/pm" <<'STUB'
+#!/bin/bash
+# pm list packages -U <package>: the apps that STUB_APPS names (words "name:uid") are installed
+echo "pm $*" >> "$STUB_LOG"
+for a in $STUB_APPS; do
+    [ "${*: -1}" = "dev.epaper.rootbridge.agent.${a%%:*}" ] && echo "package:${*: -1} uid:${a##*:}"
+done
+exit 0
+STUB
+cat > "$T/stubs/chown" <<'STUB'
+#!/bin/bash
+echo "chown $*" >> "$STUB_LOG"
+STUB
+chmod +x "$T/bin/rootbridge" "$T/stubs/su" "$T/stubs/pm" "$T/stubs/chown"
+export STUB_LOG="$T/stub.log" BRIDGE_DIR="$T/bridge" STUB_APPS="claude:10209 codex:10210"
+: > "$STUB_LOG"
+
+# run <answer>: rootbridge separation setup; RC and $T/out.txt
+run() {
+    printf '%s\n' "$1" | env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" \
+        RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 \
+        timeout 120 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
+    RC=$?
+}
+calls() { grep -c -- "$1" "$STUB_LOG"; }
+
+# --- sessions are running: nothing happens
+printf 'proot\n' > "$T/proc/100/comm"
+run j
+check "Sitzung läuft: Fehler" 1 "$RC"
+check "Sitzung läuft: der Grund steht in der Ausgabe" 1 "$(grep -c 'rootbridge stop' "$T/out.txt")"
+check "Sitzung läuft: nichts angelegt" 0 "$([ -e "$DEST" ] && echo 1 || echo 0)"
+rm -f "$T/proc/100/comm"
+
+# --- a copy runs already: no second one, and no session starts (the lock holds a pid that lives)
+mkdir -p "$T/home/.cache"; echo "$$" > "$T/home/.cache/rootbridge-separation-running"
+run j
+check "Sperre: Fehler" 1 "$RC"
+check "Sperre: der Grund steht in der Ausgabe" 1 "$(grep -c 'wird gerade umgezogen' "$T/out.txt")"
+check "Sperre: nichts angelegt" 0 "$([ -e "$DEST" ] && echo 1 || echo 0)"
+env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" bash "$T/bin/rootbridge" shell > "$T/out.txt" 2>&1; RC=$?
+check "Sperre: rootbridge shell startet nicht" 1 "$RC"
+check "Sperre: rootbridge shell nennt den Grund" 1 "$(grep -c 'wird gerade umgezogen' "$T/out.txt")"
+env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" bash "$T/bin/rootbridge" start --no-attach > "$T/out.txt" 2>&1; RC=$?
+check "Sperre: rootbridge start startet nicht" 1 "$RC"
+env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" bash "$T/bin/rootbridge" attach claude > "$T/out.txt" 2>&1; RC=$?
+check "Sperre: rootbridge attach startet nicht" 1 "$RC"
+check "Sperre: rootbridge attach nennt den Grund" 1 "$(grep -c 'wird gerade umgezogen' "$T/out.txt")"
+echo 2147483646 > "$T/home/.cache/rootbridge-separation-running"      # a pid that does not live: the lock is stale
+run n
+check "Sperre mit totem Prozess: gilt nicht" 0 "$RC"
+rm -f "$T/home/.cache/rootbridge-separation-running"
+
+# --- no
+run n
+check "Nein: kein Fehler" 0 "$RC"
+check "Nein: nichts angelegt" 0 "$([ -e "$DEST" ] && echo 1 || echo 0)"
+check "Nein: es steht, dass nichts geändert wurde" 1 "$(grep -c 'Nichts geändert' "$T/out.txt")"
+
+# --- yes
+run j
+check "Ja: Erfolg" 0 "$RC"
+check "Ja: Programm im Gast kopiert" git "$(cat "$DEST/guest/usr/bin/git")"
+check "Ja: Hardlink im Arbeitsordner ist eine Datei mit Inhalt" pack-content "$(cat "$DEST/work/repo/.git/pack")"
+check "Ja: der Link ist keiner mehr" 0 "$([ -L "$DEST/work/repo/.git/pack" ] && echo 1 || echo 0)"
+check "Ja: Hardlink im System ist eine Datei mit Inhalt" pack-content "$(cat "$DEST/guest/usr/bin/pack-link")"
+check "Ja: zwei Links im Gast sind wieder ein Hardlink derselben Datei (kein zweites Exemplar)" "$(stat -c %i "$DEST/guest/usr/bin/pack-link")" "$(stat -c %i "$DEST/guest/usr/bin/pack-link2")"
+check "Ja: der Link im Arbeitsordner hat eine eigene Datei" 0 "$([ "$DEST/work/repo/.git/pack" -ef "$DEST/guest/usr/bin/pack-link" ] && echo 1 || echo 0)"
+check "Ja: der Link ist keiner mehr (System)" 0 "$([ -L "$DEST/guest/usr/bin/pack-link" ] && echo 1 || echo 0)"
+check "Ja: ein gewöhnlicher Link bleibt ein Link" /etc/hostname "$(readlink "$DEST/guest/etc/hostname-link")"
+check "Ja: der Ordner /.l2s ist weg" 0 "$([ -e "$DEST/guest/.l2s" ] && echo 1 || echo 0)"
+check "Ja: der Arbeitsordner ist aus /root heraus" 1 "$([ -d "$DEST/work/repo" ] && [ ! -e "$DEST/guest/root/work/repo" ] && echo 1 || echo 0)"
+check "Ja: /root/work im Gast bleibt als leerer Ordner" 0 "$(find "$DEST/guest/root/work" -mindepth 1 | wc -l)"
+check "Ja: die Datei mit zwei Namen hat im Arbeitsordner eine eigene Kopie" shared "$(cat "$DEST/work/shared")"
+check "Ja: ... das Ziel eines Links mit dem Namen einer Kopie bleibt unberührt" phone "$(cat "$T/outside/secret")"
+check "Ja: ... und nicht dieselbe Datei wie im Gast" 0 "$([ "$DEST/work/shared" -ef "$DEST/guest/usr/bin/shared" ] && echo 1 || echo 0)"
+check "Ja: ... die Datei im Gast bleibt ohne Gruppenrechte" 1 "$(stat -c %A "$DEST/guest/usr/bin/shared" | grep -c '^-rw-------\|^-rw-r--r--')"
+check "Ja: ... die im Arbeitsordner hat sie" 1 "$(stat -c %A "$DEST/work/shared" | grep -c '^-rw-rw----')"
+check "Ja: ein Skript des Arbeitsordners bleibt für die Gruppe ausführbar" -rwxrwx--- "$(stat -c %A "$DEST/work/run.sh")"
+check "Ja: Arbeitsordner mit setgid und Gruppenrechten" 2770 "$(stat -c %a "$DEST/work/repo")"
+check "Ja: Dateien im Arbeitsordner für die Gruppe schreibbar" 1 "$(stat -c %A "$DEST/work/repo/.git/config" | grep -c '^-rw-rw----')"
+check "Ja: Besitzer des Gastes Root, die Gruppe des Arbeitsordners gesetzt" 1 "$(calls 'chown -hR 0:0 .*/guest.part')"
+check "Ja: Gruppe 5700 für den Arbeitsordner" 1 "$(calls 'chown -hR 0:5700 .*/work')"
+check "Ja: Home von claude mit der Nummer der App" 1 "$(calls "chown 10209:10209 $DEST/home/claude")"
+check "Ja: Home von codex mit der Nummer der App" 1 "$(calls "chown 10210:10210 $DEST/home/codex")"
+check "Ja: Home von claude ist 700" 700 "$(stat -c %a "$DEST/home/claude")"
+check "Ja: kein Home für die App, die fehlt" 0 "$([ -e "$DEST/home/opencode" ] && echo 1 || echo 0)"
+check "Ja: Hinweis auf die fehlende App" 1 "$(grep -c 'opencode: App nicht installiert' "$T/out.txt")"
+check "Ja: agents nennt die Apps" "claude 10209 codex 10210" "$(tr '\n' ' ' < "$DEST/agents" | sed 's/ $//')"
+check "Ja: proot kopiert" proot "$(cat "$DEST/bin/proot")"
+check "Ja: Loader kopiert" loader "$(cat "$DEST/bin/loader")"
+check "Ja: Bibliothek mit ihrem Link kopiert als Datei" talloc "$(cat "$DEST/bin/libtalloc.so.2")"
+check "Ja: Bibliothek der Gemeinschaftsspeicher kopiert" shmem "$(cat "$DEST/bin/libandroid-shmem.so")"
+check "Ja: der Ordner der Trennung ist 711" 711 "$(stat -c %a "$DEST")"
+check "Ja: keine Reste" 0 "$(find "$DEST" -maxdepth 1 \( -name '*.part' -o -name '*.new' -o -name '.l2s-list' \) | wc -l)"
+check "Ja: der alte Gast ist unberührt (Hardlink-Nachbildung noch da)" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -d "$OLD/root/work/repo" ] && echo 1 || echo 0)"
+check "Ja: die Sperre ist wieder weg" 0 "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo 1 || echo 0)"
+check "Ja: Audit-Zeile" 1 "$(grep -c "SEPARATION-SETUP	0" "$BRIDGE_DIR/audit.log")"
+
+# --- again: a third app is there, nothing is copied a second time
+printf 'changed' > "$OLD/usr/bin/git"
+export STUB_APPS="claude:10209 codex:10210 opencode:10211"
+run j
+check "Nochmal: Erfolg" 0 "$RC"
+check "Nochmal: der Gast wird nicht erneut kopiert" git "$(cat "$DEST/guest/usr/bin/git")"
+check "Nochmal: Home von opencode" 700 "$(stat -c %a "$DEST/home/opencode")"
+check "Nochmal: agents mit drei Apps" "claude 10209 codex 10210 opencode 10211" "$(tr '\n' ' ' < "$DEST/agents" | sed 's/ $//')"
+
+# --- an interrupted copy is started again, with the work folder it left
+rm -rf "$DEST/guest"; mkdir -p "$DEST/guest.part/leftover" "$DEST/work/old"
+printf 'git' > "$OLD/usr/bin/git"
+run j
+check "Abgebrochen: Erfolg" 0 "$RC"
+check "Abgebrochen: der Rest ist weg" 0 "$([ -e "$DEST/guest/leftover" ] || [ -e "$DEST/work/old" ] && echo 1 || echo 0)"
+check "Abgebrochen: der Gast ist da" git "$(cat "$DEST/guest/usr/bin/git")"
+
+# --- no app is installed: nothing is built
+rm -rf "$DEST"; export STUB_APPS=""; : > "$BRIDGE_DIR/audit.log"
+run j
+check "Keine App: Fehler" 1 "$RC"
+check "Keine App: der Grund steht in der Ausgabe" 1 "$(grep -c 'Keine App der Agenten' "$T/out.txt")"
+check "Keine App: nichts angelegt" 0 "$([ -e "$DEST/guest" ] && echo 1 || echo 0)"
+check "Keine App: Audit mit Fehlercode" 1 "$(grep -c "SEPARATION-SETUP	1" "$BRIDGE_DIR/audit.log")"
+
+# --- a link that points nowhere inside the copy of /.l2s stops the move
+export STUB_APPS="claude:10209"; rm -rf "$DEST"
+ln -s "$OLD/.l2s/.l2s.gone0001" "$OLD/usr/bin/broken-link"
+run j
+check "Kaputter Link: Fehler" 1 "$RC"
+check "Kaputter Link: kein halber Gast bleibt" 0 "$(find "$DEST" -maxdepth 1 \( -name 'guest.part' -o -name work -o -name '.l2s-*' \) | wc -l)"
+check "Kaputter Link: der Name steht in der Ausgabe" 1 "$(grep -c 'usr/bin/broken-link' "$T/out.txt")"
+check "Kaputter Link: der Gast steht nicht an seinem Platz" 0 "$([ -e "$DEST/guest" ] && echo 1 || echo 0)"
+rm -f "$OLD/usr/bin/broken-link"
+
+# --- a link whose name has a line break: its second line names a link of the old guest, which must stay what it is; the
+# link itself is a link like any other, and a file in the copy afterwards
+rm -rf "$DEST"
+evil="$OLD/usr/bin/evil
+$OLD/usr/bin/pack-link"
+mkdir -p "${evil%/*}"                    # the folder "evil<line break>" holds the path of the second line
+ln -s "$OLD/.l2s/.l2s.pack0001" "$evil"
+run j
+check "Zeilenumbruch im Namen: Erfolg" 0 "$RC"
+check "Zeilenumbruch im Namen: der alte Gast ist unberührt" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -L "$evil" ] && echo 1 || echo 0)"
+check "Zeilenumbruch im Namen: der Link ist in der Kopie eine Datei" pack-content "$(cat "${DEST}/guest${evil#"$OLD"}")"
+rm -rf "$OLD/usr/bin/evil"*
+
+# --- links in the copy that would send root out of it stop the move
+export STUB_APPS="claude:10209"
+for odd in root work .l2s; do
+    rm -rf "$DEST"
+    case $odd in
+        root) mv "$OLD/root" "$OLD/root.keep"; ln -s "$T/outside" "$OLD/root" ;;
+        work) mv "$OLD/root/work" "$OLD/root/work.keep"; ln -s "$T/outside" "$OLD/root/work" ;;
+        .l2s) mv "$OLD/.l2s" "$OLD/.l2s.keep"; ln -s "$T/outside" "$OLD/.l2s" ;;
+    esac
+    mkdir -p "$T/outside"; printf 'phone' > "$T/outside/secret"
+    run j
+    check "Link bei $odd: Fehler" 1 "$RC"
+    check "Link bei $odd: der Gast steht nicht an seinem Platz" 0 "$([ -e "$DEST/guest" ] && echo 1 || echo 0)"
+    check "Link bei $odd: die Datei draußen ist unberührt" phone "$(cat "$T/outside/secret")"
+    rm -f "$OLD/$odd" "$OLD/root/$odd"
+    case $odd in
+        root) mv "$OLD/root.keep" "$OLD/root" ;;
+        work) mv "$OLD/root/work.keep" "$OLD/root/work" ;;
+        .l2s) mv "$OLD/.l2s.keep" "$OLD/.l2s" ;;
+    esac
+done
+
+finish
