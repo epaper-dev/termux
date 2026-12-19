@@ -1,0 +1,166 @@
+# shellcheck shell=sh
+# rootbridge-agent-start.sh - gets everything ready that a session of one agent needs, before it starts under the user number
+# of the agent's app. It runs as Android root: `rootbridge agent-run` hands this text to `su -c`. Only Android's own tools
+# (toybox), never programs of Termux, apart from the one file that is copied (the PulseAudio cookie).
+#
+# stdin: the folder of the separation, the agent (claude, codex, opencode), the group number of the shared folder, the name of the
+# apps (<name>.claude, ...), the home of Termux
+# What it does (the folder of the separation is the one `rootbridge separation setup` built):
+#   home/<agent>   filled once from the template (/root of the guest: the GitHub login, SSH keys, the shell settings, and the
+#                  program, data and login of the agent's own tool; Claude's home also gets the program, settings and logins of
+#                  Codex and OpenCode, which its review hook calls), later starts leave it alone; the agent changes it, nobody
+#                  else gets in
+#   workdirs/<agent> the work folder of the agent (/root/work in its guest): nobody else gets in. The first start of Claude takes
+#                  over what the move put in work/ (the old /root/work); the other agents start with an empty one
+#   share/         the one folder all agents share (/root/share): root:group, 2770, the way to hand something to another agent
+#   tmp/<agent>    the temporary folder of proot
+#   state/<agent>  /var/lib/termux-rootbridge of the guest scripts (locks, the stamps of the updates): the one of the guest is
+#                  root's, and an update that cannot write its stamp would run at every start
+#   bridge/<agent> the folder where the agent hands in requests (androidsu): Termux owns it, the agent's number is its group
+#                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
+# It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing) and, as its last line,
+# "uid=<user number of the agent>".
+[ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
+export PATH
+umask 077
+
+die() { echo "$*" >&2; exit 1; }
+plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
+
+{ read -r top && read -r name && read -r group && read -r apps && read -r thome; } || die "Eingabe unvollständig"
+plain_path "$top" && plain_path "$thome" || die "unerwarteter Pfad"
+case $name in ''|*[!a-z]*) die "unerwarteter Name des Agenten" ;; esac
+case $group in ''|*[!0-9]*) die "unerwartete Gruppennummer" ;; esac
+case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
+
+# what separation setup built: the folder is root's, and the agent has a number
+[ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] || die "$top gehört nicht Root: rootbridge separation setup"
+[ -d "$top/guest" ] && [ -x "$top/bin/proot" ] || die "Der Gast ist nicht eingerichtet: rootbridge separation setup"
+uid=""
+while read -r n u; do
+    if [ "$n" = "$name" ]; then uid=$u; break; fi
+done < "$top/agents"
+case $uid in ''|*[!0-9]*) die "$name hat keine Benutzernummer: rootbridge agents-install, dann rootbridge separation setup" ;; esac
+# the app must still have that number: after an uninstall Android may give it to another app, and the home would be its own
+now=$(pm list packages -U "$apps.$name" </dev/null 2>/dev/null | sed -n "s/^package:$apps\.$name uid:\([0-9]*\).*/\1/p" | head -n 1)
+[ "$now" = "$uid" ] || die "Die App $apps.$name hat jetzt die Nummer ${now:-keine} (gespeichert: $uid): rootbridge separation setup"
+home="$top/home/$name"
+[ -d "$home" ] && [ ! -L "$home" ] && [ "$(stat -c %u "$home")" = "$uid" ] \
+    || die "Das Home von $name fehlt oder gehört nicht zur App: rootbridge separation setup"
+
+# a work folder that nobody has taken over yet is for root alone (a move of an earlier version left it open to the group)
+if [ -d "$top/work" ] && [ ! -L "$top/work" ]; then
+    chown -hR 0:0 "$top/work" && find "$top/work" -type f -exec chmod go-rwx {} + \
+        && find "$top/work" -type d -exec chmod u=rwx,go=,g-s {} + || die "Der alte Arbeitsordner ließ sich nicht schließen"
+fi
+
+# the home: the first start copies what the agent needs from the template, built beside it and put in place whole (no half
+# filled home). Not all of /root, only the paths of these lists: the GitHub login, the SSH keys and the shell settings are
+# shared by all agents, the program, the settings, the data and the login of a tool only go to the agent of that tool. Claude's
+# home also gets the program and the settings of the reviewers that REVIEWERS in the config of the guest names, Codex and
+# OpenCode (not their conversations, settings or logins: a provider setting or an authorization header may hold a key), which its review hook calls; Codex's login is not copied (one refresh token in two homes would let a refresh
+# in one cancel the other: `rootbridge codex-login` logs in each home on its own). Nothing else of /root comes along (the shell history, the recorded voice, the other folders of .config and
+# .local, keys and files that lie around there).
+shared=".gitconfig .git-credentials .config/git .config/gh .ssh"
+claude_tool=".claude .claude.json .local/share/claude .local/state/claude .local/bin/claude"
+codex_tool=".codex .local/bin/codex"
+opencode_tool=".opencode .config/opencode .local/share/opencode .local/state/opencode .local/share/opentui"
+codex_review=".codex/packages .codex/AGENTS.md .local/bin/codex"
+opencode_review=".opencode .local/state/opencode/model.json .local/share/opentui"
+
+# copy_path <path below /root>: from the template into the new home, if it is there. Every folder on the way must be a real
+# one (a link in the template could point out of it); the path itself is copied as it is, a link stays a link.
+copy_path() {
+    p=$tpl; q=$new; rest=${1%/*}
+    if [ "$rest" != "$1" ]; then
+        while [ -n "$rest" ]; do
+            c=${rest%%/*}
+            [ -d "$p/$c" ] && [ ! -L "$p/$c" ] || return 0
+            p=$p/$c; q=$q/$c
+            [ -d "$q" ] || mkdir "$q" || die "$q ließ sich nicht anlegen"
+            case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
+        done
+    fi
+    leaf=${1##*/}
+    if [ -e "$p/$leaf" ] || [ -L "$p/$leaf" ]; then cp -a "$p/$leaf" "$q/" || die "$1 ließ sich nicht kopieren"; fi
+}
+
+# REVIEWERS of the config of the guest (read as data; codex when it says nothing): who reviews the commits of Claude
+reviewers=codex
+conf="$top/guest/etc/termux-rootbridge.conf"
+if [ -d "$top/guest/etc" ] && [ ! -L "$top/guest/etc" ] && [ -f "$conf" ] && [ ! -L "$conf" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in REVIEWERS=*) reviewers=${line#REVIEWERS=} ;; esac
+    done < "$conf"
+fi
+case $reviewers in *[!a-z,]*) reviewers="" ;; esac
+reviewers=$(echo "$reviewers" | tr ',' ' ')
+
+if [ ! -e "$top/home/.filled-$name" ]; then
+    tpl="$top/guest/root"
+    new="$top/home/.fill-$name"
+    [ -d "$tpl" ] && [ ! -L "$tpl" ] || die "/root im Gast ist kein Ordner"
+    rm -rf "$new"
+    trap 'rm -rf "$new"' EXIT
+    mkdir "$new" && mkdir "$new/work" "$new/share" || die "Das Home von $name ließ sich nicht anlegen"
+    case $name in
+        claude)
+            paths="$shared $claude_tool"
+            case " $reviewers " in *" codex "*) paths="$paths $codex_review" ;; esac
+            case " $reviewers " in *" opencode "*) paths="$paths $opencode_review" ;; esac ;;
+        codex) paths="$shared $codex_tool" ;;
+        opencode) paths="$shared $opencode_tool" ;;
+        *) die "unbekannter Agent: $name" ;;
+    esac
+    for f in $paths; do copy_path "$f"; done
+    # the shell files are the template of the system and not the ones of /root: there a tool may keep its key in an export. The
+    # programs of a tool are found through the PATH line.
+    skel="$top/guest/etc/skel"
+    if [ -d "$top/guest/etc" ] && [ ! -L "$top/guest/etc" ] && [ -d "$skel" ] && [ ! -L "$skel" ]; then
+        for f in .bashrc .profile .bash_logout; do
+            if [ -f "$skel/$f" ] && [ ! -L "$skel/$f" ]; then cp "$skel/$f" "$new/$f" || die "$f ließ sich nicht kopieren"; fi
+        done
+    fi
+    printf '%s\n' 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"' >> "$new/.bashrc" || die ".bashrc ließ sich nicht schreiben"
+    chown -hR "$uid:$uid" "$new" && chmod 700 "$new" || die "Das Home von $name ließ sich nicht füllen"
+    # nobody has been in this home yet: it is empty (if it is not, nothing is deleted)
+    rmdir "$home" || die "Das Home von $name ist nicht leer, es wird nichts überschrieben"
+    mv "$new" "$home" || die "Das Home von $name ließ sich nicht an seinen Platz legen"
+    trap - EXIT
+    : > "$top/home/.filled-$name"
+fi
+
+# the work folder of the agent. The move left the old /root/work in work/ (root:group, with group rights): Claude takes it over,
+# built beside the place and put there whole; no other agent keeps a right to it (not the group)
+wd="$top/workdirs/$name"
+if [ ! -e "$wd" ]; then
+    new="$top/workdirs/.new-$name"
+    mkdir -p "$top/workdirs" && chown 0:0 "$top/workdirs" && chmod 711 "$top/workdirs" || die "workdirs ließ sich nicht anlegen"
+    if [ ! -e "$new" ]; then
+        if [ "$name" = claude ] && [ -d "$top/work" ] && [ ! -L "$top/work" ]; then mv "$top/work" "$new"; else mkdir "$new"; fi \
+            || die "Der Arbeitsordner von $name ließ sich nicht anlegen"
+    fi
+    chown -hR "$uid:$uid" "$new" \
+        && find "$new" -type d -exec chmod u=rwx,go=,g-s {} + && find "$new" -type f -exec chmod go-rwx {} + \
+        && mv "$new" "$wd" || die "Der Arbeitsordner von $name ließ sich nicht herrichten"
+fi
+[ -d "$wd" ] && [ ! -L "$wd" ] || die "Der Arbeitsordner von $name ist kein Ordner"
+mkdir -p "$top/share" && chown "0:$group" "$top/share" && chmod 2770 "$top/share" || die "share ließ sich nicht anlegen"
+
+# the folders of proot and of the guest scripts
+for d in tmp state; do
+    mkdir -p "$top/$d/$name" && chown 0:0 "$top/$d" && chown "$uid:$uid" "$top/$d/$name" \
+        && chmod 711 "$top/$d" && chmod 700 "$top/$d/$name" || die "$d/$name ließ sich nicht anlegen"
+done
+
+# the exchange folder: Termux (its daemon) writes the answers, the agent its requests
+tuid=$(stat -c %u "$thome") || die "$thome ließ sich nicht lesen"
+case $tuid in ''|*[!0-9]*|0) die "unerwarteter Besitzer von $thome" ;; esac
+bridge="$top/bridge/$name"
+mkdir -p "$bridge" && chown 0:0 "$top/bridge" && chmod 711 "$top/bridge" \
+    && chown "$tuid:$uid" "$bridge" && chmod 2770 "$bridge" || die "bridge/$name ließ sich nicht anlegen"
+label=$(stat -c %C "$thome/.rootbridge" 2>/dev/null)
+case $label in ''|'?'|'(null)') ;; *) chcon "$label" "$top" "$top/bridge" "$bridge" || echo "Warnung: das Etikett von $bridge ließ sich nicht setzen" >&2 ;; esac
+
+echo "reviewers=$reviewers"
+echo "uid=$uid"

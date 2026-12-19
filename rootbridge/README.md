@@ -391,7 +391,8 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `rootbridge status` | daemon, session, guest install, last audit lines |
 | `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
 | `rootbridge agents-install DIR` | the small apps (`rootbridge-agent-<name>.apk`) that give Claude Code, Codex and OpenCode a user number with network: asks, then installs them as root |
-| `rootbridge separation setup` | copies the guest to `/data/local/rootbridge`, where Android root owns it: no agent can change a program, a hook or a setting there. The work folder `/root/work` is shared by group, each agent gets a home under its own user number, proot and its libraries are copied. Asks first, needs no running session, the old guest stays as the way back (root; run again after installing more apps) |
+| `rootbridge separation setup` | copies the guest to `/data/local/rootbridge`, where Android root owns it: no agent can change a program, a hook or a setting there. The old work folder `/root/work` goes to Claude at its first start, each agent gets a home and a work folder of its own under its own user number (and all share `/root/share`), proot and its libraries are copied. Asks first, needs no running session, the old guest stays as the way back (root; run again after installing more apps) |
+| `rootbridge agent-run <agent> <command>` | internal: what a tmux window runs after `rootbridge separation setup`. Root gets the home and the exchange folder of the agent ready, then `su` starts the guest under the agent's user number (see `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
 | `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser) |
 | `rootbridge stop` | stop session and daemon |

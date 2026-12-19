@@ -1,0 +1,397 @@
+#!/usr/bin/env bash
+# Test: with the guest of the separation, a session starts under the user number of its agent: root gets the home (filled once),
+# the exchange folder and the cookie ready, then su starts proot under that number and the group of the work folder. Nothing
+# real is touched: `su` runs the script of root as a plain shell script, or (with a user number) only writes down what it was
+# asked to start; chown, chcon and the owner shown by stat are stubs (a test is not root).
+#   bash tests/test_agent_run.sh
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+. "$ROOT/tests/lib.sh"
+
+make_tmp
+DEST="$T/separation"
+CFG="$T/home/.config/termux-rootbridge"
+mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/home/.rootbridge/.lock" \
+    "$DEST/guest/root/.claude" "$DEST/guest/root/work" "$DEST/guest/usr/bin" "$DEST/work" "$DEST/bin" "$DEST/home/claude" "$DEST/home/codex"
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+printf 'claude\ncodex\n' > "$CFG/separation"
+sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" "$T/lib/termux-rootbridge/"
+printf 'proot' > "$DEST/bin/proot"; chmod +x "$DEST/bin/proot"
+printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"
+# the template (/root of the guest): data of the three tools, shared files, and things that lie around
+R="$DEST/guest/root"
+mkdir -p "$R/.codex/sessions" "$R/.local/share/opencode/storage" "$R/.local/state/opencode" "$R/.config/opencode" "$R/.config/gh" \
+    "$R/.claude/projects/p" "$R/.local/share/claude" "$R/.local/bin" "$R/.opencode/bin" "$R/.ssh" "$R/keys"
+printf 'login-of-claude' > "$R/.claude/credentials"                 # a file of the settings, no login
+printf 'claude-token' > "$R/.claude/.credentials.json"
+printf 'claude-talk' > "$R/.claude/projects/p/s.jsonl"
+printf 'claude-config' > "$R/.claude.json"
+printf 'claude-binary' > "$R/.local/share/claude/v1"
+printf 'codex-token' > "$R/.codex/auth.json"
+printf 'codex-config' > "$R/.codex/config.toml"
+printf 'codex-talk' > "$R/.codex/sessions/s1"
+mkdir -p "$R/.codex/packages/standalone/current/bin" "$R/.config/gcloud"
+printf 'codex-binary' > "$R/.codex/packages/standalone/current/bin/codex"
+ln -s /root/.codex/packages/standalone/current/bin/codex "$R/.local/bin/codex"
+ln -s /root/.local/share/claude/versions/1 "$R/.local/bin/claude"
+printf 'google-login' > "$R/.config/gcloud/application_default_credentials.json"
+printf 'opencode-token' > "$R/.local/share/opencode/auth.json"
+printf 'opencode-mcp-token' > "$R/.local/share/opencode/mcp-auth.json"
+printf 'opencode-talk' > "$R/.local/share/opencode/storage/s1"
+printf 'opencode-model' > "$R/.local/state/opencode/model.json"
+printf 'opencode-recent' > "$R/.local/state/opencode/kv.json"
+printf 'opencode-settings' > "$R/.config/opencode/opencode.json"
+printf 'opencode-binary' > "$R/.opencode/bin/opencode"
+printf 'github-login' > "$R/.config/gh/hosts.yml"
+printf 'ssh-key' > "$R/.ssh/id_ed25519"
+mkdir -p "$R/.local/share/rootbridge"; printf 'my-voice' > "$R/.local/share/rootbridge/voice.wav"
+printf 'export ANTHROPIC_API_KEY=sk-private' > "$R/.bashrc"; printf 'export TOKEN=profile-secret' > "$R/.profile"
+mkdir -p "$DEST/guest/etc/skel"; printf 'skel-bashrc\n' > "$DEST/guest/etc/skel/.bashrc"; printf 'skel-profile' > "$DEST/guest/etc/skel/.profile"
+mkdir -p "$DEST/guest/etc"; echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+printf 'history' > "$R/.bash_history"
+printf 'signing-key' > "$R/keys/k"
+mkdir -p "$DEST/work/repo/.git"; printf 'old-work' > "$DEST/work/repo/file"; printf 'cfg' > "$DEST/work/repo/.git/config"
+chmod 2770 "$DEST/work" "$DEST/work/repo"; chmod 660 "$DEST/work/repo/file"
+echo "$$" > "$T/home/.rootbridge/.lock/pid"             # a daemon that runs (this test): none is started
+
+# su: with -c the script of root (a plain shell here); with a user number only the call is written down
+cat > "$T/stubs/su" <<'STUB'
+#!/bin/bash
+if [ "$1" = -c ]; then shift; echo "su-root" >> "$STUB_LOG"; exec sh -c "$1"; fi
+echo "su-agent $*" >> "$STUB_LOG"
+[ -z "${STUB_READ_STDIN:-}" ] || echo "stdin of ${*:2:1}: $(cat)" >> "$STUB_LOG"
+STUB
+cat > "$T/stubs/chown" <<'STUB'
+#!/bin/bash
+echo "chown $*" >> "$STUB_LOG"
+STUB
+cat > "$T/stubs/chcon" <<'STUB'
+#!/bin/bash
+echo "chcon $*" >> "$STUB_LOG"
+STUB
+# stat: who owns what (root owns the folder of the separation, the apps' numbers the homes, the Termux user its home) and the
+# SELinux label of ~/.rootbridge; everything else the real stat answers
+cat > "$T/stubs/stat" <<STUB
+#!/bin/bash
+if [ "\$1" = -c ]; then
+    case "\$2 \$3" in
+        "%u $DEST") echo 0; exit 0 ;;
+        "%u $DEST/home/claude") echo 10209; exit 0 ;;
+        "%u $DEST/home/codex") echo 10210; exit 0 ;;
+        "%u $DEST/home/opencode") echo 10211; exit 0 ;;
+        "%u $T/home") echo 10256; exit 0 ;;
+        "%C $T/home/.rootbridge") echo "u:object_r:app_data_file:s0:c0,c257,c512,c768"; exit 0 ;;
+    esac
+fi
+exec "$(command -v stat)" "\$@"
+STUB
+# pm: the apps that STUB_APPS names (words "name:uid") are installed
+cat > "$T/stubs/pm" <<'STUB'
+#!/bin/bash
+for a in $STUB_APPS; do
+    [ "${*: -1}" = "dev.epaper.rootbridge.agent.${a%%:*}" ] && echo "package:${*: -1} uid:${a##*:}"
+done
+exit 0
+STUB
+# tmux: a session exists once new-session made it, unless STUB_TMUX_DIES says it ends at once
+cat > "$T/stubs/tmux" <<'STUB'
+#!/bin/bash
+echo "tmux $*" >> "$STUB_LOG"
+case "$1" in
+    new-session) [ -n "${STUB_TMUX_DIES:-}" ] || : > "$T_TMUX_SESSION" ;;
+    has-session) [ -e "$T_TMUX_SESSION" ] || exit 1 ;;
+    list-windows) exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/rootbridge" "$T/stubs/"*
+export STUB_LOG="$T/stub.log" STUB_APPS="claude:10209 codex:10210 opencode:10211" T_TMUX_SESSION="$T/tmux-session"
+: > "$STUB_LOG"
+
+# run <args...>: rootbridge <args>; RC and $T/out.txt
+run() {
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" \
+        RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 TERM="${TERM_FOR_TEST:-tmux-256color}" \
+        timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1 < /dev/null
+    RC=$?
+}
+agent_call() { grep '^su-agent' "$STUB_LOG" | tail -n 1; }
+has() { case "$1" in *"$2"*) echo 1 ;; *) echo 0 ;; esac; }
+exists() { if [ -e "$1" ] || [ -L "$1" ]; then echo ja; else echo nein; fi; }
+
+# --- the first start of claude
+run agent-run claude /usr/local/bin/rootbridge-claude
+call="$(agent_call)"
+check "Start: Erfolg" 0 "$RC"
+check "Start: su mit Benutzernummer, Gruppe des Arbeitsordners und Internet" 1 "$(has "$call" 'su-agent -g 10209 -G 3003 -G 5700 10209 -c ')"
+check "Start: umask 007 für den gemeinsamen Arbeitsordner" 1 "$(has "$call" ' -c umask 007 && LD_LIBRARY_PATH=')"
+check "Start: proot aus dem Ordner der Trennung" 1 "$(has "$call" "LD_LIBRARY_PATH=$DEST/bin PROOT_LOADER=$DEST/bin/loader PROOT_TMP_DIR=$DEST/tmp/claude $DEST/bin/proot -0 -L --kill-on-exit")"
+check "Start: der Gast der Trennung ist die Wurzel" 1 "$(has "$call" " -r $DEST/guest ")"
+check "Start: das Home des Agenten ist /root" 1 "$(has "$call" " -b $DEST/home/claude:/root ")"
+check "Start: der eigene Arbeitsordner ist /root/work" 1 "$(has "$call" " -b $DEST/workdirs/claude:/root/work ")"
+check "Start: /dev/fd und stdin/stdout/stderr wie bei proot-distro (Prozess-Ersetzung in Bash)" 4 \
+    "$(printf '%s' "$call" | grep -o -e '-b /proc/self/fd:/dev/fd' -e '-b /proc/self/fd/0:/dev/stdin' -e '-b /proc/self/fd/1:/dev/stdout' -e '-b /proc/self/fd/2:/dev/stderr' | wc -l)"
+check "Start: der gemeinsame Ordner ist /root/share" 1 "$(has "$call" " -b $DEST/share:/root/share ")"
+check "Arbeitsordner: Claude übernimmt den alten, mit Inhalt" "old-work cfg" "$(cat "$DEST/workdirs/claude/repo/file") $(cat "$DEST/workdirs/claude/repo/.git/config")"
+check "Arbeitsordner: der alte Ort ist leer geräumt (work/ ist weg)" nein "$(exists "$DEST/work")"
+check "Arbeitsordner: dem Agenten übereignet" 1 "$(grep -c "^chown -hR 10209:10209 $DEST/workdirs/.new-claude" "$STUB_LOG")"
+check "Arbeitsordner: für niemanden sonst zugänglich (Ordner 700, Dateien ohne Gruppenrechte)" "700 700 -rw-------" \
+    "$(stat -c %a "$DEST/workdirs/claude") $(stat -c %a "$DEST/workdirs/claude/repo") $(stat -c %A "$DEST/workdirs/claude/repo/file")"
+check "Arbeitsordner: keine Reste" 0 "$(find "$DEST/workdirs" -maxdepth 1 -name '.new-*' | wc -l)"
+check "Gemeinsamer Ordner: 2770, Gruppe 5700" "2770 1" "$(stat -c %a "$DEST/share") $(grep -c "^chown 0:5700 $DEST/share$" "$STUB_LOG")"
+check "Start: der Austausch-Ordner liegt, wo der Gast die Brücke sucht" 1 "$(has "$call" " -b $DEST/bridge/claude:$T/home/.rootbridge ")"
+check "Start: der Zustand der Gast-Skripte liegt im Ordner des Agenten" 1 "$(has "$call" " -b $DEST/state/claude:/var/lib/termux-rootbridge ")"
+check "Zustand: dem Agenten übereignet, nur er kommt hinein" "1 700" "$(grep -c "^chown 10209:10209 $DEST/state/claude" "$STUB_LOG") $(stat -c %a "$DEST/state/claude")"
+check "Start: kein Cookie, kein Ton (der Schalter zum Vorlesen liegt in Termux)" 0 "$(has "$call" 'pulse')"
+check "Start: kein /sdcard (die Nummer der App hat kein Recht darauf)" 0 "$(has "$call" 'sdcard')"
+check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
+check "Start: kein Zugriff auf die Dateien von Termux (nur die gebundenen Ordner)" 0 "$(has "$call" " -b $T/home ")"
+check "Home: beim ersten Start aus der Vorlage gefüllt" login-of-claude "$(cat "$DEST/home/claude/.claude/credentials")"
+check "Home: dem Agenten übereignet" 1 "$(grep -c "^chown -hR 10209:10209 $DEST/home/.fill-claude" "$STUB_LOG")"
+check "Home: /root/work ist als Einhängepunkt da" ja "$(exists "$DEST/home/claude/work")"
+check "Home: ... und leer" 0 "$(find "$DEST/home/claude/work" -mindepth 1 | wc -l)"
+check "Home: 700" 700 "$(stat -c %a "$DEST/home/claude")"
+check "Home: die Vorlage im Gast bleibt" login-of-claude "$(cat "$DEST/guest/root/.claude/credentials")"
+check "Home: das Home von codex bleibt leer (nicht sein Start)" 0 "$(find "$DEST/home/codex" -mindepth 1 | wc -l)"
+check "Home: keine Reste" 0 "$(find "$DEST/home" -maxdepth 1 -name '.fill-*' | wc -l)"
+check "Austausch: Ordner von Termux mit der Gruppe des Agenten, 2770" "2770" "$(stat -c %a "$DEST/bridge/claude")"
+check "Austausch: Besitzer Termux, Gruppe der Agent" 1 "$(grep -c "^chown 10256:10209 $DEST/bridge/claude" "$STUB_LOG")"
+check "Austausch: das Etikett von Termux liegt auf dem Ordner der Trennung und dem Austausch-Ordner" 1 \
+    "$(grep -c "^chcon u:object_r:app_data_file:s0:c0,c257,c512,c768 $DEST $DEST/bridge $DEST/bridge/claude" "$STUB_LOG")"
+check "Home claude: die eigenen Daten und Anmeldungen" "login-of-claude claude-token claude-talk claude-config claude-binary" \
+    "$(cd "$DEST/home/claude" && for f in .claude/credentials .claude/.credentials.json .claude/projects/p/s.jsonl .claude.json .local/share/claude/v1; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+check "Home claude: Einstellungen und Anmeldungen der Prüfer (sein Hook ruft Codex und OpenCode)" \
+    "codex-binary opencode-model opencode-binary" \
+    "$(cd "$DEST/home/claude" && for f in .codex/packages/standalone/current/bin/codex .local/state/opencode/model.json .opencode/bin/opencode; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+check "Home claude: die Programme sind verlinkt" "/root/.local/share/claude/versions/1 /root/.codex/packages/standalone/current/bin/codex" \
+    "$(readlink "$DEST/home/claude/.local/bin/claude") $(readlink "$DEST/home/claude/.local/bin/codex")"
+check "Home claude: nicht die Logins der Prüfer (ein erneuerter Schlüssel in einem Home würde den anderen ungültig machen) und nicht ihre Gespräche" "nein nein nein nein nein nein" \
+    "$(exists "$DEST/home/claude/.local/share/opencode/auth.json") $(exists "$DEST/home/claude/.local/share/opencode/mcp-auth.json") $(exists "$DEST/home/claude/.codex/auth.json") $(exists "$DEST/home/claude/.codex/sessions") $(exists "$DEST/home/claude/.local/share/opencode/storage") $(exists "$DEST/home/claude/.local/state/opencode/kv.json")"
+check "Home: GitHub-Login und SSH-Schlüssel für alle" "github-login ssh-key" \
+    "$(cd "$DEST/home/claude" && for f in .config/gh/hosts.yml .ssh/id_ed25519; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+check "Home: die Shell-Dateien sind die Vorlage des Systems mit der PATH-Zeile, nicht die aus /root (dort kann ein Schlüssel stehen)" "skel-bashrc skel-profile 1 nein" \
+    "$(cd "$DEST/home/claude" && printf '%s %s %s %s' "$(head -n 1 .bashrc)" "$(cat .profile)" "$(grep -c '^export PATH=.*\.opencode/bin' .bashrc)" "$(grep -rl 'sk-private\|profile-secret' "$DEST/home" 2>/dev/null | head -n 1 | grep -q . && echo ja || echo nein)")"
+check "Home claude: nicht die Einstellungen von OpenCode und Codex (ein Anbieter oder Header kann einen Schlüssel darin haben)" "nein nein" "$(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.codex/config.toml")"
+check "Home: was sonst in /root herumliegt, kommt nicht mit" "nein nein nein nein" "$(exists "$DEST/home/claude/.bash_history") $(exists "$DEST/home/claude/keys") $(exists "$DEST/home/claude/.local/share/rootbridge") $(exists "$DEST/home/claude/.config/gcloud")"
+check "Ordner von proot: dem Agenten" 1 "$(grep -c "^chown 10209:10209 $DEST/tmp/claude" "$STUB_LOG")"
+
+# --- the second start keeps what the agent changed in its home
+printf 'changed' > "$DEST/home/claude/.claude/credentials"
+run agent-run claude /usr/local/bin/rootbridge-claude
+check "Zweiter Start: Erfolg" 0 "$RC"
+check "Zweiter Start: das Home bleibt, wie der Agent es hat" changed "$(cat "$DEST/home/claude/.claude/credentials")"
+
+# --- an old work folder that a move of an earlier version left open to the group: the next start closes it (codex starts here)
+mkdir -p "$DEST/work/open"; printf 'x' > "$DEST/work/open/f"; chmod 2770 "$DEST/work/open"; chmod 660 "$DEST/work/open/f"
+# --- codex has its own number and its own home
+run agent-run codex /usr/local/bin/rootbridge-codex
+check "Alter Arbeitsordner, der der Gruppe offen war: geschlossen" "700 -rw-------" "$(stat -c %a "$DEST/work/open") $(stat -c %A "$DEST/work/open/f")"
+rm -rf "$DEST/work"
+call="$(agent_call)"
+check "Codex: eigene Nummer" 1 "$(has "$call" 'su-agent -g 10210 -G 3003 -G 5700 10210 -c ')"
+check "Codex: eigener, leerer Arbeitsordner" "1 0" "$(has "$call" " -b $DEST/workdirs/codex:/root/work ") $(find "$DEST/workdirs/codex" -mindepth 1 | wc -l)"
+check "Codex: eigenes Home" 1 "$(has "$call" " -b $DEST/home/codex:/root ")"
+check "Codex: eigener Austausch-Ordner" 1 "$(has "$call" " -b $DEST/bridge/codex:")"
+check "Codex: die eigenen Daten, mit Anmeldung" "codex-token codex-config codex-talk" \
+    "$(cd "$DEST/home/codex" && for f in .codex/auth.json .codex/config.toml .codex/sessions/s1; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+check "Codex: nichts von Claude und OpenCode" "nein nein nein nein nein nein" \
+    "$(exists "$DEST/home/codex/.claude") $(exists "$DEST/home/codex/.claude.json") $(exists "$DEST/home/codex/.local/share/claude") $(exists "$DEST/home/codex/.config/opencode") $(exists "$DEST/home/codex/.local/share/opencode") $(exists "$DEST/home/codex/.opencode")"
+check "Codex: sein Programm ist verlinkt, das von Claude nicht da" "/root/.codex/packages/standalone/current/bin/codex nein nein" \
+    "$(readlink "$DEST/home/codex/.local/bin/codex") $(exists "$DEST/home/codex/.local/bin/claude") $(exists "$DEST/home/codex/.config/gcloud")"
+check "Codex: GitHub-Login und SSH-Schlüssel sind da" "github-login ssh-key" "$(cat "$DEST/home/codex/.config/gh/hosts.yml") $(cat "$DEST/home/codex/.ssh/id_ed25519")"
+
+# --- OpenCode, once its app is there: its own login, nothing of Claude and Codex. In the template .local/state is a link out of
+# it (the guest was root's to play with): nothing is copied through it, and nothing is touched on the other side
+mkdir -p "$T/outside/claude"; printf 'phone' > "$T/outside/claude/x"; printf 'phone' > "$T/outside/opencode"
+mv "$R/.local/state" "$T/state-moved"; ln -s "$T/outside" "$R/.local/state"
+mkdir "$DEST/home/opencode"; printf 'claude 10209\ncodex 10210\nopencode 10211\n' > "$DEST/agents"; printf 'claude\ncodex\nopencode\n' > "$CFG/separation"
+run agent-run opencode /usr/local/bin/rootbridge-opencode
+check "OpenCode: eigene Nummer" 1 "$(has "$(agent_call)" 'su-agent -g 10211 -G 3003 -G 5700 10211 -c ')"
+check "OpenCode: die eigenen Daten, mit Anmeldung" "opencode-token opencode-talk opencode-settings" \
+    "$(cd "$DEST/home/opencode" && for f in .local/share/opencode/auth.json .local/share/opencode/storage/s1 .config/opencode/opencode.json; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+check "OpenCode: nichts durch den Link im Vorlagen-Ordner kopiert, die andere Seite unberührt" "nein phone phone" \
+    "$(exists "$DEST/home/opencode/.local/state") $(cat "$T/outside/claude/x") $(cat "$T/outside/opencode")"
+check "OpenCode: nichts von Claude und Codex" "nein nein nein" \
+    "$(exists "$DEST/home/opencode/.claude") $(exists "$DEST/home/opencode/.codex") $(exists "$DEST/home/opencode/.local/share/claude")"
+rm -rf "$DEST/home/opencode" "$DEST/home/.filled-opencode" "$DEST/bridge/opencode" "$DEST/tmp/opencode" "$DEST/workdirs/opencode" "$DEST/state/opencode"
+rm "$R/.local/state"; mv "$T/state-moved" "$R/.local/state"
+printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"; printf 'claude\ncodex\n' > "$CFG/separation"
+
+# --- REVIEWERS of the config of the guest decides what Claude's home gets of the reviewers
+newhome() { rm -rf "$DEST/home/claude" "$DEST/home/.filled-claude"; mkdir "$DEST/home/claude"; run agent-run claude /bin/true; }
+echo 'REVIEWERS=codex' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
+check "REVIEWERS=codex: nichts von OpenCode in Claudes Home, Codex ist da" "0 nein nein nein ja" \
+    "$RC $(exists "$DEST/home/claude/.local/share/opencode") $(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.opencode") $(exists "$DEST/home/claude/.codex/packages")"
+echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
+check "REVIEWERS=opencode: nichts von Codex in Claudes Home, OpenCode ist da" "0 nein ja" \
+    "$RC $(exists "$DEST/home/claude/.codex") $(exists "$DEST/home/claude/.opencode")"
+echo 'FOO=bar' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
+check "Ohne REVIEWERS: Codex" "0 ja nein" "$RC $(exists "$DEST/home/claude/.codex/packages") $(exists "$DEST/home/claude/.config/opencode")"
+echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+
+# --- the arguments of the command: quoted, and a strange TERM is not handed on
+: > "$STUB_LOG"
+TERM_FOR_TEST='x;rm -rf /' run agent-run claude bash -lc 'echo "$1"' _ 'a b;c'
+call="$(agent_call)"
+check "Argumente: mit Leerzeichen und Semikolon maskiert" 1 "$(has "$call" "bash -lc echo\\ \\\"\\\$1\\\" _ a\\ b\\;c")"
+check "TERM: ein seltsamer Wert wird durch xterm-256color ersetzt" 1 "$(has "$call" 'TERM=xterm-256color ')"
+check "TERM: das Seltsame kommt nicht in den Befehl" 0 "$(has "$call" 'rm -rf')"
+
+# --- no agent, no start
+: > "$STUB_LOG"
+run agent-run opencode /usr/local/bin/rootbridge-opencode
+check "Agent ohne App: Fehler" 1 "$RC"
+check "Agent ohne App: der Grund steht in der Ausgabe" 1 "$(grep -c 'agents-install' "$T/out.txt")"
+check "Agent ohne App: su nicht aufgerufen" 0 "$(grep -c '^su' "$STUB_LOG")"
+run agent-run 'claude/../x' /bin/true
+check "Seltsamer Name des Agenten: Fehler" 1 "$RC"
+check "Seltsamer Name des Agenten: su nicht aufgerufen" 0 "$(grep -c '^su' "$STUB_LOG")"
+mv "$CFG/separation" "$CFG/separation.off"
+run agent-run claude /bin/true
+check "Ohne die Liste der Agenten: Fehler" 1 "$RC"
+check "Ohne die Liste der Agenten: su nicht aufgerufen" 0 "$(grep -c '^su' "$STUB_LOG")"
+mv "$CFG/separation.off" "$CFG/separation"
+
+# --- what root checks: the folder must be root's, the home must belong to the app
+mv "$DEST/agents" "$DEST/agents.off"; printf 'claude 10209\n' > "$DEST/agents"
+run agent-run codex /bin/true
+check "Keine Nummer in agents: Fehler" 1 "$RC"
+check "Keine Nummer in agents: der Grund steht in der Ausgabe" 1 "$(grep -c 'codex hat keine Benutzernummer' "$T/out.txt")"
+mv -f "$DEST/agents.off" "$DEST/agents"
+rm -rf "$DEST/home/codex"; ln -s "$T" "$DEST/home/codex"
+: > "$STUB_LOG"
+run agent-run codex /bin/true
+check "Home ist ein Link: Fehler" 1 "$RC"
+check "Home ist ein Link: su nicht für den Agenten aufgerufen" 0 "$(grep -c '^su-agent' "$STUB_LOG")"
+rm -f "$DEST/home/codex"; mkdir "$DEST/home/codex"
+
+# --- a home that is not empty is never overwritten before its first fill
+rm -f "$DEST/home/.filled-codex"; printf 'mine' > "$DEST/home/codex/note"
+run agent-run codex /bin/true
+check "Home nicht leer vor dem ersten Füllen: Fehler" 1 "$RC"
+check "Home nicht leer: nichts überschrieben" mine "$(cat "$DEST/home/codex/note")"
+check "Home nicht leer: kein Rest" 0 "$(find "$DEST/home" -maxdepth 1 -name '.fill-*' | wc -l)"
+rm -f "$DEST/home/codex/note"
+
+# --- the sessions: rootbridge start puts the command of agent-run in tmux; apt does not start; a shell starts as an agent
+: > "$STUB_LOG"; rm -f "$T_TMUX_SESSION"
+run start --no-attach claude
+check "start: Erfolg" 0 "$RC"
+check "start: tmux startet agent-run für claude" 1 "$(grep -c "^tmux new-session -d -s ubuntu -n claude .*rootbridge agent-run claude /usr/local/bin/rootbridge-claude" "$STUB_LOG")"
+check "start: kein Paket-Update im Gast der Trennung" 0 "$(grep -c 'ubuntu-apt' "$STUB_LOG")"
+check "start: kein proot-distro" 0 "$(grep -c 'proot-distro' "$STUB_LOG")"
+run start --no-attach opencode
+check "start ohne App: Fehler" 1 "$RC"
+check "start ohne App: der Grund steht in der Ausgabe" 1 "$(grep -c 'agents-install' "$T/out.txt")"
+: > "$STUB_LOG"
+run shell
+check "shell: Erfolg" 0 "$RC"
+check "shell: als claude" 1 "$(has "$(agent_call)" 'su-agent -g 10209 -G 3003 -G 5700 10209 -c ')"
+check "shell: mit der Shell des Gastes" 1 "$(has "$(agent_call)" ' /bin/bash -l')"
+printf 'codex\n' > "$CFG/separation"
+: > "$STUB_LOG"
+run shell
+check "shell: ohne App für das Standardprogramm als der erste Agent" 1 "$(has "$(agent_call)" 'su-agent -g 10210 -G 3003 -G 5700 10210 -c ')"
+printf 'claude\ncodex\n' > "$CFG/separation"
+
+# --- codex-login: in the home of Codex, and again in the home of Claude (its review hook calls Codex from there)
+: > "$STUB_LOG"
+run codex-login --device-auth
+check "codex-login: Erfolg" 0 "$RC"
+check "codex-login: zuerst als codex, dann als claude" "10210 10209" "$(grep '^su-agent' "$STUB_LOG" | sed 's/^su-agent -g \([0-9]*\) .*/\1/' | tr '\n' ' ' | sed 's/ $//')"
+check "codex-login: beide mit dem Befehl codex login" 2 "$(grep -c 'codex\\ login' "$STUB_LOG")"
+check "codex-login: der Hinweis auf das Home von Claude" 1 "$(grep -c 'Prüfung der Commits' "$T/out.txt")"
+: > "$STUB_LOG"
+printf 'sk-secret-key\n' | env STUB_READ_STDIN=1 HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" \
+    RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 timeout 60 bash "$T/bin/rootbridge" codex-login --with-api-key > "$T/out.txt" 2>&1
+check "codex-login --with-api-key: beide Anmeldungen bekommen den Schlüssel" "stdin of 10210: sk-secret-key stdin of 10209: sk-secret-key" \
+    "$(grep '^stdin of' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+check "codex-login --with-api-key: der Schlüssel steht in keinem Befehl" 0 "$(grep -c '^su-agent.*sk-secret-key' "$STUB_LOG")"
+: > "$STUB_LOG"
+run login some-server
+check "login: als claude" 1 "$(grep -c '^su-agent -g 10209 ' "$STUB_LOG")"
+
+# --- REVIEWERS=opencode: Codex does not review, so Claude's home gets no Codex login, and no key
+echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+: > "$STUB_LOG"
+printf 'sk-secret-key\n' | env STUB_READ_STDIN=1 HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" \
+    RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 timeout 60 bash "$T/bin/rootbridge" codex-login --with-api-key > "$T/out.txt" 2>&1
+check "REVIEWERS=opencode: codex-login nur für Codex" "stdin of 10210: sk-secret-key" "$(grep '^stdin of' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+check "REVIEWERS=opencode: der Hinweis, dass in Claude kein Login nötig ist" 1 "$(grep -c 'kein Login nötig' "$T/out.txt")"
+echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+
+# --- only Claude's app and REVIEWERS=opencode: no home needs a Codex login, and that is said, not reported as done
+echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; printf 'claude\n' > "$CFG/separation"
+run codex-login
+check "Nur Claude und REVIEWERS=opencode: codex-login meldet, dass nichts zu tun war" "1 1" "$RC $(grep -c 'Kein Home braucht ein Codex-Login' "$T/out.txt")"
+echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; printf 'claude\ncodex\n' > "$CFG/separation"
+
+# --- only Claude's app: codex-login logs in Claude's home alone (the review hook calls Codex from there)
+printf 'claude\n' > "$CFG/separation"
+: > "$STUB_LOG"
+run codex-login
+check "codex-login nur mit Claudes App: Erfolg" 0 "$RC"
+check "codex-login nur mit Claudes App: nur als claude" "10209" "$(grep '^su-agent' "$STUB_LOG" | sed 's/^su-agent -g \([0-9]*\) .*/\1/' | tr '\n' ' ' | sed 's/ $//')"
+printf 'opencode\n' > "$CFG/separation"
+run codex-login
+check "codex-login ohne App für Codex und Claude: Fehler" 1 "$RC"
+printf 'claude\ncodex\n' > "$CFG/separation"
+
+# --- another work folder than /root/work: no start, no move
+printf 'DISTRO=debian\nVOICE=on\nWORKDIR=/root/src\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+: > "$STUB_LOG"
+run agent-run claude /bin/true
+check "Anderer Arbeitsordner: kein Start" "1 0" "$RC $(grep -c '^su' "$STUB_LOG")"
+run separation setup
+check "Anderer Arbeitsordner: kein Umzug" "1 1" "$RC $(grep -c 'kennt nur /root/work' "$T/out.txt")"
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+
+# --- the session ends at once (su or proot failed): start says so
+: > "$STUB_LOG"; rm -f "$T_TMUX_SESSION"
+STUB_TMUX_DIES=1 run start --no-attach claude
+check "Sitzung endet sofort: start meldet den Fehler" "1 1" "$RC $(grep -c 'endete sofort' "$T/out.txt")"
+rm -f "$T_TMUX_SESSION"
+
+# --- the app has another number than the one stored (Android gave it away): no start
+STUB_APPS="claude:10300 codex:10210" run agent-run claude /bin/true
+check "App hat eine andere Nummer: Fehler" "1 1" "$RC $(grep -c 'hat jetzt die Nummer 10300' "$T/out.txt")"
+check "App hat eine andere Nummer: kein su für den Agenten" 0 "$(grep -c '^su-agent' "$STUB_LOG")"
+STUB_APPS="codex:10210" run agent-run claude /bin/true
+check "App ist weg: Fehler" "1 1" "$RC $(grep -c 'hat jetzt die Nummer keine' "$T/out.txt")"
+
+# --- the preparation fails: rootbridge start says so and makes no window
+cp "$DEST/agents" "$DEST/agents.keep"; printf 'codex 10210\n' > "$DEST/agents"
+: > "$STUB_LOG"
+run start --no-attach claude
+check "Vorbereitung scheitert: start meldet den Fehler" "1 1" "$RC $(grep -c 'keine Benutzernummer' "$T/out.txt")"
+check "Vorbereitung scheitert: kein Fenster angelegt" 0 "$(grep -c '^tmux new-' "$STUB_LOG")"
+mv -f "$DEST/agents.keep" "$DEST/agents"
+
+# --- backup and restore do not know the homes of the agents: they refuse
+for c in backup restore guard-off guard-on review-off review-on codex-off codex-on theme; do
+    run "$c"
+    check "$c im getrennten Gast: Fehler" 1 "$RC"
+    check "$c im getrennten Gast: der Grund steht in der Ausgabe" 1 "$(grep -c 'kennt das getrennte Gast-System noch nicht' "$T/out.txt")"
+done
+
+# --- setup writes the list of the agents
+rm -f "$CFG/separation"
+mkdir -p "$T/prefix/bin" "$T/prefix/lib" "$T/prefix/libexec/proot" "$T/prefix/var/lib/proot-distro/containers/debian/rootfs/root" "$T/proc"
+cat > "$T/stubs/su-setup" <<'STUB'
+#!/bin/bash
+cat > /dev/null
+echo "claude: Benutzernummer 10209, Home /x/home/claude"
+echo "opencode: App nicht installiert (rootbridge agents-install), übersprungen"
+echo "codex: Benutzernummer 10210, Home /x/home/codex"
+echo "Fertig: /x"
+STUB
+chmod +x "$T/stubs/su-setup"
+printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su-setup" BRIDGE_DIR="$T/home/.rootbridge" \
+    RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
+check "Umzug: Erfolg" 0 "$?"
+check "Umzug: die Liste nennt die Agenten mit Nummer" "claude codex" "$(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//')"
+
+finish

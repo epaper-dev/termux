@@ -541,6 +541,11 @@ find_guest_root() {
     return 1
 }
 
+# The agents of the separation (rootbridge separation setup) run in a copy of the guest, which this installer does not set up
+# yet: whatever it changed in the guest (the settings, the tools, another distribution) would not reach them.
+if [ "$DO_GUEST" = 1 ] && [ -s "$(dirname "$CFG")/separation" ]; then
+    die "Die Agenten laufen getrennt (rootbridge separation setup): der Installer richtet den Gast der Trennung noch nicht ein. Nur Termux: bash install.sh --no-guest"
+fi
 # The guest: an option wins, else the config, else asked once on a terminal when there is no guest yet (Ubuntu or Debian).
 # Another one than the installed guest is a switch: the old one stays; its settings and logins can come along (a backup of
 # it, restored into the new one, which asks what of it) and so can the work folder. DISTRO is stored once the guest is there.
@@ -904,6 +909,8 @@ put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-rootbackup.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-separation.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/backup.list"   "$PREFIX/lib/termux-rootbridge/backup.list" 644 || true
 chmod 644 "$PREFIX/lib/termux-rootbridge/rootbridge-lib.sh" "$PREFIX/lib/termux-rootbridge/keyreader.py"
 # A running daemon keeps its old code in memory (an old one wants tickets that nothing issues any more): stop it. The new
