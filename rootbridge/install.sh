@@ -917,6 +917,8 @@ put_data "$REPO/termux/lib/rootbridge-guest-update.sh" "$PREFIX/lib/termux-rootb
     || [ $? = 1 ] || die "rootbridge-guest-update.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/guest-sync.list" "$PREFIX/lib/termux-rootbridge/guest-sync.list" 644 \
     || [ $? = 1 ] || die "guest-sync.list ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-theme-edit.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-theme-edit.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-theme-edit.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-protect.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-protect.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-protect-check.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect-check.sh" 644 \

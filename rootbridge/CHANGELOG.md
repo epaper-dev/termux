@@ -33,6 +33,15 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
+* **`rootbridge theme` and `rootbridge status` know the separated guest** (sixth piece of the user separation, third part). The theme
+  file `epaper.json` is in the home of Claude, which only its number can enter: `rootbridge theme light|dark` now runs
+  `rootbridge-theme-edit.sh` in the guest under that number (as the command itself, handed over as base64, like the protection check;
+  root is not involved and touches nothing that an agent controls), and restarts Claude Code as before with `THEME_RESTART=on`. The same
+  script changes the file of the old guest when the agents are not separated. `rootbridge status` names the separation, its agents and the
+  copy, and calls the guest of proot-distro the old guest, the source of `rootbridge update`; the details of the copy are `rootbridge
+  protect status` and `protect check`. `backup`, `restore`, `guard-off|on`, `review-off|on` and `codex-off|on` still refuse while the
+  agents are separated (they would change the old guest only). Tests: `tests/test_agent_run.sh`, `tests/test_theme_follow.sh`.
+
 ### Changed
 * **AutoMode and Brewmod instead of effort-router.** `--mods` / `--no-mods` (asked once with Claude Code, default yes, stored
   as `MODS`) declares the plugins AutoMode (github.com/mralexivy/AutoMode) and Brewmod (`brewmod-plan-effort` of
