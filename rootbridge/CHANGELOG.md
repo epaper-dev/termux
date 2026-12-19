@@ -58,6 +58,14 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **`rootbridge separation setup` moves the guest to where the agents will run under their own user numbers** (second piece of the
+  user separation; the agents still run in the old guest). The command asks, then copies the guest to `/data/local/rootbridge`
+  as Android root: root owns everything there, so no agent can change a program, a hook or a setting; the hard links of proot
+  become files; `/root/work` moves out into a work folder that the group 5700 shares (2770); each installed agent app gets a
+  home that only its user number enters; proot, its loader and its libraries are copied (the prefix of Termux is closed to
+  other user numbers). It refuses while a session runs (a copy of a guest in use is half written) and when less than 3 GB
+  would stay free. The old guest stays as the way back. Run again, it copies nothing a second time and adds the homes of
+  apps installed since. Test: `tests/test_separation.sh`.
 * **`rootbridge agents-install DIR` installs the apps of the agents** (first piece of the user separation; nothing uses them yet).
   On Android a process gets network only if its user number belongs to an installed app with the INTERNET permission, so
   Claude Code, Codex and OpenCode each get a small app that holds nothing else (`rootbridge-agent-<name>.apk`, built by
