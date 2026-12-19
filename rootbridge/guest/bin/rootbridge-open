@@ -35,8 +35,9 @@ alive="$BRIDGE_DIR/.alive"
 if [ -d "$BRIDGE_DIR" ] && [ -e "$alive" ] \
         && [ $(( $(date +%s) - $(stat -c %Y "$alive" 2>/dev/null || echo 0) )) -lt 10 ]; then
     id="$$_$(date +%s%N)"
-    if [ "$copy_only" = 1 ]; then printf 'COPY %s\n' "$url"; else printf '%s\n' "$url"; fi \
-        > "$BRIDGE_DIR/open-$id.url"
+    # readable for Termux (the guest of an agent has umask 007; the daemon is another user number), see androidsu
+    ( umask 022; if [ "$copy_only" = 1 ]; then printf 'COPY %s\n' "$url"; else printf '%s\n' "$url"; fi \
+        > "$BRIDGE_DIR/open-$id.url" )
     res="$BRIDGE_DIR/open-res-$id"
     tenths=0      # tenths of a second waited: every round sleeps 0.3 s
     until [ -e "$res" ]; do

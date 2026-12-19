@@ -3,7 +3,7 @@
 
 The daemon in Termux decides about every Android-root request (androidsu) itself, in an Android dialog. When it
 refuses one it leaves a note for the agent that asked: events/<agent pid>-<ns> in the bridge directory (line 1 the
-decision, line 2 the command). This hook hands the notes of its own agent to that agent as additionalContext, so the
+decision, line 2 the command; for an agent under its own user number: event-any-<ns> in its bridge directory). This hook hands the notes of its own agent to that agent as additionalContext, so the
 agent learns that the user said no and does not try to get around it.
 
 The notes are only informative: a forged one can mislead the agent, but it gives it no rights (the daemon alone
@@ -63,7 +63,12 @@ def agent_pid():
 def take_notes(directory, pid):
     """The messages for the notes of this agent; the notes are removed."""
     messages = []
-    for path in sorted(glob.glob(os.path.join(directory, "events", "%d-*" % pid))):
+    # events/<agent pid>-*: the daemon saw the process. event-any-*: the agent runs under its own user number (rootbridge separation),
+    # Termux does not see its processes, and its bridge directory is its own: every note there is for it
+    notes = glob.glob(os.path.join(directory, "event-any-*"))
+    if pid:
+        notes += glob.glob(os.path.join(directory, "events", "%d-*" % pid))
+    for path in sorted(notes):
         if ".tmp." in path:
             continue
         try:
@@ -86,7 +91,7 @@ def main():
         if event not in EVENTS:
             return 0
         pid = agent_pid()
-        messages = take_notes(bridge_dir(), pid) if pid else []
+        messages = take_notes(bridge_dir(), pid)
         if messages:
             out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(messages)}}
             sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")

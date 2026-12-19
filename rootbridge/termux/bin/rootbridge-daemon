@@ -29,8 +29,23 @@ done
 rb_load_config
 mkdir -p "$BRIDGE_DIR/events"
 chmod 700 "$BRIDGE_DIR" "$BRIDGE_DIR/events" 2>/dev/null
+# where a request of an agent of the separation waits while it is read: a folder of Termux that no guest sees (made by
+# rootbridge-agent-start.sh next to the exchange folders, so a move into it is a rename and never copies what an agent made)
+STAGE="$RB_STAGE_DIR"
+# exchange_ready: the stage is there and is ours; without it the exchange folders are left alone
+exchange_ready() { [ -d "$STAGE" ] && [ ! -L "$STAGE" ] && [ -O "$STAGE" ]; }
 
-write_res() { rb_write_atomic "$BRIDGE_DIR/res-$1.txt" "$2" "$3"; }
+# RB_XDIR: the exchange folder of the agent whose request is handled; empty for the bridge directory itself (one guest, one user)
+RB_XDIR=""
+# put_answer <name> <line 1> <rest>: an answer file for the guest
+put_answer() {
+    if [ -n "$RB_XDIR" ]; then
+        printf '%s\n%s\n' "$2" "$3" | rb_exchange_put "$RB_XDIR" "$1"
+    else
+        rb_write_atomic "$BRIDGE_DIR/$1" "$2" "$3"
+    fi
+}
+write_res() { put_answer "res-$1.txt" "$2" "$3"; }
 
 # --- root requests -----------------------------------------------------------
 MAX_ASK_CHARS=4000      # what the dialog shows must be the whole command: a longer one is refused
@@ -42,14 +57,30 @@ refuse() {
     rb_event "$RB_AGENT_PID" "$2" "$4"
 }
 
+# handle_request <id> [<exchange folder> <agent>]: a request of the bridge directory, or one that an agent of the separation
+# left in its exchange folder (it is first moved out of there, and read only if it is an ordinary file)
 handle_request() {
-    local id="$1" req work cmd mtime age out code plan saved confirmed
+    local id="$1" req work cmd mtime age out code plan saved confirmed agent="${3:-}"
     local -a su_args
-    req="$BRIDGE_DIR/req-$id.txt"
-    work="$req.work"
-    mv "$req" "$work" 2>/dev/null || return 0          # someone else owns it
-    cmd="$(cat "$work" 2>/dev/null)"
+    RB_XDIR="${2:-}"
     RB_AGENT=""; RB_AGENT_PID=""
+    if [ -n "$RB_XDIR" ]; then
+        umask 077
+        req="$RB_XDIR/req-$id.txt"
+        work="$STAGE/$agent-req-$id-$BASHPID.work"      # one stage file for each handler, also when the agent reuses an id
+        mv -fT "$req" "$work" 2>/dev/null || return 0
+        if ! rb_exchange_plain "$work"; then
+            write_res "$id" 98 "Abgelehnt: Die Anfrage ist keine gewöhnliche Datei des Agenten."
+            rb_audit BAD-REQUEST 98 "$agent $id"
+            rm -rf "$work"; return 0
+        fi
+        cmd="$(head -c $(( MAX_ASK_CHARS * 4 + 16 )) "$work" 2>/dev/null)"
+    else
+        req="$BRIDGE_DIR/req-$id.txt"
+        work="$req.work"
+        mv "$req" "$work" 2>/dev/null || return 0          # someone else owns it
+        cmd="$(cat "$work" 2>/dev/null)"
+    fi
 
     if [ -z "$cmd" ]; then
         write_res "$id" 98 "Leere oder verschwundene Anfrage."
@@ -73,8 +104,15 @@ handle_request() {
         rm -f "$work"; return 0
     fi
 
-    : > "$BRIDGE_DIR/ack-$id"          # tells the client: accepted, now it waits for your answer without a time limit
-    rb_requester "$id"
+    # tells the client: accepted, now it waits for your answer without a time limit
+    if [ -n "$RB_XDIR" ]; then
+        rb_exchange_put "$RB_XDIR" "ack-$id" < /dev/null
+        RB_AGENT="$(rb_agent_label "$agent")"
+        case "$agent" in claude|codex) RB_AGENT_PID=any ;; esac     # the hook of the agent takes event-any-* (no pid in Termux)
+    else
+        : > "$BRIDGE_DIR/ack-$id"
+        rb_requester "$id"
+    fi
     if [ "${#cmd}" -gt "$MAX_ASK_CHARS" ]; then
         refuse "$id" ASK-FAIL "Abgelehnt: Der Befehl ist zu lang für die Rückfrage ($MAX_ASK_CHARS Zeichen). Als Skriptdatei ausführen und dem Nutzer die Datei zeigen." "$cmd"
         rm -f "$work"; return 0
@@ -113,7 +151,7 @@ handle_request() {
 }
 
 # --- open URL requests -------------------------------------------------------
-open_result() { rb_write_atomic "$BRIDGE_DIR/open-res-$1" "$2" "$3"; }
+open_result() { put_answer "open-res-$1" "$2" "$3"; }
 
 open_rate_ok() {                      # at most 10 openings per minute
     local f="$BRIDGE_DIR/.open-rate" now keep line n=0
@@ -127,13 +165,33 @@ open_rate_ok() {                      # at most 10 openings per minute
     printf '%s%s\n' "$keep" "$now" > "$f"
 }
 
+# handle_open <id> [<exchange folder> <agent>]: the request file of an agent stays in the stage until the URL is dealt with,
+# so that the cap on requests counts it
 handle_open() {
-    local id="$1" file work url host rc=0 note="" copy_only=0
-    file="$BRIDGE_DIR/open-$id.url"
-    work="$file.work"
-    mv "$file" "$work" 2>/dev/null || return 0
-    IFS= read -r url < "$work"
-    rm -f "$work"
+    open_run "$@"
+    [ -z "${2:-}" ] || rm -rf "$STAGE/${3:-}-open-$1-$BASHPID.work"
+}
+open_run() {
+    local id="$1" file work url host rc=0 note="" copy_only=0 agent="${3:-}"
+    RB_XDIR="${2:-}"
+    if [ -n "$RB_XDIR" ]; then
+        umask 077
+        file="$RB_XDIR/open-$id.url"
+        work="$STAGE/$agent-open-$id-$BASHPID.work"
+        mv -fT "$file" "$work" 2>/dev/null || return 0
+        if ! rb_exchange_plain "$work"; then
+            open_result "$id" 2 "URL abgelehnt (keine gewöhnliche Datei)."
+            rb_audit "OPEN-DENY" 2 "$agent: keine gewöhnliche Datei"
+            rm -rf "$work"; return 0
+        fi
+        url="$(head -c 8300 "$work" 2>/dev/null | head -n 1)"
+    else
+        file="$BRIDGE_DIR/open-$id.url"
+        work="$file.work"
+        mv "$file" "$work" 2>/dev/null || return 0
+        IFS= read -r url < "$work"
+        rm -f "$work"
+    fi
     case "$url" in "COPY "*) copy_only=1; url="${url#COPY }" ;; esac
     if ! rb_valid_url "$url"; then
         open_result "$id" 2 "URL abgelehnt (nur https, keine Sonderzeichen, höchstens 8 KiB)."
@@ -174,9 +232,65 @@ scan_once() {
     done
 }
 
+# scan_exchange: the requests that the agents of the separation left in their exchange folders. An agent can write as many
+# files as it likes: while MAX_OPEN requests of an agent are still being handled, no further one of it is taken.
+MAX_OPEN=8
+scan_exchange() {
+    local agent xdir f id slots
+    local -a busy
+    exchange_ready || return 0
+    for agent in $(rb_separated_agents); do
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] || continue
+        busy=("$STAGE/$agent"-*.work)
+        [ -e "${busy[0]}" ] || busy=()
+        slots=$(( MAX_OPEN - ${#busy[@]} ))
+        for f in "$xdir"/req-*.txt; do
+            [ "$slots" -gt 0 ] || break
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            id="${f##*/req-}"; id="${id%.txt}"
+            rb_valid_id "$id" || { rm -f "$f"; continue; }
+            ( handle_request "$id" "$xdir" "$agent" ) &
+            slots=$(( slots - 1 ))
+        done
+        for f in "$xdir"/open-*.url; do
+            [ "$slots" -gt 0 ] || break
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            id="${f##*/open-}"; id="${id%.url}"
+            rb_valid_id "$id" || { rm -f "$f"; continue; }
+            ( handle_open "$id" "$xdir" "$agent" ) &
+            slots=$(( slots - 1 ))
+        done
+    done
+}
+
+# exchange_alive: the heartbeat in each exchange folder
+exchange_alive() {
+    local agent xdir
+    exchange_ready || return 0
+    for agent in $(rb_separated_agents); do
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] || continue
+        rb_exchange_put "$xdir" .alive < /dev/null
+    done
+}
+
 startup_cleanup() {
-    local f now mtime
+    local f now mtime agent xdir
     now="$(date +%s)"
+    if exchange_ready; then
+        find -P "$STAGE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
+    fi
+    for agent in $(exchange_ready && rb_separated_agents); do
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] || continue
+        rm -f "$xdir"/res-*.txt "$xdir"/ack-* "$xdir"/open-res-* 2>/dev/null
+        for f in "$xdir"/req-*.txt "$xdir"/open-*.url "$xdir"/event-any-*; do
+            [ -e "$f" ] || continue
+            mtime="$(stat -c %Y "$f" 2>/dev/null)" || continue
+            [ $(( now - mtime )) -gt 3600 ] && rm -f "$f"
+        done
+    done
     rm -f "$BRIDGE_DIR"/res-*.txt "$BRIDGE_DIR"/ack-* "$BRIDGE_DIR"/open-res-* \
           "$BRIDGE_DIR"/*.work "$BRIDGE_DIR"/*.tmp.* 2>/dev/null
     for f in "$BRIDGE_DIR"/req-*.txt "$BRIDGE_DIR"/open-*.url "$BRIDGE_DIR/events"/*; do
@@ -188,6 +302,7 @@ startup_cleanup() {
 
 if [ "${1:-}" = "--once" ]; then
     scan_once
+    scan_exchange
     wait
     exit 0
 fi
@@ -230,6 +345,8 @@ rb_speak_focus_resume                 # a focus that a killed daemon still held 
 while true; do
     own_lock || { echo "rootbridge-daemon: Lock gehört einem anderen Daemon - beende mich (PID $$)." >&2; exit 0; }
     scan_once
+    scan_exchange
+    exchange_alive
     rb_speak_focus                    # music quieter while the guest reads aloud
     rb_prompt_clear                   # a sentence to stop or switch reading out of the input line of Claude Code
     : > "$BRIDGE_DIR/.alive"          # heartbeat for the guest

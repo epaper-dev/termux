@@ -142,6 +142,8 @@ check "Arbeitsordner: für niemanden sonst zugänglich (Ordner 700, Dateien ohne
     "$(stat -c %a "$DEST/workdirs/claude") $(stat -c %a "$DEST/workdirs/claude/repo") $(stat -c %A "$DEST/workdirs/claude/repo/file")"
 check "Arbeitsordner: keine Reste" 0 "$(find "$DEST/workdirs" -maxdepth 1 -name '.new-*' | wc -l)"
 check "Gemeinsamer Ordner: 2770, Gruppe 5700" "2770 1" "$(stat -c %a "$DEST/share") $(grep -c "^chown 0:5700 $DEST/share$" "$STUB_LOG")"
+check "Ablage des Daemons: Termux, Modus 700, mit dem Etikett des Austausch-Ordners" "1 700 1" \
+    "$(grep -c "^chown 10256:10256 $DEST/stage" "$STUB_LOG") $(stat -c %a "$DEST/stage") $(grep -c "^chcon .* $DEST/stage" "$STUB_LOG")"
 check "Start: der Austausch-Ordner liegt, wo der Gast die Brücke sucht" 1 "$(has "$call" " -b $DEST/bridge/claude:$T/home/.rootbridge ")"
 check "Start: der Zustand der Gast-Skripte liegt im Ordner des Agenten" 1 "$(has "$call" " -b $DEST/state/claude:/var/lib/termux-rootbridge ")"
 check "Zustand: dem Agenten übereignet, nur er kommt hinein" "1 700" "$(grep -c "^chown 10209:10209 $DEST/state/claude" "$STUB_LOG") $(stat -c %a "$DEST/state/claude")"
