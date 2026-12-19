@@ -33,7 +33,9 @@ req="$BRIDGE_DIR/req-$id.txt"
 res="$BRIDGE_DIR/res-$id.txt"
 ack="$BRIDGE_DIR/ack-$id"
 
-printf '%s\n' "$cmd" > "$req"
+# readable for Termux: the guest of an agent under its own user number has umask 007, and the daemon (another user number)
+# reads the request in the exchange folder, which only the agent and Termux can reach
+( umask 022; printf '%s\n' "$cmd" > "$req" )
 
 cleanup() { rm -f "$req" "$ack"; }
 trap cleanup EXIT

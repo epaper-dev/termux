@@ -56,6 +56,7 @@ RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where ro
 RB_SEPARATION_DIR="${RB_SEPARATION_DIR:-/data/local/rootbridge}"      # the guest of the separation, the homes of the agents (rootbridge separation)
 RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/home}/.cache/rootbridge-separation-running}"   # holds the pid of rootbridge separation setup while it copies
 RB_AGENT_GROUP="${RB_AGENT_GROUP:-5700}"                              # group number of the shared work folder (OEM range of Android)
+RB_STAGE_DIR="${RB_STAGE_DIR:-$RB_SEPARATION_DIR/stage}"      # where the daemon works on requests of the agents (made by rootbridge-agent-start.sh)
 RB_SEPARATION_FLAG="${RB_SEPARATION_FLAG:-${RB_CONFIG%/*}/separation}"   # the agents of rootbridge separation setup, one name per line: while it is there they start under the user number of their app
 
 # --- config (parsed as data, never sourced) ---------------------------------
@@ -269,11 +270,54 @@ rb_ask() {
 }
 
 # rb_event <agent pid> <decision> <command>: a note for the hook of that agent (events/<pid>-<ns>: line 1 the decision,
-# line 2 the command). Only informative: a forged note can mislead the agent but gives it no rights.
+# line 2 the command). Only informative: a forged note can mislead the agent but gives it no rights. For an agent of the
+# separation (RB_XDIR is its exchange folder) the pid is not known to Termux: the note is event-any-<ns> in that folder.
 rb_event() {
     [ -n "$1" ] || return 0
+    if [ -n "${RB_XDIR:-}" ]; then
+        printf '%s\n%s\n' "$2" "$(printf '%s' "$3" | head -c 300 | tr '\n' ' ')" | rb_exchange_put "$RB_XDIR" "event-any-$(date +%s%N)"
+        return
+    fi
     mkdir -p "$BRIDGE_DIR/events"
     rb_write_atomic "$BRIDGE_DIR/events/$1-$(date +%s%N)" "$2" "$(printf '%s' "$3" | head -c 300 | tr '\n' ' ')"
+}
+
+# --- the exchange folders of the agents (after rootbridge separation setup) --------------------------------------------
+# Each agent has a folder $RB_SEPARATION_DIR/bridge/<agent>, which its guest sees as the bridge directory: Termux owns it, the
+# user number of the agent is its group (2770). So the folder tells who asks, and what the agent writes there is its own;
+# but the agent can also put links and other things there. Termux therefore never creates a file there by name (that would
+# follow a link): rb_exchange_put makes it in the stage ($RB_STAGE_DIR) and moves it over with mv -T, and a request is moved
+# out of the folder into the stage before it is read (rb_exchange_plain).
+# rb_separated_agents: the names of the agents of the flag file, one per line
+rb_separated_agents() {
+    local line
+    [ -f "$RB_SEPARATION_FLAG" ] && [ ! -L "$RB_SEPARATION_FLAG" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^[a-z]+$ ]] && printf '%s\n' "$line"
+    done < "$RB_SEPARATION_FLAG"
+    return 0
+}
+
+# rb_agent_label <agent>: the name in the dialog
+rb_agent_label() {
+    case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; opencode) echo "OpenCode" ;; esac
+}
+
+# rb_exchange_put <folder> <name>: the standard input becomes the file <folder>/<name> (mode 644: only Termux and the agent
+# can reach the folder at all). It is made in the stage, which lies under the same folder: the move is a rename, and the file
+# is there whole or not at all (a move between folders of different encryption would copy it into place)
+rb_exchange_put() {
+    local tmp
+    tmp="$(mktemp "$RB_STAGE_DIR/put.XXXXXX" 2>/dev/null)" || return 1
+    cat > "$tmp" && chmod 644 "$tmp" && mv -fT "$tmp" "$1/$2" 2>/dev/null && return 0
+    rm -f "$tmp"
+    return 1
+}
+
+# rb_exchange_plain <file>: <file> (already moved out of the folder, stat does not follow a link) is an ordinary file: not a
+# link, not a folder, not a pipe (the same in every language, unlike the text of stat)
+rb_exchange_plain() {
+    [ -f "$1" ] && [ ! -L "$1" ]
 }
 
 # --- URLs -------------------------------------------------------------------

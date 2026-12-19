@@ -58,6 +58,22 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **The daemon answers the agents of the separation through their exchange folders** (fourth piece of the user separation).
+  After `rootbridge separation setup`, `androidsu` and `rootbridge-open` of an agent work again: the daemon looks at
+  `bridge/<agent>` of each agent of the flag file, next to the bridge directory, and the folder tells who asks (the dialog
+  says Claude Code, Codex or OpenCode; no process of an app is visible to Termux). The agent can put links and folders into
+  its folder, so a request is first moved into a folder of Termux that no guest sees (`stage`, made by `rootbridge-agent-start.sh` under the same folder as the exchange folders, so a move into it is a rename that copies nothing, whatever the encryption of the phone does) and is read only if it is an
+  ordinary file (a link or a folder is refused with 98, nothing behind it is read); while 8 requests of an agent are still
+  being handled (each has a stage file of its own), no further one of it is taken. Without the stage (a setup of before) the
+  folders are left alone. The daemon never creates a file in an
+  exchange folder by name: answers (`res-*`, `ack-*`, `open-res-*`), the heartbeat `.alive` and the notes are made in the
+  stage and moved over with `mv -T`, which replaces a link instead of following it (mode 644: only Termux and the
+  agent can reach the folder). A refusal leaves a note `event-any-*` in the folder, which the hook of Claude Code and Codex
+  now takes as well as `events/<pid>-*` (Termux does not know the pid of the agent; the hook is a file of the guest, so it
+  reaches the copy of the separation only with the guest installation that `separation setup` copies). `androidsu` and
+  `rootbridge-open` write their request with mode 644 whatever the umask (007 for an agent under its own user number), as the
+  daemon is another user number and could not read it otherwise. Not yet: sound and
+  reading aloud (the files of `speak.py` and the PulseAudio cookie). Test: `tests/test_daemon_exchange.sh`.
 * **After `rootbridge separation setup`, the agents start under the user number of their app** (third piece of the user
   separation). `rootbridge start|attach|shell|login|codex-login` open the session with `rootbridge agent-run <agent> <command>`:
   root first gets the start ready (`rootbridge-agent-start.sh`), then `su` starts proot under the agent's user number with the
@@ -89,8 +105,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   stored (Android may give a number away after an uninstall), and `rootbridge start` says so when the new session ends at once.
   `rootbridge codex-login --with-api-key` wants the key on its standard input, not
   typed at the terminal.
-  Not yet: the daemon does not read the exchange folders (so `androidsu` and the Android browser hand-off do not work in a
-  separated session), there is no sound and no microphone (no PulseAudio cookie: the switch for reading aloud lies in the bridge
+  Not yet: there is no sound and no microphone (no PulseAudio cookie: the switch for reading aloud lies in the bridge
   directory of Termux, which the guest does not see), `/sdcard` is not bound in (the numbers of the apps have no storage
   permission; the work lives in `/root/work`), the package update of the guest does not start (the system is root's),
   `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the old guest, which

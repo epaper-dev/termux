@@ -16,6 +16,9 @@
 #   tmp/<agent>    the temporary folder of proot
 #   state/<agent>  /var/lib/termux-rootbridge of the guest scripts (locks, the stamps of the updates): the one of the guest is
 #                  root's, and an update that cannot write its stamp would run at every start
+#   stage/         where the daemon of Termux works on the requests of the agents and makes its answers before it puts them into a
+#                  bridge/<agent>: owned by Termux (700), under the same folder as the exchange folders, so a move between them is a
+#                  rename (no copy, whatever the encryption of the phone does with the folders of the apps)
 #   bridge/<agent> the folder where the agent hands in requests (androidsu): Termux owns it, the agent's number is its group
 #                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
 # It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing) and, as its last line,
@@ -159,8 +162,10 @@ case $tuid in ''|*[!0-9]*|0) die "unerwarteter Besitzer von $thome" ;; esac
 bridge="$top/bridge/$name"
 mkdir -p "$bridge" && chown 0:0 "$top/bridge" && chmod 711 "$top/bridge" \
     && chown "$tuid:$uid" "$bridge" && chmod 2770 "$bridge" || die "bridge/$name ließ sich nicht anlegen"
+stage="$top/stage"
+mkdir -p "$stage" && chown "$tuid:$tuid" "$stage" && chmod 700 "$stage" || die "stage ließ sich nicht anlegen"
 label=$(stat -c %C "$thome/.rootbridge" 2>/dev/null)
-case $label in ''|'?'|'(null)') ;; *) chcon "$label" "$top" "$top/bridge" "$bridge" || echo "Warnung: das Etikett von $bridge ließ sich nicht setzen" >&2 ;; esac
+case $label in ''|'?'|'(null)') ;; *) chcon "$label" "$top" "$top/bridge" "$bridge" "$stage" || echo "Warnung: das Etikett von $bridge ließ sich nicht setzen" >&2 ;; esac
 
 echo "reviewers=$reviewers"
 echo "uid=$uid"

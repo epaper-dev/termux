@@ -54,6 +54,25 @@ class HookCase(unittest.TestCase):
     def context(self, out):
         return out["hookSpecificOutput"]["additionalContext"]
 
+    def test_note_without_a_pid_reaches_its_agent_and_is_gone(self):
+        """After the separation the daemon does not know the pid: event-any-<ns> in the bridge directory is for the agent."""
+        path = os.path.join(self.bridge, "event-any-1700000000000000002")
+        with open(path, "w") as fh:
+            fh.write("DENY-USER\nandroidsu id\n")
+        out = self.run_hook()
+        self.assertIn("androidsu id", self.context(out))
+        self.assertFalse(os.path.exists(path))
+
+    def test_note_without_a_pid_arrives_also_when_the_agent_is_not_found(self):
+        """No process called claude or codex above the hook (no /proc to see): the note of the folder is still handed over."""
+        self.agent("python3")
+        path = os.path.join(self.bridge, "event-any-1700000000000000003")
+        with open(path, "w") as fh:
+            fh.write("DENY-USER\nandroidsu id\n")
+        out = self.run_hook()
+        self.assertIn("androidsu id", self.context(out))
+        self.assertFalse(os.path.exists(path))
+
     def test_refusal_reaches_its_agent_and_the_note_is_gone(self):
         path = self.note("DENY-USER", "androidsu id")
         for event in ("PostToolUse", "UserPromptSubmit"):
