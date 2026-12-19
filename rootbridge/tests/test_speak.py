@@ -761,7 +761,8 @@ class TestPlayer(unittest.TestCase):
         threading.Thread(target=daemon, daemon=True).start()
         self.run_speak(["Hallo."])
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Hallo."))
-        self.assertEqual(len(seen), 1)
+        # the player computes the first sentence before it says ready: the daemon thread may not have seen the note yet
+        self.assertTrue(self.wait_for(lambda: len(seen) == 1))
         self.assertTrue(self.wait_for(lambda: not os.path.exists(ready)))   # gone with the player
 
     def test_reads_after_the_answer_of_the_daemon(self):
