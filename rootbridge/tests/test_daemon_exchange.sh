@@ -58,6 +58,7 @@ answer() { printf '%s' "$1" > "$T/ask.answer"; }
 su_runs() { [ -f "$T/su.log" ] && wc -l < "$T/su.log" | tr -d ' ' || echo 0; }
 asks() { [ -f "$T/ask.log" ] && wc -l < "$T/ask.log" | tr -d ' ' || echo 0; }
 mode() { stat -c %a "$1" 2>/dev/null || echo fehlt; }
+count() { find "$1" -maxdepth 1 -name "$2" | wc -l | tr -d ' '; }      # count <folder> <name pattern>
 
 # the guest of an agent sees its folder as the bridge directory: the client works in it
 run_client() {  # run_client <agent> <androidsu args...>
@@ -86,10 +87,10 @@ answer no
 run_client claude 'echo hi'
 check "Nein: 99" 99 "$CODE"
 check "Nein: su nicht erneut aufgerufen" 2 "$(su_runs)"
-note="$(ls "$T/sep/bridge/claude" 2>/dev/null | grep -c '^event-any-')"
+note="$(count "$T/sep/bridge/claude" 'event-any-*')"
 check "Nein: eine Notiz event-any-* für den Hook im Ordner" 1 "$note"
 check "Nein: die Notiz nennt die Entscheidung, Modus 644" "DENY-USER 644" "$(head -n 1 "$T/sep/bridge/claude"/event-any-*) $(mode "$(ls "$T/sep/bridge/claude"/event-any-* | head -n 1)")"
-check "Nein: nicht im Ordner von Codex" 0 "$(ls "$T/sep/bridge/codex" | grep -c '^event-any-')"
+check "Nein: nicht im Ordner von Codex" 0 "$(count "$T/sep/bridge/codex" 'event-any-*')"
 rm -f "$T/sep/bridge/claude"/event-any-*
 
 echo "== Antworten: gewöhnliche Dateien, auch wenn der Agent einen Link dahin gelegt hat"
@@ -128,7 +129,7 @@ printf 'echo again\n' > "$T/sep/bridge/claude/req-55_1.txt"      # the agent use
 bash "$DAEMON" --once &
 d2=$!
 sleep 0.6
-check "Zwei Anfragen mit einer Nummer gleichzeitig: zwei Dateien in der Ablage" 2 "$(ls "$T/sep/stage" | grep -c '^claude-req-55_1-')"
+check "Zwei Anfragen mit einer Nummer gleichzeitig: zwei Dateien in der Ablage" 2 "$(count "$T/sep/stage" 'claude-req-55_1-*')"
 wait "$d1" "$d2"
 check "Danach ist die Ablage leer" 0 "$(find "$T/sep/stage" -mindepth 1 | wc -l)"
 rm -f "$T/sep/bridge/claude"/*
@@ -140,14 +141,14 @@ printf 'echo flood\n' > "$T/sep/bridge/claude/req-90_1.txt"
 printf 'echo other\n' > "$T/sep/bridge/codex/req-91_1.txt"
 bash "$DAEMON" --once
 check "Voll beschäftigt: die Anfrage von Claude bleibt liegen, die von Codex wird bearbeitet" "1 0" \
-    "$(ls "$T/sep/bridge/claude" | grep -c '^req-90_1.txt$') $(ls "$T/sep/bridge/codex" | grep -c '^req-91_1.txt$')"
+    "$(count "$T/sep/bridge/claude" 'req-90_1.txt') $(count "$T/sep/bridge/codex" 'req-91_1.txt')"
 rm -f "$T/sep/stage"/claude-req-busy*.work "$T/sep/bridge/claude"/* "$T/sep/bridge/codex"/*
 
 echo "== Zehn Anfragen auf einmal: nur acht werden in diesem Durchgang genommen"
 answer no
 for i in 1 2 3 4 5 6 7 8 9 10; do printf 'echo n%s\n' "$i" > "$T/sep/bridge/claude/req-1${i}_1.txt"; done
 bash "$DAEMON" --once
-check "Zehn Anfragen: acht beantwortet, zwei liegen noch" "8 2" "$(ls "$T/sep/bridge/claude" | grep -c '^res-') $(ls "$T/sep/bridge/claude" | grep -c '^req-')"
+check "Zehn Anfragen: acht beantwortet, zwei liegen noch" "8 2" "$(count "$T/sep/bridge/claude" 'res-*') $(count "$T/sep/bridge/claude" 'req-*')"
 rm -f "$T/sep/bridge/claude"/*
 
 echo "== Die Ablage liegt nicht im Bridge-Ordner (den der Gast ohne Trennung beschreiben kann)"
@@ -172,7 +173,7 @@ mv "$T/sep/stage" "$T/sep/stage.keep"
 n="$(su_runs)"
 printf 'echo nostage\n' > "$T/sep/bridge/claude/req-31_1.txt"
 bash "$DAEMON" --once
-check "Keine Ablage: die Anfrage bleibt liegen, su nicht aufgerufen" "1 $n" "$(ls "$T/sep/bridge/claude" | grep -c '^req-31_1.txt$') $(su_runs)"
+check "Keine Ablage: die Anfrage bleibt liegen, su nicht aufgerufen" "1 $n" "$(count "$T/sep/bridge/claude" 'req-31_1.txt') $(su_runs)"
 rm -f "$T/sep/bridge/claude"/*
 mv "$T/sep/stage.keep" "$T/sep/stage"
 
@@ -180,7 +181,7 @@ echo "== Ordner ohne App (nicht in der Liste): nicht angesehen"
 n="$(su_runs)"
 printf 'echo no\n' > "$T/sep/bridge/opencode/req-5_1.txt"
 bash "$DAEMON" --once
-check "Opencode nicht in der Liste: die Anfrage bleibt liegen, su nicht aufgerufen" "1 $n" "$(ls "$T/sep/bridge/opencode" | grep -c '^req-5_1.txt$') $(su_runs)"
+check "Opencode nicht in der Liste: die Anfrage bleibt liegen, su nicht aufgerufen" "1 $n" "$(count "$T/sep/bridge/opencode" 'req-5_1.txt') $(su_runs)"
 rm -f "$T/sep/bridge/opencode"/*
 
 echo "== URL öffnen"
