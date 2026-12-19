@@ -19,7 +19,7 @@ printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOM
 printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
 cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" \
-    "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$T/lib/termux-rootbridge/"
+    "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$ROOT/termux/lib/rootbridge-theme-edit.sh" "$T/lib/termux-rootbridge/"
 printf 'proot' > "$DEST/bin/proot"; chmod +x "$DEST/bin/proot"
 printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"
 # the template (/root of the guest): data of the three tools, shared files, and things that lie around
@@ -494,7 +494,7 @@ check "Vorlesen toggle: und wieder aus" "Vorlesen: aus ja ja" "$(cat "$T/out.txt
 run voice speak on
 
 # --- backup and restore do not know the homes of the agents: they refuse
-for c in backup restore guard-off guard-on review-off review-on codex-off codex-on theme; do
+for c in backup restore guard-off guard-on review-off review-on codex-off codex-on; do
     run "$c"
     check "$c im getrennten Gast: Fehler" 1 "$RC"
     check "$c im getrennten Gast: der Grund steht in der Ausgabe" 1 "$(grep -c 'kennt das getrennte Gast-System noch nicht' "$T/out.txt")"
@@ -516,6 +516,25 @@ printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU
     RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
 check "Umzug: Erfolg" 0 "$?"
 check "Umzug: die Liste nennt die Agenten mit Nummer" "claude codex" "$(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//')"
+
+# --- rootbridge theme: the change of epaper.json is made in the guest under the number of claude (its home is its own), not by Termux
+printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nTHEME_FOLLOW=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+: > "$STUB_LOG"
+run theme dark
+check "Theme: der Aufruf läuft im Gast unter der Nummer von claude, mit Wort und Datei als Argumente" "1 1 1" \
+    "$(grep -c '^su-agent -g 10209 .* sh -c .*base64' "$STUB_LOG") $(grep -c "^su-agent -g 10209 .* dark /root/.claude/themes/epaper.json$" "$STUB_LOG") $(grep -c 'rootbridge-theme-edit\|epaper.json' "$STUB_LOG" | sed 's/^[1-9][0-9]*$/1/')"
+: > "$STUB_LOG"
+printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nTHEME_FOLLOW=off\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run theme dark
+check "Theme: THEME_FOLLOW=off: kein Aufruf" 0 "$(grep -c '^su-agent' "$STUB_LOG")"
+printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run theme purple
+check "Theme: unbekanntes Wort: Fehler" 1 "$RC"
+
+# --- rootbridge status names the separation and the old guest as the source
+run status
+check "Status: nennt die Trennung, ihre Agenten und die Kopie" "1 1" "$(grep -c '^Trennung:     aktiv für claude codex$' "$T/out.txt") $(grep -c "Kopie des Gastes: $DEST" "$T/out.txt")"
+check "Status: der Gast von proot-distro heißt alter Gast (Quelle für update)" 1 "$(grep -c 'Alter Gast (debian), Quelle für rootbridge update\|Alter Gast (debian):    nicht gefunden' "$T/out.txt")"
 
 # --- rootbridge protect check: the check script is the command itself (no file in the exchange folder that the agent could replace)
 # and the list of the protected files comes on its standard input

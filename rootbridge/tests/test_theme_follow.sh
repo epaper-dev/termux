@@ -15,7 +15,7 @@ make_tmp
 
 mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home/.config/termux-rootbridge"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$T/lib/termux-rootbridge/rootbridge-lib.sh"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-theme-edit.sh" "$T/lib/termux-rootbridge/"
 cat > "$T/stubs/tmux" <<'EOF'
 #!/bin/bash
 echo "tmux $*" >> "$STUB_LOG"
