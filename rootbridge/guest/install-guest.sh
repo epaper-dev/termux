@@ -498,7 +498,7 @@ PY
 if [ "$UNINSTALL" = 1 ]; then
     say "== Gast: Deinstallation"
     unmerge_managed
-    for f in androidsu rootbridge-open rootbridge-claude rootbridge-codex rootbridge-opencode rootbridge-update rootbridge-apt rootbridge-speak rootbridge-speak-play; do rm -f "$ROOT$BINDIR/$f"; done
+    for f in androidsu rootbridge-open rootbridge-claude rootbridge-codex rootbridge-opencode rootbridge-update rootbridge-apt rootbridge-speak rootbridge-speak-play rootbridge-ptt-watch; do rm -f "$ROOT$BINDIR/$f"; done
     [ -L "$ROOT$BINDIR/xdg-open" ] && rm -f "$ROOT$BINDIR/xdg-open"
     rm -rf "$ROOT$LIBDIR" "$ROOT/var/lib/termux-rootbridge"
     # the managed Codex hook: only our block (a requirements.toml of your own stays)
@@ -574,6 +574,12 @@ if [ "$OPENCODE_ON" = yes ]; then
     put "$SRC/bin/rootbridge-opencode" "$BINDIR/rootbridge-opencode"
 else
     rm -f "$ROOT$BINDIR/rootbridge-opencode"
+fi
+# the beeps of push to talk in a separated session (rootbridge-claude starts it with RB_PTT_BEEP=on; in the old guest ptt beeps from Termux)
+if [ "$VOICE_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
+    put "$SRC/bin/rootbridge-ptt-watch" "$BINDIR/rootbridge-ptt-watch"
+else
+    rm -f "$ROOT$BINDIR/rootbridge-ptt-watch"
 fi
 # speech output (--speak, Claude Code only): reads Claude's answers aloud (Piper or Articulino with speak-server.py, both
 # installed by setup-guest.sh)

@@ -1,8 +1,12 @@
 # Changelog
 
-## 2.1.2-dev (unreleased)
+## 2.2.0-dev (unreleased; was 2.1.2-dev)
 
-Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
+**New: the separation of the agents.** Claude Code, Codex and OpenCode can run under their own Android user numbers, so that no agent can
+change the hooks or other important files (`rootbridge agents-install`, `separation setup|on|off|work|remove`, `protect`, `update`, the
+sound relay, the microphone and push to talk for Claude, the backup before root changes). The version goes up from 2.1.2 to 2.2.0 for it;
+without `rootbridge separation setup` everything works as in 2.1.2. Besides: Claude reads its answers aloud; the microphone goes off after
+a push-to-talk stop; Termux without clang.
 
 ### Added
 * **Protected files in the guest of the separation** (sixth piece of the user separation, first half). `rootbridge protect on`
@@ -48,6 +52,14 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   of the guest: `find -print0` writes a list and `xargs -0 -n 200` hands the paths over in batches (the toybox `find` of Android hands
   over more than `execve` takes). The same in the first start of an agent (`rootbridge-agent-start.sh`). Test: `tests/test_separation.sh`
   (450 files, a name with a line break).
+* **Push to talk in the separated guest: the music goes down while recording, and the beeps** (found on the device: recording worked, but the
+  music was not turned down and the high tone "speak now" was missing). Termux does not see the recorder of an agent's session, where `ptt`
+  and the daemon looked for it. The new guest program `rootbridge-ptt-watch` (started by `rootbridge-claude` with `RB_PTT_WATCH=on`, which
+  `rootbridge agent-run` sets for Claude with the microphone) watches the recorder in the guest, puts its pid into `recording` of the
+  exchange folder (touched every second; the daemon counts it while it is fresh, `rb_exchange_recorders`, and asks for the audio focus), and
+  with `PTT_BEEP=on` plays the two tones through the 8 kHz input of PulseAudio (`RB_PTT_BEEP=on`). It is a protected and synced program
+  (`protect`, `update`). Not covered: hold mode of `ptt` and the clean-up of left-over recorders still look for the recorder in Termux.
+  Tests: `tests/test_ptt_watch.py`, `tests/test_daemon_exchange.sh`, `tests/test_agent_run.sh`.
 * **Microphone for Claude in the separated guest** (`/voice`, found missing in the first real run on the device). With `VOICE=on`, Claude
   (not Codex, not OpenCode) gets a copy of the PulseAudio cookie that only its own group reads, bound over the placeholder of the Termux
   cookie in the guest, and `PULSE_SERVER=127.0.0.1` / `PULSE_COOKIE` in its session; `rootbridge-claude` already used the cookie when it

@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -I
+"""rootbridge-ptt-watch: what Termux cannot see of push to talk in a separated session, done in the guest: it tells the daemon that
+Claude Code records (the music goes down), and it beeps (a high tone when the recorder runs: speak now, a low one when it has ended).
+
+In the old guest the daemon and `ptt` in Termux watch the processes for the recorder (SoX: `rec ... --buffer 1024 -t raw ...`). Termux does
+not see the processes of the app of an agent, so in a separated session this program does it, where the recorder is visible: it looks
+at /proc,
+ - puts the pid of the recorder into `recording` in the exchange folder (the bridge folder of the guest) and touches the file every
+   second while the recorder runs; the daemon (rb_exchange_recorders) counts it like the recorder in its own /proc, as long as the
+   file is fresh, and turns the music down;
+ - with RB_PTT_BEEP=on plays the two tones of ptt (800 Hz 0.12 s, 400 Hz 0.2 s) through the playback-only input of PulseAudio for
+   8 kHz (127.0.0.1:47080, termux/pulse/default.pa), like rootbridge-speak-play. Without the input it says nothing.
+rootbridge-claude starts it in the background when RB_PTT_WATCH=on (the microphone is on) and ends it with the session."""
+import os
+import socket
+import sys
+import time
+
+HOST = os.environ.get("RB_SPEAK_PLAY_HOST", "127.0.0.1")
+PORT = 47080
+PROC = os.environ.get("RB_PTT_WATCH_PROC", "/proc")
+BRIDGE = os.environ.get("RB_PTT_WATCH_BRIDGE", "/data/data/com.termux/files/home/.rootbridge")
+BEEP = os.environ.get("RB_PTT_BEEP") == "on"
+HIGH = b"\x00\x00\xc7\x0d\x4a\x16\x4a\x16\xc7\x0d\x00\x00\x39\xf2\xb6\xe9\xb6\xe9\x39\xf2" * 96   # 800 Hz, 0.12 s
+LOW = (b"\x00\x00\x3e\x07\xc7\x0d\xf6\x12\x4a\x16\x70\x17\x4a\x16\xf6\x12\xc7\x0d\x3e\x07\x00\x00\xc2\xf8\x39\xf2\x0a\xed"
+       b"\xb6\xe9\x90\xe8\xb6\xe9\x0a\xed\x39\xf2\xc2\xf8") * 80   # 400 Hz, 0.2 s
+SETTLE = 0.3      # the recorder has to live this long to beep (one that ends in it recorded nothing)
+MAX_LIVE = 310    # seconds a recording may take (ptt: PTT_MAX + 10); longer: no low tone
+TOUCH_EVERY = 5   # polls of 0.2 s: the file is touched every second (the daemon takes it for fresh up to 10 s)
+
+
+def recorders(proc=PROC):
+    """The pids of the running recorders of Claude Code's /voice (the same test as rb_find_recorders in rootbridge-lib.sh)."""
+    pids = set()
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return pids
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, "cmdline"), "rb") as fh:
+                args = fh.read().split(b"\0")
+        except OSError:
+            continue
+        if args and args[0].endswith(b"rec") and b" --buffer 1024 -t raw " in b" " + b" ".join(args) + b" ":
+            pids.add(int(name))
+    return pids
+
+
+def tone(data, host=HOST, port=PORT):
+    """Plays the tone; a failure (nothing listens) is ignored, the recording does not depend on it."""
+    try:
+        with socket.create_connection((host, port), timeout=2) as s:
+            s.sendall(data)
+            time.sleep(len(data) / 16000 + 0.3)   # until it has been played (16-bit samples at 8 kHz), else the end would cut it off
+    except OSError:
+        pass
+
+
+class Mark:
+    """The file `recording` in the exchange folder: the pid of the recorder, touched while it runs. A failure is ignored (the
+    music then stays up, the recording does not depend on it)."""
+
+    def __init__(self, folder=BRIDGE):
+        self.path = os.path.join(folder, "recording")
+
+    def set(self, pid):
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "w") as fh:
+                os.fchmod(fh.fileno(), 0o644)   # the daemon of Termux reads it; an agent has umask 007
+                fh.write("%d\n" % pid)
+        except OSError:
+            pass
+
+    def touch(self):
+        try:
+            os.utime(self.path, follow_symlinks=False)
+        except OSError:
+            pass
+
+    def clear(self):
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+
+
+def alive(pid, proc=PROC):
+    return os.path.exists(os.path.join(proc, str(pid), "cmdline"))
+
+
+def watch(proc=PROC, mark=None, play=tone, sleep=time.sleep, beep=BEEP, rounds=None):
+    """Looks every 0.1 s for a recorder that was not there before. At once it marks `recording` and touches it while the recorder runs;
+    with `beep` it plays high after SETTLE seconds if the recorder still lives and low when it has ended. `rounds` ends the loop (tests)."""
+    mark = mark or Mark()
+    known = recorders(proc)   # the ones that run when this starts were left behind: no mark, no beep for them
+    n = 0
+    while rounds is None or n < rounds:
+        n += 1
+        now = recorders(proc)
+        for pid in sorted(now - known):
+            known.add(pid)
+            mark.set(pid)
+            sleep(SETTLE)
+            if not alive(pid, proc):
+                mark.clear()
+                continue
+            if beep:
+                play(HIGH)
+            ended = False
+            for i in range(MAX_LIVE * 5):
+                if not alive(pid, proc):
+                    ended = True
+                    break
+                if i % TOUCH_EVERY == 0:
+                    mark.touch()
+                sleep(0.2)
+            mark.clear()
+            if ended and beep:
+                play(LOW)
+        known &= recorders(proc)   # a pid that ended may come again
+        sleep(0.1)
+
+
+if __name__ == "__main__":
+    mark = Mark()
+    try:
+        watch(mark=mark)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        mark.clear()

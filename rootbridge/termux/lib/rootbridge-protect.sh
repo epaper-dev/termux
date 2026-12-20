@@ -44,7 +44,7 @@ done
 builtin="/etc/claude-code /etc/codex /etc/termux-rootbridge.conf /usr/local/lib/termux-rootbridge
 /usr/local/bin/androidsu /usr/local/bin/rootbridge-open /usr/local/bin/rootbridge-apt /usr/local/bin/rootbridge-update
 /usr/local/bin/rootbridge-claude /usr/local/bin/rootbridge-codex /usr/local/bin/rootbridge-opencode
-/usr/local/bin/rootbridge-speak /usr/local/bin/rootbridge-speak-play"
+/usr/local/bin/rootbridge-speak /usr/local/bin/rootbridge-speak-play /usr/local/bin/rootbridge-ptt-watch"
 
 [ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] || die "$top gehört nicht Root: rootbridge separation setup"
 [ -e "$top/.complete" ] && [ -d "$top/guest" ] && [ ! -L "$top/guest" ] || die "Der Gast ist nicht eingerichtet: rootbridge separation setup"
