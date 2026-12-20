@@ -105,7 +105,12 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   the guest can record while PulseAudio runs. The agents under their own user numbers (`rootbridge separation setup`) get no cookie:
   they play through inputs that take raw sound and nothing else (`module-simple-protocol-tcp`, `127.0.0.1`, one port per rate, `record=false`;
   `rootbridge-speak-play` in the guest), so they can neither record nor control the streams of others. Every app on the phone can reach those
-  ports and play sound through them (not record). A session gets the player only while PulseAudio itself holds the four ports (checked
+  ports and play sound through them (not record). **The microphone in separated sessions is Claude's alone, and only with `VOICE=on`:**
+  `rootbridge-agent-start.sh` gives Claude a copy of the PulseAudio cookie that only its own group reads (`audio/cookie-claude`, bound over
+  the placeholder of the Termux cookie), and Claude's session gets `PULSE_SERVER` and `PULSE_COOKIE`. With it Claude can record the microphone
+  **whenever it likes** (not only while you hold ptt) and play and control streams, those of the reading aloud of the other agents too.
+  Codex and OpenCode get no cookie. `rootbridge voice stop` / `VOICE=off` takes the copy away at the next start. Do not enable it if you do not
+  trust Claude Code with the microphone. A session gets the player only while PulseAudio itself holds the four ports (checked
   at every start); an app that grabbed a port before PulseAudio started could take the sound of a session that is already running. The microphone
   permission for Termux is granted with a root command (`pm grant ... RECORD_AUDIO`, to Termux:API and for the shared user id to every Termux app) that `install.sh` runs **only on a terminal**, where the root manager asks you,
   and `rootbridge voice grant` runs on request; neither goes through the Claude Code hook. `--sidekey` keeps a root `cat` on `/dev/input/event2` alive

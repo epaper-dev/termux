@@ -147,7 +147,7 @@ agent_for() {
 # which sends the sound to the playback-only inputs of PulseAudio (no cookie goes into the guest); the switches of reading aloud are
 # put into each exchange folder (rb_exchange_each).
 agent_prepare() {
-    local agent="$1" top="$RB_SEPARATION_DIR" script out audio=0
+    local agent="$1" top="$RB_SEPARATION_DIR" script out audio=0 mic=0
     local -a su_args
     guest_free
     [[ "$agent" =~ ^[a-z]+$ ]] || die "unbekannter Agent: $agent"
@@ -161,7 +161,9 @@ agent_prepare() {
         || die "Die Sperre für den Start von $agent ließ sich nicht nehmen"
     # sound: the recorded voice (Articulino) whenever reading aloud is on (SPEAK, as VOICE when it says nothing)
     if [ "${SPEAK:-$VOICE}" = on ]; then audio=1; fi
-    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+    # the microphone (/voice) is Claude's alone, and only with VOICE=on
+    if [ "$VOICE" = on ] && [ "$agent" = claude ]; then mic=1; fi
+    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" "$mic" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
         || die "Der Start von $agent ließ sich nicht vorbereiten: $out"
     exec 8>&-
     RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
@@ -212,8 +214,10 @@ agent_run() {
     # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
     # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
+    case " $RB_AUDIO " in *" mic "*) cmd="$cmd -b $top/audio/cookie-$agent:$RB_GUEST_COOKIE" ;; esac
     cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE" ;; esac
+    case " $RB_AUDIO " in *" mic "*) cmd="$cmd PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$RB_GUEST_COOKIE" ;; esac
     case " $RB_AUDIO " in
         *" play "*) cmd="$cmd RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play" ;;
         *) case $agent in claude|codex) cmd="$cmd RB_SPEAK_PLAY=/bin/false" ;; esac ;;   # never the play of the guest (native PulseAudio port)
