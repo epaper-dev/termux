@@ -29,6 +29,12 @@ printf '#!/bin/sh\n' > "$OLD/root/work/run.sh"; chmod 700 "$OLD/root/work/run.sh
 # a file with two names, one in the guest and one in the work folder (a clone with hard links)
 printf 'shared' > "$OLD/usr/bin/shared"; ln "$OLD/usr/bin/shared" "$OLD/root/work/shared"
 ln -s "$T/outside/secret" "$OLD/root/work/shared.unshared"      # the name a copy would take if it were predictable
+# many files (the paths go to the commands in batches of 200; Android's find cannot hand over tens of thousands at once), one of them
+# with a line break in its name, and a folder with a space
+mkdir -p "$OLD/root/work/many dir"
+for i in $(seq 1 450); do printf 'x' > "$OLD/root/work/many dir/file-$i"; done
+printf 'x' > "$OLD/root/work/many dir/line
+break"
 printf 'pack-content' > "$OLD/.l2s/.l2s.pack0001.0001"
 ln -s "$OLD/.l2s/.l2s.pack0001.0001" "$OLD/.l2s/.l2s.pack0001"
 ln -s "$OLD/.l2s/.l2s.pack0001" "$OLD/root/work/repo/.git/pack"
@@ -138,6 +144,8 @@ check "Ja: ... und nicht dieselbe Datei wie im Gast" 0 "$([ "$DEST/work/shared" 
 check "Ja: ... die Datei im Gast behält ihre Rechte" 1 "$(stat -c %A "$DEST/guest/usr/bin/shared" | grep -c '^-rw-------\|^-rw-r--r--')"
 check "Ja: ... die im Arbeitsordner ist nur für Root" -rw------- "$(stat -c %A "$DEST/work/shared")"
 check "Ja: ein Skript des Arbeitsordners bleibt für Root ausführbar" -rwx------ "$(stat -c %A "$DEST/work/run.sh")"
+check "Ja: viele Dateien (mehrere Stapel) sind alle nur für Root, auch eine mit Zeilenumbruch im Namen" "451 0" \
+    "$(find "$DEST/work/many dir" -type f -print0 | tr -cd '\0' | wc -c) $(find "$DEST/work/many dir" -type f ! -perm 600 -print0 | tr -cd '\0' | wc -c)"
 check "Ja: Arbeitsordner nur für Root (keine Gruppe, kein setgid)" 700 "$(stat -c %a "$DEST/work/repo")"
 check "Ja: Dateien im Arbeitsordner ohne Gruppenrechte" -rw------- "$(stat -c %A "$DEST/work/repo/.git/config")"
 check "Ja: Besitzer des Gastes Root, der Arbeitsordner Root (beim Bauen und noch einmal beim Schließen)" "1 2" "$(calls 'chown -hR 0:0 .*/guest.part') $(calls 'chown -hR 0:0 .*/work')"
