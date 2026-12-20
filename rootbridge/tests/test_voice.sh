@@ -537,6 +537,20 @@ check "Fokus: zwischen zwei Texten bleibt er gehalten, danach frei" "held;held;h
     for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
     rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
 rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
+# without RB_FOCUS_HOLD the hold is FOCUS_HOLD seconds (2 by default): four rounds of 0.5 s
+focus_value() { ( unset RB_FOCUS_HOLD; [ -z "$1" ] || printf 'FOCUS_HOLD=%s\n' "$1" > "$T/focus.cfg"; export ROOTBRIDGE_CONFIG="$T/focus.cfg"
+    . "$LIB"; rb_load_config 2>/dev/null; echo "$FOCUS_HOLD" ); }
+: > "$T/focus.cfg"
+check "FOCUS_HOLD: Standard 2 Sekunden" "2" "$(focus_value "")"
+check "FOCUS_HOLD: aus der Konfiguration (5, 0, 07, 60)" "5 0 7 60" "$(focus_value 5) $(focus_value 0) $(focus_value 07) $(focus_value 60)"
+check "FOCUS_HOLD: Unsinn bleibt bei 2 (61, abc, -1, leer)" "2 2 2 2" "$(focus_value 61) $(focus_value abc) $(focus_value -1) $(focus_value '')"
+player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"; echo released > "$T/af.release"
+check "Fokus: ohne RB_FOCUS_HOLD hält er FOCUS_HOLD=2 Sekunden (4 Runden)" "held;held;held;held;leer;1" "$( ( unset RB_FOCUS_HOLD; RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
+    : > "$T/af.log"; rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; kill "$PLAYER"; sleep 0.3; echo held > "$T/af.status"
+    for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
+    rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
 echo 999999 > "$BRIDGE_DIR/speak.pid"
 check "speak.pid mit einem beendeten Prozess: keine Fehlerzeile" "" "$( ( RB_PROC_DIR=/proc; . "$LIB"; rb_speak_player ) 2>&1 )"
 rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"

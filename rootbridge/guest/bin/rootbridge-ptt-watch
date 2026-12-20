@@ -21,9 +21,9 @@ PORT = 47080
 PROC = os.environ.get("RB_PTT_WATCH_PROC", "/proc")
 BRIDGE = os.environ.get("RB_PTT_WATCH_BRIDGE", "/data/data/com.termux/files/home/.rootbridge")
 BEEP = os.environ.get("RB_PTT_BEEP") == "on"
-HIGH = b"\x00\x00\xc7\x0d\x4a\x16\x4a\x16\xc7\x0d\x00\x00\x39\xf2\xb6\xe9\xb6\xe9\x39\xf2" * 96   # 800 Hz, 0.12 s
-LOW = (b"\x00\x00\x3e\x07\xc7\x0d\xf6\x12\x4a\x16\x70\x17\x4a\x16\xf6\x12\xc7\x0d\x3e\x07\x00\x00\xc2\xf8\x39\xf2\x0a\xed"
-       b"\xb6\xe9\x90\xe8\xb6\xe9\x0a\xed\x39\xf2\xc2\xf8") * 80   # 400 Hz, 0.2 s
+HIGH = b"\x00\x00\x55\x29\xde\x42\xde\x42\x55\x29\x00\x00\xab\xd6\x22\xbd\x22\xbd\xab\xd6" * 96   # 800 Hz, 0.12 s; three times as loud as the first version
+LOW = (b"\x00\x00\xba\x15\x55\x29\xe2\x38\xde\x42\x50\x46\xde\x42\xe2\x38\x55\x29\xba\x15"
+       b"\x00\x00\x46\xea\xab\xd6\x1e\xc7\x22\xbd\xb0\xb9\x22\xbd\x1e\xc7\xab\xd6\x46\xea") * 80   # 400 Hz, 0.2 s
 SETTLE = 0.3      # the recorder has to live this long to beep (one that ends in it recorded nothing)
 MAX_LIVE = 310    # seconds a recording may take (ptt: PTT_MAX + 10); longer: no low tone
 TOUCH_EVERY = 5   # polls of 0.2 s: the file is touched every second (the daemon takes it for fresh up to 10 s)

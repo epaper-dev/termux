@@ -34,6 +34,7 @@ PTT_MODE="auto"         # auto | hold | tap: the mode of Claude Code's /voice (a
 PTT_INTERVAL=50         # milliseconds between the repeats of hold mode
 PTT_WARMUP=1200         # milliseconds between the first key and the repeats of hold mode (Claude Code starts its recorder with the first key; under 2000)
 PTT_MAX=120             # seconds after which hold mode / tap mode stop waiting for `ptt stop`
+FOCUS_HOLD=2           # seconds the music stays down after the last text or recording (two rounds of the daemon each; 0 = up at once)
 PTT_BEEP="on"           # on | off: a high beep when the recorder of Claude Code runs after `ptt start` (speak now), a low one when it ends
 THEME_FOLLOW="on"       # on | off: "Auto epaper" follows light/dark (rootbridge theme)
 THEME_RESTART="off"     # on | off: fallback, restart Claude Code (--continue) after a change
@@ -98,6 +99,8 @@ rb_load_config() {
                 [[ "$val" =~ ^[0-9]{1,4}$ ]] && [ "$val" -le 1500 ] && PTT_WARMUP="$val" ;;
             PTT_MAX)
                 [[ "$val" =~ ^[0-9]{1,4}$ ]] && [ "$val" -ge 1 ] && PTT_MAX="$val" ;;
+            FOCUS_HOLD)
+                [[ "$val" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$val))" -le 60 ] && FOCUS_HOLD="$((10#$val))" ;;
             THEME_FOLLOW|THEME_RESTART|GUEST_ISOLATE|TOOL_CLAUDE|TOOL_CODEX|TOOL_OPENCODE|VOICE|SPEAK|SIDEKEY|HEADSET|HOMEKEY|PTT_BEEP)
                 case "$val" in on|off) printf -v "$key" '%s' "$val" ;; esac ;;
             CLAUDE_ARGS)
@@ -641,7 +644,7 @@ rb_proc_start() {
 # ready, speak-ready) or Claude Code
 # records for /voice (a recorder, rb_find_recorders), our
 # Termux:API holds the audio focus for speech (AudioFocus): Android turns music down, like for a navigation app, and
-# lets it up again RB_FOCUS_HOLD rounds after the player and the recorder are gone (the music stays down between two texts). A phone call (or the focus lost to one) ends the reading: PulseAudio would
+# lets it up again FOCUS_HOLD seconds (twice that many rounds) after the player and the recorder are gone (the music stays down between two texts). A phone call (or the focus lost to one) ends the reading: PulseAudio would
 # play right into it. The answer for a new player goes to speak-focus ("<pid> <answer>"); the player waits for it before
 # it plays, and does not play during a call.
 # Once asked for, the focus counts as held until Android confirms the release (a request without an answer in time may
@@ -653,7 +656,7 @@ rb_proc_start() {
 # pids) and Android's answer, the release, and when Termux:API does not answer.
 RB_SPEAK_FOCUS=""        # "" or held
 RB_SPEAK_FOCUS_PID=""    # the player that speak-focus answers
-RB_FOCUS_HOLD="${RB_FOCUS_HOLD:-8}"   # rounds (0.5 s each) without a player or recorder before the focus is released: between two texts the music stays down
+# RB_FOCUS_HOLD (environment, for tests): the rounds to hold, instead of 2 * FOCUS_HOLD (a round is 0.5 s)
 rb_focus_idle=0          # rounds in a row without a player or recorder
 RB_FOCUS_HELD="${TMPDIR:-/tmp}/rootbridge-audio-focus"
 rb_focus_miss=0          # questions in a row without an answer
@@ -710,7 +713,7 @@ rb_speak_focus() {
         if [ -n "$pid" ] && [ "$fdir:$pid" != "$RB_SPEAK_FOCUS_PID" ]; then
             rb_speak_focus_tell "$pid $answer" "$fdir" && RB_SPEAK_FOCUS_PID="$fdir:$pid"
         fi
-    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ] && [ "$((rb_focus_idle += 1))" -ge "$RB_FOCUS_HOLD" ]; then
+    elif [ "$RB_SPEAK_FOCUS" = held ] && [ "$rb_focus_skip" -eq 0 ] && [ "$((rb_focus_idle += 1))" -ge "${RB_FOCUS_HOLD:-$((FOCUS_HOLD * 2))}" ]; then
         case "$(rb_audio_focus release)" in
             released) rb_focus_state ""; rb_focus_miss=0; rb_focus_log "freigegeben" ;;
             failed) rb_focus_miss=0; rb_focus_log "Freigabe abgelehnt, die nächste Runde fragt wieder" ;;   # Android keeps it

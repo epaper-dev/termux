@@ -461,7 +461,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes
-  in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 4 seconds after the last text, so it does not swell between two texts. With the stock Termux:API music just plays on.
+  in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 2 seconds after the last text (`FOCUS_HOLD=` in the Termux config, 0 to 60 seconds), so it does not swell between two texts. With the stock Termux:API music just plays on.
 
 **Triggers without root** (the Termux app of this repository, `app/`, shows "Termux push to talk" to Android; each one runs `ptt toggle`: one
 event, the first starts talking, the next stops):

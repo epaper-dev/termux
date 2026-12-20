@@ -8,7 +8,13 @@ sound relay, the microphone and push to talk for Claude, the backup before root 
 without `rootbridge separation setup` everything works as in 2.1.2. Besides: Claude reads its answers aloud; the microphone goes off after
 a push-to-talk stop; Termux without clang.
 
+### Changed
+* **The beeps of push to talk are three times as loud** (`ptt` in Termux and `rootbridge-ptt-watch` in the separated guest; found on the
+  device: the high tone was hard to hear over music).
+
 ### Added
+* **`FOCUS_HOLD`: how long the music stays down** after the last text read aloud or the last recording (seconds, 0 to 60, default 2, was a fixed
+  4 seconds; found on the device: the music came back late). `RB_FOCUS_HOLD` (rounds) stays as an override for tests.
 * **Protected files in the guest of the separation** (sixth piece of the user separation, first half). `rootbridge protect on`
   (run at the end of `rootbridge separation setup`) makes the hooks and their settings (`/etc/claude-code`,
   `/etc/codex`, `/etc/termux-rootbridge.conf`, `/usr/local/lib/termux-rootbridge`) and the programs of the guest scripts in the copy
