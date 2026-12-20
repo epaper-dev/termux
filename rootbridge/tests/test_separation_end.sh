@@ -191,7 +191,7 @@ run j off
 check "off danach wieder: Erfolg (der weitere Test geht von aus aus)" "0 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
 check "off, danach: die Arbeit von claude (geändert in der Kopie) liegt in /root/work, die vom alten Gast ist in der Sicherung" "agent" "$(cat "$OLD/root/work/proj/changed-here.txt")"
 run j on; run j off
-check "off, nochmal ohne Änderung: nichts Neues, nichts gesichert, die Arbeit unverändert gemeldet" "1 1" "$(grep -c 'zurück: 0 Dateien übernommen, 0 ältere' "$T/out.txt") $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")"
+check "off, nochmal ohne Änderung (in derselben Sekunde): nichts Neues, nichts gesichert, die Arbeit unverändert gemeldet" "1 1" "$(grep -c 'zurück: 0 Dateien übernommen, 0 ältere' "$T/out.txt") $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")" || cat "$T/out.txt"
 # only the old guest changed the work: it stays, and the reference does not move (a later change of the agent is a conflict)
 before=$(stat -c %Y "$DEST/.back-done"); sleep 1; run j on; printf 'only-here' > "$OLD/root/work/only-old.txt"; run j off
 check "off, nur der alte Gast hat die Arbeit geändert: sie bleibt, die Bezugszeit rückt nicht vor" "0 only-here $before" "$RC $(cat "$OLD/root/work/only-old.txt") $(stat -c %Y "$DEST/.back-done")"

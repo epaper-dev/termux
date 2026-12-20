@@ -121,12 +121,12 @@ if [ "$action" = work ] || [ "$action" = back ]; then
                 workaction=replace
             fi
         fi
-        stamp=$(date +%Y%m%d-%H%M%S) || die "Die Zeit ließ sich nicht lesen"
+        stamp=$(date +%Y%m%d-%H%M%S)-$$ || die "Die Zeit ließ sich nicht lesen"   # with the process number: two returns in one second are two folders
         baseb="$src/root/.rootbridge-vor-rueckfuehrung"; bak="$baseb/$stamp"
         # the folder of the backups is made here, fresh: a link of the old guest in its place would send root out of the guest
         [ ! -L "$baseb" ] || die "$baseb ist ein Link: nichts getan"
         [ -d "$baseb" ] || mkdir "$baseb" || die "$baseb ließ sich nicht anlegen"
-        mkdir "$bak" || die "$bak ließ sich nicht anlegen (gibt es schon: noch eine Sekunde warten)"
+        mkdir "$bak" || die "$bak ließ sich nicht anlegen"
         [ "$(readlink -f "$bak")" = "$(readlink -f "$src/root")/.rootbridge-vor-rueckfuehrung/$stamp" ] || die "$bak liegt nicht im alten Gast: nichts getan"
         helper="$top/.back-merge.sh"; new="$top/.back-new"; saved="$top/.back-saved"
         trap 'rm -f "$helper" "$new" "$saved"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
