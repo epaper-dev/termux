@@ -18,7 +18,8 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
 #   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
-#   rootbridge separation off        the agents run in the old guest again (the copy stays but is outdated: remove, then setup)
+#   rootbridge separation off        the agents run in the old guest again (the copy stays)
+#   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the old guest got since is not in it)
 #   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the old guest (root)
 #   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
@@ -1014,13 +1015,13 @@ pm list packages -U @PKG@ </dev/null 2>&1'
     done
 }
 
-# separation_end off|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
+# separation_end off|on|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
 separation_end() {
     local what="$1" src script out answer discard=0 owner
     local -a su_args
     shift
     case $what in
-        off|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
+        off|on|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
         remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
                 [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
     esac
@@ -1032,7 +1033,7 @@ separation_end() {
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
             echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Die Kopie bleibt liegen, mit der Arbeit darin:"
             echo "  rootbridge separation work   holt sie in den alten Gast; rootbridge separation remove löscht die Kopie."
-            echo "Die Kopie ist danach veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
+            echo "Wieder in die Kopie: rootbridge separation on. Die Kopie ist veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
             echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
             read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
             case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
@@ -1049,6 +1050,29 @@ separation_end() {
             rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"
             rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
             echo "Fertig: die Agenten laufen im alten Gast." ;;
+        on)
+            separated && die "Die Agenten laufen schon getrennt"
+            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich die Kopie nicht prüfen"
+            for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
+            echo "Die Agenten starten wieder in der Kopie des Gastes in $RB_SEPARATION_DIR (mit den Homes, Anmeldungen und der Arbeit, die darin liegen)."
+            echo "Was seit dem Umzug im alten Gast (dem von proot-distro) entstanden ist, steht nicht in der Kopie und bleibt im alten Gast."
+            read -r -p "Zurück in die Kopie? [j/N] " answer || answer=""
+            case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            read -r -a su_args <<< "$SU_ARGS"
+            guest_free
+            mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+            # shellcheck disable=SC2064  # the path is fixed now on purpose
+            trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+            # root checks that no session runs, that the copy is finished and which agents still have their app
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" || die "$out"
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" agents "$RB_AGENT_PACKAGE" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" || die "$out"
+            printf '%s\n' "$out"
+            mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
+                && [ -s "$RB_SEPARATION_FLAG.new" ] && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" \
+                || { rm -f "$RB_SEPARATION_FLAG.new"; die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"; }
+            rb_audit SEPARATION-ON 0 "$RB_SEPARATION_DIR"
+            echo "Fertig: die Agenten laufen wieder in der Kopie." ;;
         work|remove)
             command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root geht das nicht"
             [ "$what" = remove ] && separated && die "Die Agenten laufen noch getrennt: erst rootbridge separation off"
@@ -1081,8 +1105,8 @@ separation_end() {
 cmd_separation() {
     local src script answer out note_before=0
     local -a su_args
-    case "${1:-}" in off|work|remove) separation_end "$@"; return ;; esac
-    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup|off|work|remove"
+    case "${1:-}" in off|on|work|remove) separation_end "$@"; return ;; esac
+    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup|off|on|work|remove"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"

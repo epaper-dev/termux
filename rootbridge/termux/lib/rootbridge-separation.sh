@@ -80,9 +80,10 @@ for entry in $found; do
 done
 
 # nobody but root gets in while the folder is built
-# (agents that run in an active copy keep the way to it: a run that fails must not shut them out)
+# (agents that run in an active copy keep the way to it: a run that fails must not shut them out, and neither does a run that
+# refuses a finished copy that is not active: rootbridge separation on uses it again)
 echo "Beginne in $top"   # rootbridge reads this: from here a copy may exist (and its note stays), before it nothing was made
-mkdir -p "$top" && chown 0:0 "$top" && { [ "$active" = 1 ] || chmod 700 "$top"; } || die "$top ließ sich nicht anlegen"
+mkdir -p "$top" && chown 0:0 "$top" && { [ "$active" = 1 ] || [ -e "$top/.complete" ] || chmod 700 "$top"; } || die "$top ließ sich nicht anlegen"
 g="$top/guest.part"
 
 # A copy is as old as the stop of the guest that it was made from: whoever worked in the old guest since is not in it. So a copy
@@ -95,7 +96,7 @@ if [ -d "$top/guest" ] && [ -e "$top/.building" ] && [ "$active" = 0 ]; then
     rm -rf "$top/guest" "$top/work" || die "Die unfertige Kopie ließ sich nicht entfernen"
 fi
 if [ -d "$top/guest" ] && [ "$active" = 0 ]; then
-    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen: sie ist veraltet (der alte Gast wurde seither benutzt). Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den alten Gast), dann rootbridge separation remove"
+    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen: sie ist veraltet (der alte Gast wurde seither benutzt). Zurück in diese Kopie: rootbridge separation on. Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den alten Gast), dann rootbridge separation remove"
 fi
 if [ ! -d "$top/guest" ]; then
     rm -f "$top/.complete"; : > "$top/.building" || die "Die Markierung ließ sich nicht schreiben"

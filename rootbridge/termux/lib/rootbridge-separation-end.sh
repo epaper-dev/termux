@@ -4,6 +4,8 @@
 #
 # stdin: the folder of the separation, the folder of the processes (/proc), the action, then
 #   check   nothing more: exit 0 when no session runs (rootbridge separation off, before it takes the agents out of the separation)
+#   agents  the name of the apps ("dev.epaper.rootbridge.agent"): the copy has to be finished (.complete); prints the agents whose app
+#           still has the number the copy knows (rootbridge separation on, after no session ran)
 #   work    the old guest (rootfs of proot-distro) and the owner of Termux ("<uid>:<gid>"): the work folder of each agent (what it
 #           made in /root/work) is copied to /root/work-from-<agent> of the old guest, owned by Termux; the shared folder to
 #           /root/share-from-separation and the old work that no agent took over yet (work/) to /root/work-from-unclaimed; nothing
@@ -24,7 +26,7 @@ plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;
 { read -r top && read -r procdir && read -r action; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$procdir" || die "unerwarteter Pfad"
 case $top in /*/*/*) ;; *) die "unerwarteter Ordner der Trennung: $top" ;; esac
-case $action in check|work|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
+case $action in check|agents|work|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
 # nothing there (a setup that was cut off before it made the folder): nothing to do, rootbridge may forget its note
 [ -e "$top" ] || [ -L "$top" ] || { echo "$top gibt es nicht: nichts zu tun"; exit 0; }
 # the folder is what rootbridge separation setup made: root's, with its marks (nothing else is ever deleted)
@@ -39,6 +41,25 @@ for c in "$procdir"/[0-9]*/comm; do
 done
 
 if [ "$action" = check ]; then echo "check: keine Sitzung läuft"; exit 0; fi
+if [ "$action" = agents ]; then
+    # the agents of a finished copy that still have their app under the number the copy knows: "<name>: Benutzernummer <uid>", the
+    # lines rootbridge writes to its list of the agents
+    read -r apps || die "Eingabe unvollständig"
+    case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
+    { [ -f "$top/.complete" ] && [ ! -L "$top/.complete" ] && [ -d "$top/guest" ] && [ -f "$top/agents" ] && [ ! -L "$top/agents" ]; } \
+        || die "In $top liegt keine fertige Kopie: rootbridge separation setup (oder remove, wenn nichts darin gebraucht wird)"
+    found=0
+    while read -r name uid; do
+        case $name in ''|*[!a-z]*) continue ;; esac
+        case $uid in ''|*[!0-9]*) continue ;; esac
+        now=$(pm list packages -U "$apps.$name" </dev/null 2>/dev/null | sed -n "s/^package:$apps\.$name uid:\([0-9]*\).*/\1/p" | head -n 1)
+        if [ "$now" = "$uid" ]; then echo "$name: Benutzernummer $uid"; found=$((found + 1)); else echo "$name: App fehlt oder hat eine andere Nummer, übersprungen"; fi
+    done < "$top/agents"
+    [ "$found" -gt 0 ] || die "Kein Agent hat seine App unter der Nummer der Kopie: rootbridge agents-install"
+    # the way in for the agents (a refused setup of an earlier version left the folder closed: 700)
+    chmod 711 "$top" || die "$top ließ sich nicht öffnen"
+    exit 0
+fi
 if [ "$action" = work ]; then
     { read -r src && read -r owner; } || die "Eingabe unvollständig"
     plain_path "$src" || die "unerwarteter Pfad"
