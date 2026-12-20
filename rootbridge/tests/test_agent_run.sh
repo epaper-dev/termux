@@ -67,6 +67,7 @@ cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 if [ "$1" = -c ]; then shift; echo "su-root" >> "$STUB_LOG"; exec sh -c "$1"; fi
 echo "su-agent $*" >> "$STUB_LOG"
+echo "$PWD" >> "$STUB_LOG.folder"
 [ -z "${STUB_READ_STDIN:-}" ] || echo "stdin of ${*:2:1}: $(cat)" >> "$STUB_LOG"
 STUB
 cat > "$T/stubs/chown" <<'STUB'
@@ -155,6 +156,9 @@ check "Start: das Home des Agenten ist /root" 1 "$(has "$call" " -b $DEST/home/c
 check "Start: der eigene Arbeitsordner ist /root/work" 1 "$(has "$call" " -b $DEST/workdirs/claude:/root/work ")"
 check "Start: /dev/fd und stdin/stdout/stderr wie bei proot-distro (Prozess-Ersetzung in Bash)" 4 \
     "$(printf '%s' "$call" | grep -o -e '-b /proc/self/fd:/dev/fd' -e '-b /proc/self/fd/0:/dev/stdin' -e '-b /proc/self/fd/1:/dev/stdout' -e '-b /proc/self/fd/2:/dev/stderr' | wc -l)"
+check "Start: /proc steht vor den Bindungen von /proc/self/fd (sonst ist /proc/self ein Ordner nur mit fd)" 1 \
+    "$(has "$call" " -b /proc -b /proc/self/fd:/dev/fd ")"
+check "Start: su läuft in /, nicht im Ordner von Termux" "/" "$(tail -n 1 "$STUB_LOG.folder")"
 check "Start: der gemeinsame Ordner ist /root/share" 1 "$(has "$call" " -b $DEST/share:/root/share ")"
 check "Arbeitsordner: Claude übernimmt den alten, mit Inhalt" "old-work cfg" "$(cat "$DEST/workdirs/claude/repo/file") $(cat "$DEST/workdirs/claude/repo/.git/config")"
 check "Arbeitsordner: der alte Ort ist leer geräumt (work/ ist weg)" nein "$(exists "$DEST/work")"

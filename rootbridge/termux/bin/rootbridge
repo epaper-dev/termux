@@ -209,7 +209,9 @@ agent_run() {
     # -L corrects the size that lstat returns for links; it is not the emulation of hard links (that one writes into /.l2s of the
     # guest, where an agent cannot write: a new hard link may fail, to be seen on the device)
     cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent/proot $top/bin/proot -0 -L --kill-on-exit"
-    cmd="$cmd -r $top/guest -b /dev -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /proc -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge -b $top/tmp/$agent/guest:/tmp"
+    # /proc comes before the bindings of /proc/self/fd: the other way round proot shows /proc/self as a folder with only fd in it,
+    # and Claude Code and Codex find neither their folder nor their program (/proc/self/cwd, /proc/self/exe)
+    cmd="$cmd -r $top/guest -b /dev -b /proc -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge -b $top/tmp/$agent/guest:/tmp"
     # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
     # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
@@ -221,6 +223,8 @@ agent_run() {
     esac
     cmd="$cmd PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
+    # from /: the number of the agent may not enter the folder this runs in (the home of Termux), and proot would stop at it
+    cd / || die "In den Ordner / ließ sich nicht wechseln"
     exec "$RB_SU" -g "$RB_UID" -G 3003 -G "$RB_AGENT_GROUP" "$RB_UID" -c "$cmd"
 }
 
