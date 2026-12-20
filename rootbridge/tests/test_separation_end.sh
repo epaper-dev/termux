@@ -88,6 +88,32 @@ check "off: Erfolg, die Liste der Agenten ist weg, die Kopie bleibt, die Notiz �
 run j off
 check "off, schon aus: Fehler" 1 "$RC"
 
+# --- on: back into the copy (root checks that it is finished and which agents still have their app)
+run n on
+check "on, Antwort nein: nichts geändert" "0 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+STUB_HAS_SESSION=0 run j on
+check "on, eine Sitzung läuft: Fehler, keine Liste" "1 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+run j on
+check "on, keine App hat ihre Nummer: Fehler, keine Liste" "1 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+cat > "$T/stubs/pm" <<'STUB'
+#!/bin/bash
+# only the app of claude is installed (codex has none)
+case "$*" in *agent.claude*) echo "package:dev.epaper.rootbridge.agent.claude uid:10209" ;; esac
+STUB
+chmod +x "$T/stubs/pm"
+mv "$DEST/.complete" "$DEST/.complete.away"
+run j on
+check "on, die Kopie ist nicht fertig (.complete fehlt): Fehler, keine Liste" "1 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+mv "$DEST/.complete.away" "$DEST/.complete"
+chmod 700 "$DEST"      # an earlier setup that was refused left it closed
+run j on
+check "on: der Ordner der Kopie ist wieder offen für die Agenten (711)" 711 "$(stat -c %a "$DEST")"
+check "on: Erfolg, die Liste nennt nur die Agenten mit App (claude), die Sperre ist weg" "0 claude nein" "$RC $(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//') $([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+run j on
+check "on, schon getrennt: Fehler" 1 "$RC"
+run j off
+check "off danach wieder: Erfolg (der weitere Test geht von aus aus)" "0 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+
 # --- work: the work of the agent goes into the old guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work
 check "work: Erfolg" 0 "$RC"
@@ -171,6 +197,6 @@ check "remove ohne Arbeit im Ordner: Erfolg ohne --discard-work" "0 nein" "$RC $
 
 # --- unknown word
 run j frob
-check "unbekanntes Wort: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'setup|off|work|remove' "$T/out.txt")"
+check "unbekanntes Wort: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'setup|off|on|work|remove' "$T/out.txt")"
 
 finish

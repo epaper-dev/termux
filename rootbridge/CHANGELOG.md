@@ -33,6 +33,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
+* **`rootbridge separation on`**: after `off` (or when the list of the agents is gone) the copy of the guest is used again. `setup` refuses a
+  finished copy that is not active, and `remove` refuses while work lies in it: there was no way back into the copy. `on` asks, root checks
+  that the copy is finished (`.complete`), that no session runs and which agents still have their app under the number the copy knows
+  (`rootbridge-separation-end.sh agents`), and the list of the agents is written from that. What the old guest got since the move is not
+  in the copy. The message of `setup` names `on`. A refused `setup` no longer closes the folder of a finished copy (mode 700 shut the agents out); `on` opens it again (711). Test: `tests/test_separation_end.sh`.
 * **Its own `/tmp` for each agent** (found in the first start in the separated guest: Claude Code could not use `/tmp/claude-0`, which the
   copy had taken over from the old guest, owned by root). Each agent gets a `/tmp` of its own (`tmp/<agent>/guest`, bound over `/tmp` of
   the guest, owned by its number, mode 1777). `tmp/<agent>` is root's now (group = the number of the agent, mode 710: the agent only
