@@ -15,6 +15,28 @@ say() { printf '%s\n' "$*"; }
 
 if command -v rootbridge >/dev/null 2>&1; then rootbridge stop 2>/dev/null || true; fi
 
+# the separation of the agents (rootbridge separation setup): the copy of the guest, the homes and the work of the agents lie in
+# /data/local/rootbridge, root's, with the immutable flag. Deleting them needs Android root and your yes; the work of the agents is
+# not deleted without it. Without a terminal, or when it is refused, the commands to do it by hand; nothing is uninstalled then.
+SEP="${RB_SEPARATION_DIR:-/data/local/rootbridge}"
+# (Termux cannot look into the folder of root: the note separation-copy says that a copy may be there; only `separation remove` deletes it)
+CONFDIR="$(dirname "${ROOTBRIDGE_CONFIG:-$HOME/.config/termux-rootbridge/config}")"
+here() { [ -d "$SEP" ] || [ -e "$CONFDIR/separation-copy" ] || [ -s "$CONFDIR/separation" ]; }
+if here; then
+    # the program of this checkout, not the installed one (an older installation may not know the commands)
+    [ -t 0 ] && [ -f "$REPO/termux/bin/rootbridge" ] \
+        && { [ ! -s "$CONFDIR/separation" ] || bash "$REPO/termux/bin/rootbridge" separation off; } \
+        && { ! here || bash "$REPO/termux/bin/rootbridge" separation remove; } || true
+    # an answer of no or an error leaves it: the commands are still there, so nothing is uninstalled
+    if here; then
+        say "Die Trennung der Agenten ist noch da ($SEP): nichts deinstalliert. Von Hand, solange rootbridge noch installiert ist:"
+        say "  rootbridge separation off; rootbridge separation work; rootbridge separation remove [--discard-work]"
+        say "Danach uninstall.sh noch einmal."
+        exit 1
+    fi
+    say "Trennung der Agenten entfernt."
+fi
+
 if [ "$DO_GUEST" = 1 ] && command -v proot-distro >/dev/null 2>&1; then
     CFG="$HOME/.config/termux-rootbridge/config"
     DISTRO="$(sed -n 's/^DISTRO=//p' "$CFG" 2>/dev/null | tail -n 1)"; DISTRO="${DISTRO:-ubuntu}"
