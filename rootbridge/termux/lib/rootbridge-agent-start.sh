@@ -29,6 +29,16 @@ export PATH
 umask 077
 
 die() { echo "$*" >&2; exit 1; }
+# each_path <f|d> <folder> <command and fixed arguments...>: the command with the paths of that type under the folder, 200 at a
+# time (a list from find -print0, so that any name stays one name). Not find ... -exec cmd {} +: the toybox find of Android hands the
+# command more than execve takes in a tree of tens of thousands of files ("Argument list too long"). The status is find's, then the
+# command's.
+each_path() {
+    t=$1; d=$2; shift 2
+    l=$(mktemp "$top/.paths.XXXXXX") || return 1
+    find "$d" -type "$t" -print0 > "$l" && xargs -r -0 -n 200 "$@" < "$l"; r=$?
+    rm -f "$l"; return $r
+}
 plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
 
 { read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio; } || die "Eingabe unvollständig"
@@ -55,8 +65,8 @@ home="$top/home/$name"
 
 # a work folder that nobody has taken over yet is for root alone (a move of an earlier version left it open to the group)
 if [ -d "$top/work" ] && [ ! -L "$top/work" ]; then
-    chown -hR 0:0 "$top/work" && find "$top/work" -type f -exec chmod go-rwx {} + \
-        && find "$top/work" -type d -exec chmod u=rwx,go=,g-s {} + || die "Der alte Arbeitsordner ließ sich nicht schließen"
+    chown -hR 0:0 "$top/work" && each_path f "$top/work" chmod go-rwx \
+        && each_path d "$top/work" chmod u=rwx,go=,g-s || die "Der alte Arbeitsordner ließ sich nicht schließen"
 fi
 
 # the home: the first start copies what the agent needs from the template, built beside it and put in place whole (no half
@@ -146,7 +156,7 @@ if [ ! -e "$wd" ]; then
             || die "Der Arbeitsordner von $name ließ sich nicht anlegen"
     fi
     chown -hR "$uid:$uid" "$new" \
-        && find "$new" -type d -exec chmod u=rwx,go=,g-s {} + && find "$new" -type f -exec chmod go-rwx {} + \
+        && each_path d "$new" chmod u=rwx,go=,g-s && each_path f "$new" chmod go-rwx \
         && mv "$new" "$wd" || die "Der Arbeitsordner von $name ließ sich nicht herrichten"
 fi
 [ -d "$wd" ] && [ ! -L "$wd" ] || die "Der Arbeitsordner von $name ist kein Ordner"

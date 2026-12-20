@@ -33,6 +33,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
+* **`rootbridge separation setup` with a big work folder** (found in the first run on the device: "find: exec sh: Argument list too long"
+  with about 40,000 files in `/root/work`). The root scripts no longer use `find ... -exec cmd {} +` for the work folder and the links
+  of the guest: `find -print0` writes a list and `xargs -0 -n 200` hands the paths over in batches (the toybox `find` of Android hands
+  over more than `execve` takes). The same in the first start of an agent (`rootbridge-agent-start.sh`). Test: `tests/test_separation.sh`
+  (450 files, a name with a line break).
 * **The way back from the separation** (sixth piece of the user separation, last part): `rootbridge separation off` (root checks first that no session runs, a shell outside tmux included; the agents start in the old
   guest again; the copy stays but is outdated, so a new separation needs `remove` and `setup`), `separation work` (the work of each
   agent from its work folder into `/root/work-from-<agent>` of the old guest, the shared folder into `/root/share-from-separation`, old

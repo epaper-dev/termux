@@ -22,6 +22,16 @@ umask 077
 reserve_kb=3000000      # that much stays free on /data
 
 die() { echo "$*" >&2; exit 1; }
+# each_path <f|d> <folder> <command and fixed arguments...>: the command with the paths of that type under the folder, 200 at a
+# time (a list from find -print0, so that any name stays one name). Not find ... -exec cmd {} +: the toybox find of Android hands the
+# command more than execve takes in a tree of tens of thousands of files ("Argument list too long"). The status is find's, then the
+# command's.
+each_path() {
+    t=$1; d=$2; shift 2
+    l=$(mktemp "$top/.paths.XXXXXX") || return 1
+    find "$d" -type "$t" -print0 > "$l" && xargs -r -0 -n 200 "$@" < "$l"; r=$?
+    rm -f "$l"; return $r
+}
 plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
 
 { read -r top && read -r src && read -r prefix && read -r apps && read -r agents && read -r procdir && read -r active; } \
@@ -100,7 +110,7 @@ if [ ! -d "$top/guest" ]; then
     [ "$free" -gt $((need + reserve_kb)) ] || die "Zu wenig Platz (es müssen $((reserve_kb / 1024)) MB frei bleiben)"
     mkdir "$g" || die "$g ließ sich nicht anlegen"
     # whatever goes wrong from here on, a half built copy does not stay (the disk may be nearly full already)
-    trap 'rm -rf "$g" "$top/work" "$top/.l2s-fix.sh" "$top/.work-unshare.sh" "$top/.l2s-ok"' EXIT
+    trap 'rm -rf "$g" "$top/work" "$top/.l2s-fix.sh" "$top/.work-unshare.sh" "$top/.l2s-ok" "$top"/.paths.*' EXIT
     echo "Kopiere den Gast ..."
     cp -a "$src/." "$g/" || die "Kopieren fehlgeschlagen"
 
@@ -127,9 +137,11 @@ for link; do
 done
 FIX
     : > "$top/.l2s-ok"
-    find "$g" -xdev -path "$g/.l2s" -prune -o -type l -exec sh "$fix" "$g" "$top" {} + \
+    links=$(mktemp "$top/.paths.XXXXXX") || die "Die Liste der Links ließ sich nicht anlegen"
+    find "$g" -xdev -path "$g/.l2s" -prune -o -type l -print0 > "$links" \
+        && xargs -r -0 -n 200 sh "$fix" "$g" "$top" < "$links" \
         && [ -e "$top/.l2s-ok" ] || die "Nicht alle Links des Gastes ließen sich auflösen (der Name steht oben)"
-    rm -f "$fix" "$top/.l2s-ok"
+    rm -f "$fix" "$top/.l2s-ok" "$links"
     rm -rf "$g/.l2s"
 
     chown -hR 0:0 "$g" || die "Besitzer ließ sich nicht setzen"
@@ -156,11 +168,11 @@ for f; do
 done
 UNSHARE
     : > "$top/.l2s-ok"
-    find "$top/work" -type f -exec sh "$unshare" "$top" {} + \
+    each_path f "$top/work" sh "$unshare" "$top" \
         && [ -e "$top/.l2s-ok" ] || die "Eine Datei im Arbeitsordner ließ sich nicht vom Gast lösen (der Name steht oben)"
     rm -f "$unshare" "$top/.l2s-ok"
     chown -hR 0:0 "$top/work" \
-        && find "$top/work" -type f -exec chmod go-rwx {} + && find "$top/work" -type d -exec chmod u=rwx,go=,g-s {} + \
+        && each_path f "$top/work" chmod go-rwx && each_path d "$top/work" chmod u=rwx,go=,g-s \
         || die "Der Arbeitsordner ließ sich nicht herrichten"
     mv "$g" "$top/guest" || die "Der Gast ließ sich nicht an seinen Platz legen"
     trap - EXIT
@@ -168,8 +180,8 @@ fi
 
 # a work folder that nobody has taken over yet is for root alone (an earlier run left it open to the group)
 if [ -d "$top/work" ] && [ ! -L "$top/work" ]; then
-    chown -hR 0:0 "$top/work" && find "$top/work" -type f -exec chmod go-rwx {} + \
-        && find "$top/work" -type d -exec chmod u=rwx,go=,g-s {} + || die "Der Arbeitsordner ließ sich nicht schließen"
+    chown -hR 0:0 "$top/work" && each_path f "$top/work" chmod go-rwx \
+        && each_path d "$top/work" chmod u=rwx,go=,g-s || die "Der Arbeitsordner ließ sich nicht schließen"
 fi
 
 mkdir -p "$top/home" && chown 0:0 "$top/home" && chmod 711 "$top/home" || die "$top/home ließ sich nicht anlegen"
