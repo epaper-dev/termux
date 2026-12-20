@@ -163,10 +163,8 @@ fi
 mkdir -p "$top/share" && chown "0:$group" "$top/share" && chmod 2770 "$top/share" || die "share ließ sich nicht anlegen"
 
 # the folders of proot and of the guest scripts
-for d in state; do
-    mkdir -p "$top/$d/$name" && chown 0:0 "$top/$d" && chown "$uid:$uid" "$top/$d/$name" \
-        && chmod 711 "$top/$d" && chmod 700 "$top/$d/$name" || die "$d/$name ließ sich nicht anlegen"
-done
+mkdir -p "$top/state/$name" && chown 0:0 "$top/state" && chown "$uid:$uid" "$top/state/$name" \
+    && chmod 711 "$top/state" && chmod 700 "$top/state/$name" || die "state/$name ließ sich nicht anlegen"
 # tmp/<agent> is root's (the agent and root only walk through it: group = its number, 710), so the agent cannot rename or replace what
 # is in it; in it the folder proot of the agent (its temporary files) and guest (its /tmp, below)
 t="$top/tmp/$name"
