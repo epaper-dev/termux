@@ -107,6 +107,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **Claude Code and Codex start in the guest of the separation.** There `/proc/self` was a folder with only `fd` in it
+  (proot, because the bindings of `/proc/self/fd` came before `/proc`), so `/proc/self/cwd` and `/proc/self/exe` did not exist:
+  Claude Code stopped with "Path /root/work does not exist", Codex could not find its own program. `/proc` now comes first. The
+  start also runs from `/`, no longer from the home of Termux, which the number of the agent may not enter (proot stopped with
+  "can't chdir to ... Permission denied").
 * **`rootbridge help` shows the whole list again**, it ended at `voice speak`.
 * **Codex reviews the commits again.** Under proot the sandbox of Codex did not start in a Debian guest, so Codex saw
   nothing, still answered `ALLOW` and the hook counted it. The review now runs `codex exec` without any tool (the sandbox
