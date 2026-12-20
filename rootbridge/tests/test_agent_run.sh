@@ -50,6 +50,10 @@ printf 'github-login' > "$R/.config/gh/hosts.yml"
 printf 'ssh-key' > "$R/.ssh/id_ed25519"
 mkdir -p "$R/.local/share/rootbridge"; printf 'my-voice' > "$R/.local/share/rootbridge/voice.wav"
 printf 'export ANTHROPIC_API_KEY=sk-private' > "$R/.bashrc"; printf 'export TOKEN=profile-secret' > "$R/.profile"
+mkdir -p "$DEST/guest/usr/bin"; printf 'tool' > "$DEST/guest/usr/bin/tool"; mkdir -p "$DEST/guest/tmp"; ln "$DEST/guest/usr/bin/tool" "$DEST/guest/tmp/hardlink"
+mkdir -p "$DEST/guest/tmp/claude-0"; printf 'conversation' > "$DEST/guest/tmp/claude-0/task.txt"
+printf 'private-of-codex' > "$DEST/guest/tmp/codex-file"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$DEST/guest/tmp/dead.sock"   # a socket of a session that is over   # the /tmp of the old guest, in the copy
 mkdir -p "$DEST/guest/etc/skel"; printf 'skel-bashrc\n' > "$DEST/guest/etc/skel/.bashrc"; printf 'skel-profile' > "$DEST/guest/etc/skel/.profile"
 mkdir -p "$DEST/guest/etc"; echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
 printf 'history' > "$R/.bash_history"
@@ -81,6 +85,7 @@ if [ "\$1" = -c ]; then
     case "\$2 \$3" in
         "%u $DEST") echo 0; exit 0 ;;
         "%u $DEST/home/claude") echo 10209; exit 0 ;;
+        "%u $DEST/guest/tmp/codex-file") echo 10210; exit 0 ;;      # something Codex made in /tmp of the copy before it had its own
         "%u $DEST/home/codex") echo 10210; exit 0 ;;
         "%u $DEST/home/opencode") echo 10211; exit 0 ;;
         "%u $T/home") echo 10256; exit 0 ;;
@@ -144,7 +149,7 @@ call="$(agent_call)"
 check "Start: Erfolg" 0 "$RC"
 check "Start: su mit Benutzernummer, Gruppe des Arbeitsordners und Internet" 1 "$(has "$call" 'su-agent -g 10209 -G 3003 -G 5700 10209 -c ')"
 check "Start: umask 007 für den gemeinsamen Arbeitsordner" 1 "$(has "$call" ' -c umask 007 && LD_LIBRARY_PATH=')"
-check "Start: proot aus dem Ordner der Trennung" 1 "$(has "$call" "LD_LIBRARY_PATH=$DEST/bin PROOT_LOADER=$DEST/bin/loader PROOT_TMP_DIR=$DEST/tmp/claude $DEST/bin/proot -0 -L --kill-on-exit")"
+check "Start: proot aus dem Ordner der Trennung" 1 "$(has "$call" "LD_LIBRARY_PATH=$DEST/bin PROOT_LOADER=$DEST/bin/loader PROOT_TMP_DIR=$DEST/tmp/claude/proot $DEST/bin/proot -0 -L --kill-on-exit")"
 check "Start: der Gast der Trennung ist die Wurzel" 1 "$(has "$call" " -r $DEST/guest ")"
 check "Start: das Home des Agenten ist /root" 1 "$(has "$call" " -b $DEST/home/claude:/root ")"
 check "Start: der eigene Arbeitsordner ist /root/work" 1 "$(has "$call" " -b $DEST/workdirs/claude:/root/work ")"
@@ -194,7 +199,17 @@ check "Home: die Shell-Dateien sind die Vorlage des Systems mit der PATH-Zeile, 
     "$(cd "$DEST/home/claude" && printf '%s %s %s %s' "$(head -n 1 .bashrc)" "$(cat .profile)" "$(grep -c '^export PATH=.*\.opencode/bin' .bashrc)" "$(grep -rl 'sk-private\|profile-secret' "$DEST/home" 2>/dev/null | head -n 1 | grep -q . && echo ja || echo nein)")"
 check "Home claude: nicht die Einstellungen von OpenCode und Codex (ein Anbieter oder Header kann einen Schlüssel darin haben)" "nein nein" "$(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.codex/config.toml")"
 check "Home: was sonst in /root herumliegt, kommt nicht mit" "nein nein nein nein" "$(exists "$DEST/home/claude/.bash_history") $(exists "$DEST/home/claude/keys") $(exists "$DEST/home/claude/.local/share/rootbridge") $(exists "$DEST/home/claude/.config/gcloud")"
-check "Ordner von proot: dem Agenten" 1 "$(grep -c "^chown 10209:10209 $DEST/tmp/claude" "$STUB_LOG")"
+check "tmp/claude gehört Root, die Gruppe des Agenten darf nur hindurch (710); proot darin gehört dem Agenten (700)" "1 1 710 700" \
+    "$(grep -c "^chown -h 0:10209 $DEST/tmp/claude$" "$STUB_LOG") $(grep -c "^chown -h 10209:10209 $DEST/tmp/claude/proot$" "$STUB_LOG") $(stat -c %a "$DEST/tmp/claude") $(stat -c %a "$DEST/tmp/claude/proot")"
+check "Eigenes /tmp des Agenten: dem Agenten übereignet, offen wie /tmp (1777)" "1 1777" "$(grep -c "^chown -hR 10209:10209 $DEST/tmp/.new-claude$" "$STUB_LOG") $(stat -c %a "$DEST/tmp/claude/guest")"
+check "Das /tmp der Kopie geht an Claude (das Gespräch geht weiter), in der Kopie bleibt nur die Datei von Codex, offen wie /tmp (1777)" "conversation 1 1777" \
+    "$(cat "$DEST/tmp/claude/guest/claude-0/task.txt") $(find "$DEST/guest/tmp" -mindepth 1 | wc -l) $(stat -c %a "$DEST/guest/tmp")"
+check "Das /tmp von Claude: was ein anderer Agent in /tmp der Kopie gemacht hat, geht nicht an Claude und bleibt in der Kopie" "nein private-of-codex" \
+    "$([ -e "$DEST/tmp/claude/guest/codex-file" ] && echo ja || echo nein) $(cat "$DEST/guest/tmp/codex-file")"
+check "Das /tmp von Claude: ein Socket aus einer beendeten Sitzung kommt nicht mit" nein "$([ -e "$DEST/tmp/claude/guest/dead.sock" ] && echo ja || echo nein)"
+check "Das /tmp von Claude: ein Hardlink auf eine Datei des Gastes ist eine eigene Datei geworden (das chown trifft nicht den Gast)" "tool 0" \
+    "$(cat "$DEST/tmp/claude/guest/hardlink") $([ "$DEST/tmp/claude/guest/hardlink" -ef "$DEST/guest/usr/bin/tool" ] && echo 1 || echo 0)"
+check "Start: das /tmp des Agenten liegt über /tmp des Gastes (nicht das der Kopie)" 1 "$(has "$call" " -b $DEST/tmp/claude/guest:/tmp ")"
 
 # --- the second start keeps what the agent changed in its home
 printf 'changed' > "$DEST/home/claude/.claude/credentials"

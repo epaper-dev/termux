@@ -13,7 +13,7 @@
 #   workdirs/<agent> the work folder of the agent (/root/work in its guest): nobody else gets in. The first start of Claude takes
 #                  over what the move put in work/ (the old /root/work); the other agents start with an empty one
 #   share/         the one folder all agents share (/root/share): root:group, 2770, the way to hand something to another agent
-#   tmp/<agent>    the temporary folder of proot
+#   tmp/<agent>    root's (the agent only walks through it): proot is the temporary folder of proot, guest the /tmp of the agent in the guest
 #   state/<agent>  /var/lib/termux-rootbridge of the guest scripts (locks, the stamps of the updates): the one of the guest is
 #                  root's, and an update that cannot write its stamp would run at every start
 #   stage/         where the daemon of Termux works on the requests of the agents and makes its answers before it puts them into a
@@ -163,10 +163,52 @@ fi
 mkdir -p "$top/share" && chown "0:$group" "$top/share" && chmod 2770 "$top/share" || die "share ließ sich nicht anlegen"
 
 # the folders of proot and of the guest scripts
-for d in tmp state; do
-    mkdir -p "$top/$d/$name" && chown 0:0 "$top/$d" && chown "$uid:$uid" "$top/$d/$name" \
-        && chmod 711 "$top/$d" && chmod 700 "$top/$d/$name" || die "$d/$name ließ sich nicht anlegen"
-done
+mkdir -p "$top/state/$name" && chown 0:0 "$top/state" && chown "$uid:$uid" "$top/state/$name" \
+    && chmod 711 "$top/state" && chmod 700 "$top/state/$name" || die "state/$name ließ sich nicht anlegen"
+# tmp/<agent> is root's (the agent and root only walk through it: group = its number, 710), so the agent cannot rename or replace what
+# is in it; in it the folder proot of the agent (its temporary files) and guest (its /tmp, below)
+t="$top/tmp/$name"
+mkdir -p "$t" && chown 0:0 "$top/tmp" && chmod 711 "$top/tmp" && chown -h "0:$uid" "$t" && chmod 710 "$t" || die "tmp/$name ließ sich nicht anlegen"
+[ -d "$t/proot" ] && [ ! -L "$t/proot" ] || { rm -f "$t/proot" && mkdir "$t/proot"; } || die "tmp/$name/proot ließ sich nicht anlegen"
+chown -h "$uid:$uid" "$t/proot" && chmod 700 "$t/proot" || die "tmp/$name/proot ließ sich nicht herrichten"
+
+# the /tmp of the agent: its own (tmp/<agent>/guest, bound over /tmp of the guest). The /tmp of the copy is the one of the old guest,
+# with what its sessions left there (for Claude Code the files of the conversations that go on), and it belongs to root: the first
+# start of Claude takes it over (a copy with files of their own: a file of /tmp that is a hard link of a file of the guest must not
+# become Claude's by the chown), the others start with an empty one
+tg="$t/guest"
+if [ ! -e "$tg" ] && [ ! -L "$tg" ]; then
+    new="$top/tmp/.new-$name"        # in the folder of root's, not in the one of the agent
+    ro=$(stat -c %u "$top/guest") || die "$top/guest ließ sich nicht lesen"      # the owner of the copy: root
+    if [ ! -e "$new" ]; then
+        rm -rf "$new.part"
+        mkdir "$new.part" || die "Das /tmp von $name ließ sich nicht anlegen"
+        if [ "$name" = claude ] && [ -d "$top/guest/tmp" ] && [ ! -L "$top/guest/tmp" ]; then
+            # only what came from the old guest: it is owned by the owner of the copy (root). What an agent made in /tmp of the copy
+            # before it had a /tmp of its own is not Claude's and stays where it is (in a folder of the old guest, with a file of
+            # another number in it, the whole folder). The sockets of sessions that are over lead nowhere and cp cannot copy
+            # them: they go. The rest has to be copied whole, or the start stops (nothing is deleted before the copy is in place).
+            find "$top/guest/tmp" -type s -user "$ro" -delete || die "Die Sockets in /tmp der Kopie ließen sich nicht entfernen"
+            for e in "$top/guest/tmp"/* "$top/guest/tmp"/.[!.]* "$top/guest/tmp"/..?*; do
+                [ -e "$e" ] || [ -L "$e" ] || continue
+                [ "$(stat -c %u "$e")" = "$ro" ] && [ -z "$(find "$e" ! -user "$ro" | head -n 1)" ] || continue
+                cp -a "$e" "$new.part/" || die "Das /tmp der Kopie ließ sich nicht für $name kopieren (Platz?): nichts geändert, der nächste Start versucht es noch einmal"
+            done
+        fi
+        mv -T "$new.part" "$new" || die "Das /tmp von $name ließ sich nicht anlegen"
+    fi
+    chown -hR "$uid:$uid" "$new" && chmod 1777 "$new" && mv -T "$new" "$tg" || die "Das /tmp von $name ließ sich nicht herrichten"
+    # what went to Claude leaves the copy (only after the whole of it is Claude's); the folder stays, open like any /tmp
+    if [ "$name" = claude ] && [ -d "$top/guest/tmp" ] && [ ! -L "$top/guest/tmp" ]; then
+        for e in "$top/guest/tmp"/* "$top/guest/tmp"/.[!.]* "$top/guest/tmp"/..?*; do
+            [ -e "$e" ] || [ -L "$e" ] || continue
+            [ "$(stat -c %u "$e")" = "$ro" ] && [ -z "$(find "$e" ! -user "$ro" | head -n 1)" ] || continue
+            rm -rf "$e" || die "/tmp der Kopie ließ sich nicht leeren"
+        done
+        chmod 1777 "$top/guest/tmp" || die "/tmp der Kopie ließ sich nicht herrichten"
+    fi
+fi
+[ -d "$tg" ] && [ ! -L "$tg" ] || die "Das /tmp von $name ist kein Ordner"
 
 # the exchange folder: Termux (its daemon) writes the answers, the agent its requests
 tuid=$(stat -c %u "$thome") || die "$thome ließ sich nicht lesen"

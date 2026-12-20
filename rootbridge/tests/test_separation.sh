@@ -24,6 +24,7 @@ printf 'talloc' > "$P/lib/libtalloc.so.2.4.2"; ln -s libtalloc.so.2.4.2 "$P/lib/
 printf 'shmem' > "$P/lib/libandroid-shmem.so"
 # the guest: a program, a work folder with a repository, and two hard links as proot makes them (links into /.l2s, written
 # with the path of the old guest: a link that points to a link that points to the file)
+mkdir -p "$OLD/tmp/claude-0"; printf 'private' > "$OLD/tmp/claude-0/session.txt"   # what a session of the old guest left in /tmp
 printf 'git' > "$OLD/usr/bin/git"; printf 'config' > "$OLD/root/work/repo/.git/config"
 printf '#!/bin/sh\n' > "$OLD/root/work/run.sh"; chmod 700 "$OLD/root/work/run.sh"
 # a file with two names, one in the guest and one in the work folder (a clone with hard links)
@@ -135,6 +136,7 @@ check "Ja: zwei Links im Gast sind wieder ein Hardlink derselben Datei (kein zwe
 check "Ja: der Link im Arbeitsordner hat eine eigene Datei" 0 "$([ "$DEST/work/repo/.git/pack" -ef "$DEST/guest/usr/bin/pack-link" ] && echo 1 || echo 0)"
 check "Ja: der Link ist keiner mehr (System)" 0 "$([ -L "$DEST/guest/usr/bin/pack-link" ] && echo 1 || echo 0)"
 check "Ja: ein gewöhnlicher Link bleibt ein Link" /etc/hostname "$(readlink "$DEST/guest/etc/hostname-link")"
+check "Ja: /tmp der Kopie kommt mit (Claude übernimmt es beim ersten Start)" private "$(cat "$DEST/guest/tmp/claude-0/session.txt")"
 check "Ja: der Ordner /.l2s ist weg" 0 "$([ -e "$DEST/guest/.l2s" ] && echo 1 || echo 0)"
 check "Ja: der Arbeitsordner ist aus /root heraus" 1 "$([ -d "$DEST/work/repo" ] && [ ! -e "$DEST/guest/root/work/repo" ] && echo 1 || echo 0)"
 check "Ja: /root/work im Gast bleibt als leerer Ordner" 0 "$(find "$DEST/guest/root/work" -mindepth 1 | wc -l)"

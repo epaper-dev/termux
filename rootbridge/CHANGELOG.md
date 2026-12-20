@@ -33,6 +33,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
+* **Its own `/tmp` for each agent** (found in the first start in the separated guest: Claude Code could not use `/tmp/claude-0`, which the
+  copy had taken over from the old guest, owned by root). Each agent gets a `/tmp` of its own (`tmp/<agent>/guest`, bound over `/tmp` of
+  the guest, owned by its number, mode 1777). `tmp/<agent>` is root's now (group = the number of the agent, mode 710: the agent only
+  walks through it and cannot rename or replace what is in it); the temporary folder of proot moved to `tmp/<agent>/proot`. Claude takes over the `/tmp` of the copy at its first start, as it takes the old work folder,
+  so the files of the conversations that go on are there; the copy keeps an empty `/tmp`; Codex and OpenCode start with an empty one.
 * **`rootbridge separation setup` with a big work folder** (found in the first run on the device: "find: exec sh: Argument list too long"
   with about 40,000 files in `/root/work`). The root scripts no longer use `find ... -exec cmd {} +` for the work folder and the links
   of the guest: `find -print0` writes a list and `xargs -0 -n 200` hands the paths over in batches (the toybox `find` of Android hands

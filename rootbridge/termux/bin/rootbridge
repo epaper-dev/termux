@@ -207,8 +207,8 @@ agent_run() {
     # umask 007: what an agent leaves in /root/share is writable for the others (the group), and for nobody else
     # -L corrects the size that lstat returns for links; it is not the emulation of hard links (that one writes into /.l2s of the
     # guest, where an agent cannot write: a new hard link may fail, to be seen on the device)
-    cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent $top/bin/proot -0 -L --kill-on-exit"
-    cmd="$cmd -r $top/guest -b /dev -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /proc -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge"
+    cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent/proot $top/bin/proot -0 -L --kill-on-exit"
+    cmd="$cmd -r $top/guest -b /dev -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /proc -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge -b $top/tmp/$agent/guest:/tmp"
     # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
     # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
