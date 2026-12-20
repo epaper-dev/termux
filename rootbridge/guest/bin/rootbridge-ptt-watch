@@ -96,10 +96,13 @@ def watch(proc=PROC, mark=None, play=tone, sleep=time.sleep, beep=BEEP, rounds=N
     """Looks every 0.1 s for a recorder that was not there before. At once it marks `recording` and touches it while the recorder runs;
     with `beep` it plays high after SETTLE seconds if the recorder still lives and low when it has ended. `rounds` ends the loop (tests)."""
     mark = mark or Mark()
+    parent = os.getppid()   # rootbridge-claude, which started this: when it is gone the session is over
     known = recorders(proc)   # the ones that run when this starts were left behind: no mark, no beep for them
     n = 0
     while rounds is None or n < rounds:
         n += 1
+        if os.getppid() != parent:
+            return
         now = recorders(proc)
         for pid in sorted(now - known):
             known.add(pid)

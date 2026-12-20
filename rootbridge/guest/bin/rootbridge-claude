@@ -95,8 +95,8 @@ beep_pid=
 if [ "${RB_PTT_WATCH:-}" = on ] && command -v rootbridge-ptt-watch >/dev/null 2>&1; then
     rootbridge-ptt-watch </dev/null >/dev/null 2>&1 &
     beep_pid=$!
+    # it also ends by itself when this script is gone (it checks its parent); the trap ends it when the script ends
+    trap 'kill "$beep_pid" 2>/dev/null' EXIT
 fi
 ( limit_nofile; exec "$claude_bin" --allow-dangerously-skip-permissions "${extra[@]}" )
-rc=$?
-[ -z "$beep_pid" ] || kill "$beep_pid" 2>/dev/null
-after_tool "Claude Code" claude "$rc"
+after_tool "Claude Code" claude "$?"

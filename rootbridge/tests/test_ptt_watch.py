@@ -111,6 +111,17 @@ class Watch(unittest.TestCase):
         self.assertEqual(p.played, [])
         self.assertEqual(p.mark.log, ["set 40", "clear"])
 
+    def test_it_ends_when_its_parent_is_gone(self):
+        p = FakeProc(self)
+        p.add(60, *REC)
+        real = ptt_watch.os.getppid
+        answers = iter([real(), real() + 100000])   # at the start the launcher is there, then it is gone
+        ptt_watch.os.getppid = lambda: next(answers)
+        self.addCleanup(setattr, ptt_watch.os, "getppid", real)
+        p.steps = [lambda: p.add(61, *REC)]
+        self.run_watch(p, None)   # without `rounds` it would not end
+        self.assertEqual(p.played, [])
+
     def test_a_second_recording_beeps_again(self):
         p = FakeProc(self)
         p.steps = [lambda: p.add(50, *REC), lambda: None, lambda: p.remove(50), lambda: None,
