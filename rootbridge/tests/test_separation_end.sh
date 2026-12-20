@@ -91,7 +91,7 @@ check "off, schon aus: Fehler" 1 "$RC"
 # --- work: the work of the agent goes into the old guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work
 check "work: Erfolg" 0 "$RC"
-check "work: ein vorhandener Ordner mit dem Namen .part wird nicht angefasst, kein Zwischenordner bleibt" "keep 0" "$(cat "$OLD/root/work-from-claude.part/f") $(ls -A "$OLD/root" | grep -c '^\.separation-export')"
+check "work: ein vorhandener Ordner mit dem Namen .part wird nicht angefasst, kein Zwischenordner bleibt" "keep 0" "$(cat "$OLD/root/work-from-claude.part/f") $(find "$OLD/root" -maxdepth 1 -name '.separation-export*' | wc -l)"
 check "work: die Arbeit von claude liegt im alten Gast" "work-of-claude" "$(cat "$OLD/root/work-from-claude/proj/file.txt" 2>/dev/null)"
 check "work: ein Link bleibt ein Link (nicht gefolgt)" "ja" "$([ -L "$OLD/root/work-from-claude/proj/link" ] && echo ja || echo nein)"
 check "work: der leere Ordner von codex wird nicht kopiert, die eigene Datei bleibt" "nein mine" "$([ -e "$OLD/root/work-from-codex" ] && echo ja || echo nein) $(cat "$OLD/root/work/own.txt")"
