@@ -83,8 +83,56 @@ check "off, ein proot läuft: die Sperre ist wieder weg" nein "$([ -e "$T/home/.
 rm -f "$T/proc/100/comm"
 run n off
 check "off, Antwort nein: nichts geändert" "0 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
+# the setup ended after the old guest was last changed, and the agent changed its work folder after that
+sleep 1; touch "$DEST/.complete"; sleep 1; printf 'work-of-claude' > "$DEST/workdirs/claude/proj/file.txt"
+# what the agents made goes back into the old guest before they leave (the homes into /root, the work of claude into /root/work)
+H="$DEST/home"; mkdir -p "$H/claude/.claude/projects/-root-work" "$H/claude/.cache" "$H/claude/.codex/packages" "$H/claude/.local/share/claude" \
+    "$H/codex/.codex" "$OLD/root/.claude/projects/-root-work" "$OLD/root/.codex" "$H/claude/.claude/projects/linkdir"
+printf 'old' > "$OLD/root/.claude/projects/-root-work/conv.jsonl"; touch -d '2 days ago' "$OLD/root/.claude/projects/-root-work/conv.jsonl"
+printf 'new-and-longer' > "$H/claude/.claude/projects/-root-work/conv.jsonl"
+printf 'fresh' > "$H/claude/.claude/projects/-root-work/new.jsonl"
+printf 'from-copy' > "$H/claude/.claude/settings.json"; touch -d '3 days ago' "$H/claude/.claude/settings.json"
+printf 'old-guest-is-newer' > "$OLD/root/.claude/settings.json"
+printf 'same' > "$H/claude/.claude/same.txt"; printf 'same' > "$OLD/root/.claude/same.txt"
+printf 'cache' > "$H/claude/.cache/c"; printf 'big' > "$H/claude/.codex/packages/big"; printf 'bin' > "$H/claude/.local/share/claude/bin"
+ln -s "$T/outside/secret" "$H/claude/.claude/link"
+ln -s "$T/outside" "$OLD/root/.claude/projects/linkdir"; printf 'inner' > "$H/claude/.claude/projects/linkdir/inner.txt"
+printf 'db-new' > "$H/codex/.codex/state.sqlite"; printf 'wal-new' > "$H/codex/.codex/state.sqlite-wal"
+printf 'db-old' > "$OLD/root/.codex/state.sqlite"; printf 'shm-old' > "$OLD/root/.codex/state.sqlite-shm"; touch -d '2 days ago' "$OLD/root/.codex/state.sqlite"
+# two homes with a database of the same path: the backup holds the original set (no journal), not the first home's
+mkdir -p "$H/opencode/.codex"; printf 'db-from-claude' > "$H/claude/.twice.db"; printf 'wal-of-claude' > "$H/claude/.twice.db-wal"; touch -d '1 day ago' "$H/claude/.twice.db" "$H/claude/.twice.db-wal"
+printf 'db-from-codex' > "$H/codex/.twice.db"; printf 'db-original' > "$OLD/root/.twice.db"; touch -d '5 days ago' "$OLD/root/.twice.db"
+printf 'same-db' > "$H/codex/.codex/other.sqlite"; printf 'same-db' > "$OLD/root/.codex/other.sqlite"; touch -d '2 days ago' "$OLD/root/.codex/other.sqlite"           # the main file is the same, only the journal here is new
+printf 'wal-only' > "$H/codex/.codex/other.sqlite-wal"
+mkdir -p "$H/claude/.opencode/bin" "$H/claude/.local/bin"; printf 'x' > "$H/claude/.opencode/bin/opencode"; printf 'x' > "$H/claude/.local/bin/tool"
+printf 'from-claude' > "$H/claude/.gitconfig"; printf 'from-codex' > "$H/codex/.gitconfig"; printf 'original' > "$OLD/root/.gitconfig"; touch -d '4 days ago' "$OLD/root/.gitconfig"
+touch -d '2 days ago' "$H/claude/.gitconfig"; touch -d '1 day ago' "$H/codex/.gitconfig"
+printf 'x' > "$H/claude/.bash_profile"; printf 'x' > "$H/claude/.bash_login"
+printf 'skel-copy' > "$H/claude/.bashrc"; printf 'my-aliases' > "$OLD/root/.bashrc"; touch -d '2 days ago' "$OLD/root/.bashrc"   # made at setup: must not replace the file of the user
 run j off
 check "off: Erfolg, die Liste der Agenten ist weg, die Kopie bleibt, die Notiz über die Kopie ist da" "0 nein ja ja" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein) $([ -d "$DEST/guest" ] && echo ja || echo nein) $([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
+check "off bringt zurück: ein neueres Gespräch ersetzt das alte, ein neues kommt dazu" "new-and-longer fresh" "$(cat "$OLD/root/.claude/projects/-root-work/conv.jsonl") $(cat "$OLD/root/.claude/projects/-root-work/new.jsonl")"
+BAK="$(find "$OLD/root/.rootbridge-vor-rueckfuehrung" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+check "off bringt zurück: die ersetzte Datei liegt gesichert, Pfad wie im Gast" "old" "$(cat "$BAK/.claude/projects/-root-work/conv.jsonl" 2>/dev/null)"
+check "off bringt zurück: eine neuere Datei im alten Gast bleibt, eine gleiche wird nicht angefasst" "old-guest-is-newer same" "$(cat "$OLD/root/.claude/settings.json") $(cat "$OLD/root/.claude/same.txt")"
+check "off bringt zurück: Zwischenspeicher und Programme kommen nicht mit" "nein nein nein" "$([ -e "$OLD/root/.cache/c" ] && echo ja || echo nein) $([ -e "$OLD/root/.codex/packages/big" ] && echo ja || echo nein) $([ -e "$OLD/root/.local/share/claude/bin" ] && echo ja || echo nein)"
+check "off bringt zurück: ein Link im Home wird nicht kopiert" "nein" "$([ -e "$OLD/root/.claude/link" ] || [ -L "$OLD/root/.claude/link" ] && echo ja || echo nein)"
+check "off bringt zurück: ein Link im alten Gast wird nicht gefolgt (nichts landet dahinter)" "nein" "$([ -e "$T/outside/inner.txt" ] && echo ja || echo nein)"
+check "off bringt zurück: die Datenbank kommt mit ihrem Journal, das alte Journal ist weg und gesichert" "db-new wal-new nein shm-old" \
+    "$(cat "$OLD/root/.codex/state.sqlite") $(cat "$OLD/root/.codex/state.sqlite-wal") $([ -e "$OLD/root/.codex/state.sqlite-shm" ] && echo ja || echo nein) $(cat "$BAK/.codex/state.sqlite-shm" 2>/dev/null)"
+check "off bringt zurück: zwei Homes, dieselbe Datenbank: die Sicherung hat das Original ohne fremdes Journal" "db-from-codex db-original nein" \
+    "$(cat "$OLD/root/.twice.db") $(cat "$BAK/.twice.db") $([ -e "$BAK/.twice.db-wal" ] && echo ja || echo nein)"
+check "off bringt zurück: ein neues Journal bei gleicher Datenbank kommt mit" "same-db wal-only" "$(cat "$OLD/root/.codex/other.sqlite") $(cat "$OLD/root/.codex/other.sqlite-wal")"
+check "off bringt zurück: die Startdatei der Shell (.bashrc) wird nicht ersetzt" "my-aliases" "$(cat "$OLD/root/.bashrc")"
+check "off bringt zurück: kein Zwischenstand einer Datenbank bleibt liegen" "0" "$(find "$OLD/root/.codex" -name '*.sqlite*.??????' | wc -l)"
+check "off bringt zurück: die Arbeit von claude liegt in /root/work, der bisherige Ordner ganz in der Sicherung" "work-of-claude mine nein" \
+    "$(cat "$OLD/root/work/proj/file.txt") $(cat "$BAK/work/own.txt") $([ -e "$OLD/root/work/own.txt" ] && echo ja || echo nein)"
+check "off bringt zurück: programme der Agenten (.opencode/bin, .local/bin) kommen nicht mit" "nein nein" "$([ -e "$OLD/root/.opencode/bin/opencode" ] && echo ja || echo nein) $([ -e "$OLD/root/.local/bin/tool" ] && echo ja || echo nein)"
+check "off bringt zurück: zwei Homes mit derselben Datei: die neuere gewinnt, die Sicherung hat das Original" "from-codex original" "$(cat "$OLD/root/.gitconfig") $(cat "$BAK/.gitconfig")"
+check "off bringt zurück: die Sicherung gehört dem Benutzer von Termux" "ja" "$(grep -q "^chown -hR $(id -u):$(id -g) $BAK$" "$STUB_LOG" && echo ja || echo nein)"
+check "off bringt zurück: der gemeinsame Ordner und die Ordner der anderen Agenten bleiben in der Kopie (dafür ist work)" "nein nein" \
+    "$([ -e "$OLD/root/share-from-separation" ] && echo ja || echo nein) $([ -e "$OLD/root/work-from-claude/proj" ] && echo ja || echo nein)"
+check "off bringt zurück: dem Benutzer von Termux übereignet" "ja" "$(grep -q "^chown $(id -u):$(id -g) .*conv.jsonl" "$STUB_LOG" && echo ja || echo nein)"
 run j off
 check "off, schon aus: Fehler" 1 "$RC"
 
@@ -111,8 +159,56 @@ check "on: der Ordner der Kopie ist wieder offen für die Agenten (711)" 711 "$(
 check "on: Erfolg, die Liste nennt nur die Agenten mit App (claude), die Sperre ist weg" "0 claude nein" "$RC $(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//') $([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
 run j on
 check "on, schon getrennt: Fehler" 1 "$RC"
+# both sides changed the work since: nothing is done, the agents stay separated
+sleep 1; printf 'old-guest' > "$OLD/root/work/changed-there.txt"; printf 'agent' > "$DEST/workdirs/claude/proj/changed-here.txt"
+# put back from an archive: the modification times are old, only the time of the change is new
+touch -d '9 days ago' "$OLD/root/work/changed-there.txt" "$OLD/root/work"
+printf 'probe' > "$H/claude/.claude/conflict-probe.txt"
+run j off
+check "off, Arbeit auf beiden Seiten geändert: auch die Homes sind nicht angefasst (erst prüfen, dann schreiben)" "nein" "$([ -e "$OLD/root/.claude/conflict-probe.txt" ] && echo ja || echo nein)"
+check "off, Arbeit auf beiden Seiten geändert: Fehler, nichts getan, die Liste bleibt" "1 nein ja" "$RC $([ -e "$OLD/root/work/proj/changed-here.txt" ] && echo ja || echo nein) $([ -s "$CFG/separation" ] && echo ja || echo nein)"
+check "off, Arbeit auf beiden Seiten geändert: der Grund steht in der Ausgabe" "1" "$(grep -c 'hat sich geändert' "$T/out.txt")"
+ref_before=$(stat -c %Y "$DEST/.back-done" 2>/dev/null || echo none)
+run j off --keep-work
+check "off --keep-work: die Bezugszeit rückt nicht vor (die nächste Änderung in der Kopie ist wieder ein Konflikt)" "$ref_before" "$(stat -c %Y "$DEST/.back-done" 2>/dev/null || echo none)"
+check "off --keep-work (nach dem Abgleichen von Hand): Erfolg, /root/work bleibt, die Liste ist weg" "0 old-guest nein" "$RC $(cat "$OLD/root/work/changed-there.txt") $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+# nothing changed since the user's decision: going on and off again is no conflict (the folder of the agent counts from the decision)
+sleep 1; run j on; run j off
+check "off nach --keep-work, nichts geändert: Erfolg, kein erneuter Konflikt" "0 1" "$RC $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")"
+run j on
+# an agent's change after the decision is a conflict again (it must not replace what the user merged)
+sleep 1; printf 'later' > "$DEST/workdirs/claude/proj/changed-later.txt"
+run j off
+check "off nach --keep-work, der Agent ändert danach: wieder ein Konflikt, die Liste bleibt" "1 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
+rm -f "$DEST/workdirs/claude/proj/changed-later.txt"
+rm -f "$OLD/root/work/changed-there.txt"; sleep 1; rm -f "$DEST/.back-keep"; : > "$DEST/.back-done"; : > "$DEST/.back-seen"; sleep 1
+printf 'agent' > "$DEST/workdirs/claude/proj/changed-here.txt"
+mv "$OLD/root" "$OLD/root.real"; mkdir -p "$OLD/root"; ln -s "$T/outside" "$OLD/root/work"; touch "$DEST/workdirs/claude/proj/changed-here.txt"
+run j off
+check "off, /root/work im alten Gast ist ein Link: Fehler, nichts dahinter geschrieben" "1 nein" "$RC $([ -e "$T/outside/proj" ] && echo ja || echo nein)"
+rm -rf "$OLD/root"; mv "$OLD/root.real" "$OLD/root"
 run j off
 check "off danach wieder: Erfolg (der weitere Test geht von aus aus)" "0 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+check "off, danach: die Arbeit von claude (geändert in der Kopie) liegt in /root/work, die vom alten Gast ist in der Sicherung" "agent" "$(cat "$OLD/root/work/proj/changed-here.txt")"
+run j on; run j off
+check "off, nochmal ohne Änderung: nichts Neues, nichts gesichert, die Arbeit unverändert gemeldet" "1 1" "$(grep -c 'zurück: 0 Dateien übernommen, 0 ältere' "$T/out.txt") $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")"
+# only the old guest changed the work: it stays, and the reference does not move (a later change of the agent is a conflict)
+before=$(stat -c %Y "$DEST/.back-done"); sleep 1; run j on; printf 'only-here' > "$OLD/root/work/only-old.txt"; run j off
+check "off, nur der alte Gast hat die Arbeit geändert: sie bleibt, die Bezugszeit rückt nicht vor" "0 only-here $before" "$RC $(cat "$OLD/root/work/only-old.txt") $(stat -c %Y "$DEST/.back-done")"
+check "off, Sicherungsordner gehört dem Benutzer von Termux (auch der darüber)" "ja" "$(grep -q "^chown $(id -u):$(id -g) .*\.rootbridge-vor-rueckfuehrung$" "$STUB_LOG" && echo ja || echo nein)"
+# Claude has not taken the work over yet (no folder of its own): nothing is compared, the reference stays
+mv "$DEST/workdirs/claude" "$DEST/workdirs/claude.away"
+before=$(stat -c %Y "$DEST/.back-done"); sleep 1; run j on; run j off
+check "off, Claude hat die Arbeit noch nicht übernommen: Erfolg, die Bezugszeit rückt nicht vor" "0 $before" "$RC $(stat -c %Y "$DEST/.back-done")"
+mv "$DEST/workdirs/claude.away" "$DEST/workdirs/claude"
+check "off bringt zurück: .bash_profile und .bash_login kommen nicht mit" "nein nein" "$([ -e "$OLD/root/.bash_profile" ] && echo ja || echo nein) $([ -e "$OLD/root/.bash_login" ] && echo ja || echo nein)"
+# the user kept /root/work without editing it: a later change of the agent is a conflict, not a replacement; --take-work decides the other way
+sleep 1; run j on; sleep 1; run j off --keep-work; sleep 1; run j on; sleep 1
+printf 'later2' > "$DEST/workdirs/claude/proj/later2.txt"
+run j off
+check "off nach --keep-work (/root/work nicht geändert), der Agent ändert danach: Konflikt, nichts ersetzt" "1 nein ja" "$RC $([ -e "$OLD/root/work/proj/later2.txt" ] && echo ja || echo nein) $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
+run j off --take-work
+check "off --take-work: Erfolg, die Arbeit des Agenten liegt in /root/work, die Entscheidung ist weg" "0 later2 nein" "$RC $(cat "$OLD/root/work/proj/later2.txt") $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
 
 # --- work: the work of the agent goes into the old guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work
@@ -120,7 +216,7 @@ check "work: Erfolg" 0 "$RC"
 check "work: ein vorhandener Ordner mit dem Namen .part wird nicht angefasst, kein Zwischenordner bleibt" "keep 0" "$(cat "$OLD/root/work-from-claude.part/f") $(find "$OLD/root" -maxdepth 1 -name '.separation-export*' | wc -l)"
 check "work: die Arbeit von claude liegt im alten Gast" "work-of-claude" "$(cat "$OLD/root/work-from-claude/proj/file.txt" 2>/dev/null)"
 check "work: ein Link bleibt ein Link (nicht gefolgt)" "ja" "$([ -L "$OLD/root/work-from-claude/proj/link" ] && echo ja || echo nein)"
-check "work: der leere Ordner von codex wird nicht kopiert, die eigene Datei bleibt" "nein mine" "$([ -e "$OLD/root/work-from-codex" ] && echo ja || echo nein) $(cat "$OLD/root/work/own.txt")"
+check "work: der leere Ordner von codex wird nicht kopiert, die gesicherte eigene Datei bleibt" "nein mine" "$([ -e "$OLD/root/work-from-codex" ] && echo ja || echo nein) $(cat "$BAK/work/own.txt")"
 check "work: dem Benutzer von Termux übereignet (ohne Link zu folgen: -h), drei Ordner" 3 "$(grep -c "^chown -hR $(id -u):$(id -g) .*separation-export\.[^/]*/x$" "$STUB_LOG")"
 check "work: die noch nicht übernommene Arbeit und der gemeinsame Ordner kommen mit" "old-work shared" "$(cat "$OLD/root/work-from-unclaimed/old.txt") $(cat "$OLD/root/share-from-separation/s.txt")"
 run j work

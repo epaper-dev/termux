@@ -9,6 +9,16 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Changed
+* **`rootbridge separation off` brings everything back into the old guest first** (the way back is two-track: one can go back at any time, with
+  the conversation and the memory). Before the agents leave the separation, root merges what they made into the old guest: the homes
+  (conversations, memory, plans, settings, logins; no `.cache`, no programs such as `.codex/packages`, `.opencode/bin`, `.local/bin`, no
+  `.bashrc`/`.profile` that setup made from `/etc/skel`) into `/root`. A file is taken only when it is not there or newer; the older file
+  that it replaces is kept (once) in `/root/.rootbridge-vor-rueckfuehrung/<time>/`, which belongs to the Termux user; nothing is deleted, no
+  link is followed or copied; a database goes together with its journal as one set. The work folder of Claude goes back to `/root/work`
+  as a whole (never file by file, so that a repository does not get loose refs of one side and packed refs of the other): when only the
+  agent changed it since the last return or the setup, the old folder goes into the backup and the agent's folder takes its place; when
+  both changed it, nothing is done and the message says what to do (`rootbridge separation off --keep-work` completes the switch and keeps `/root/work` as the user merged it, and a change the agent makes after that is a conflict again; `--take-work` puts the agent's folder in its place, the old one goes into the backup). Logins (they rotate their refresh tokens) come along as the newer file wins: the one that was refreshed last is the valid one, and it can be invalid on the other side after going back and forth (`rootbridge codex-login`). A failure leaves the agents separated; running it again changes
+  nothing. The work folders of the other agents and the shared folder stay in the copy (`rootbridge separation work`).
 * **The beeps of push to talk are three times as loud** (`ptt` in Termux and `rootbridge-ptt-watch` in the separated guest; found on the
   device: the high tone was hard to hear over music).
 

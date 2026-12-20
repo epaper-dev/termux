@@ -18,7 +18,9 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
 #   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
-#   rootbridge separation off        the agents run in the old guest again (the copy stays)
+#   rootbridge separation off [--keep-work|--take-work]   the agents run in the old guest again, with what they made (conversations, memory,
+#                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the old guest as it
+#                                     is (after merging it by hand), --take-work puts the folder of the agent in its place (the old one is kept)
 #   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the old guest got since is not in it)
 #   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the old guest (root)
 #   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
@@ -1033,11 +1035,13 @@ pm list packages -U @PKG@ </dev/null 2>&1'
 
 # separation_end off|on|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
 separation_end() {
-    local what="$1" src script out answer discard=0 owner
+    local what="$1" src script out answer discard=0 owner keepwork=0
     local -a su_args
     shift
     case $what in
-        off|on|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
+        off) case "${1:-}" in '') ;; --keep-work) keepwork=1 ;; --take-work) keepwork=2 ;; *) die "Aufruf: rootbridge separation off [--keep-work|--take-work]" ;; esac
+             [ $# -le 1 ] || die "Aufruf: rootbridge separation off [--keep-work|--take-work]" ;;
+        on|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
         remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
                 [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
     esac
@@ -1047,8 +1051,10 @@ separation_end() {
             command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
             # the daemon serves the sessions only while the flag is there: none may run when it goes (a shell outside tmux too)
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
-            echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Die Kopie bleibt liegen, mit der Arbeit darin:"
-            echo "  rootbridge separation work   holt sie in den alten Gast; rootbridge separation remove löscht die Kopie."
+            echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Vorher kommt zurück in den alten Gast, was die Agenten in der"
+            echo "Kopie gemacht haben: die Gespräche, das Gedächtnis, die Pläne, die Einstellungen und Anmeldungen (nach /root) und die Arbeit von Claude"
+            echo "(nach /root/work). Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-rueckfuehrung/<Zeit>/."
+            echo "Die Kopie bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht die Kopie."
             echo "Wieder in die Kopie: rootbridge separation on. Die Kopie ist veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
             echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
             read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
@@ -1061,6 +1067,11 @@ separation_end() {
             # shellcheck disable=SC2064  # the path is fixed now on purpose
             trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
             out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" || die "$out"
+            # what the agents made goes back into the old guest first; a failure leaves them separated (nothing was deleted anywhere)
+            src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert: ohne ihn gibt es kein Zurück"
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" back "$src" "$(id -u):$(id -g)" "$keepwork" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+                || { rb_audit SEPARATION-BACK 1 "$RB_SEPARATION_DIR"; die "$out"; }
+            printf '%s\n' "$out"; rb_audit SEPARATION-BACK 0 "$RB_SEPARATION_DIR"
             # the note that a copy is there first (a setup of an older version did not write it): the flag is the only trace otherwise
             mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
             rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"

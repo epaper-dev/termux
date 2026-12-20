@@ -10,6 +10,15 @@
 #           made in /root/work) is copied to /root/work-from-<agent> of the old guest, owned by Termux; the shared folder to
 #           /root/share-from-separation and the old work that no agent took over yet (work/) to /root/work-from-unclaimed; nothing
 #           there is overwritten
+#   back    the old guest and the owner of Termux, as for work, and 0, 1 or 2 for the work folder of Claude: 0 compare, 1 /root/work of the
+#           old guest stays as it is (the user decided so; a change of the agent is a conflict from then on until the user decides
+#           again), 2 the folder of the agent takes its place (the old one goes into the backup, whatever changed): what the agents made and kept goes back INTO the old guest, so that
+#           the conversation goes on there: the homes of the agents (conversations, memory, plans, settings, logins) into /root, the work
+#           folder of Claude into /root/work (as a whole, when only the agent changed it since the last return or the setup: the old folder goes
+#           into the backup; when both changed it, nothing is done). A file of a home is taken only when it is not there or newer here;
+#           the older file that it replaces is kept in /root/.rootbridge-vor-rueckfuehrung/<time>/. Nothing is deleted, no link is followed. The work
+#           folders of the other agents and the shared folder stay in the copy (work copies them). Run it again and it takes only
+#           what changed since.
 #   remove  1 when the work folders may be thrown away with the rest, else 0: the folder of the separation is deleted (the copy of the
 #           guest, the homes, the work folders, the exchange folders), after the immutable flag is taken off; a work folder that
 #           or the shared folder holds anything stops it unless 1
@@ -26,7 +35,7 @@ plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;
 { read -r top && read -r procdir && read -r action; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$procdir" || die "unerwarteter Pfad"
 case $top in /*/*/*) ;; *) die "unerwarteter Ordner der Trennung: $top" ;; esac
-case $action in check|agents|work|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
+case $action in check|agents|work|back|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
 # nothing there (a setup that was cut off before it made the folder): nothing to do, rootbridge may forget its note
 [ -e "$top" ] || [ -L "$top" ] || { echo "$top gibt es nicht: nichts zu tun"; exit 0; }
 # the folder is what rootbridge separation setup made: root's, with its marks (nothing else is ever deleted)
@@ -60,12 +69,212 @@ if [ "$action" = agents ]; then
     chmod 711 "$top" || die "$top ließ sich nicht öffnen"
     exit 0
 fi
-if [ "$action" = work ]; then
+if [ "$action" = work ] || [ "$action" = back ]; then
     { read -r src && read -r owner; } || die "Eingabe unvollständig"
     plain_path "$src" || die "unerwarteter Pfad"
     case $owner in *[!0-9:]*|''|:*|*:|*:*:*) die "unerwarteter Besitzer" ;; esac
+    keepwork=0
+    if [ "$action" = back ]; then
+        read -r keepwork || die "Eingabe unvollständig"
+        case $keepwork in 0|1|2) ;; *) die "unerwartete Angabe" ;; esac
+    fi
     [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$src/root" ] && [ ! -L "$src/root" ] || die "Der alte Gast ist nicht da: $src"
     found=0; skipped=0
+    if [ "$action" = back ]; then
+        # First, before anything is written to the old guest: what is to be done with the work folder of Claude. It is the old /root/work
+        # that the agent took over at its first start, and it goes back as a whole (never file by file: a repository would get loose
+        # refs of one side and packed refs of the other). The reference is the end of the last return, else of the setup: what changed
+        # since in /root/work of the old guest, and what in the folder of the agent. (A folder of the agent that is there counts, empty
+        # or not: an empty one is what it made of the old work.)
+        w="$src/root/work"; c="$top/workdirs/claude"; advance=1; stage=""; workaction=none
+        if [ "$keepwork" = 1 ]; then
+            echo "/root/work des alten Gastes bleibt, wie es ist."
+            # the decision is written down: from now on a change of the agent is a conflict, also when /root/work was not edited
+            rm -f "$top/.back-keep"; : > "$top/.back-keep" || die "Die Entscheidung ließ sich nicht festhalten"
+            # the agent's folder in the copy is stale now, and the user's /root/work is the one that counts: only the reference of the
+            # copy side moves (what the agent changes from now on is new), the one of /root/work stays, so that such a change is a
+            # conflict again and not a replacement of what the user merged
+            advance=seen
+        elif [ ! -d "$c" ] || [ -L "$c" ]; then
+            advance=0   # Claude has not taken the work over yet: nothing was compared, so the reference stays where it was
+        else
+            oref="$top/.back-done"; { [ -f "$oref" ] && [ ! -L "$oref" ]; } || oref="$top/.complete"   # /root/work of the old guest
+            nref="$top/.back-seen"; { [ -f "$nref" ] && [ ! -L "$nref" ]; } || nref="$top/.complete"   # the folder of the agent
+            [ ! -L "$w" ] || die "/root/work im alten Gast ist ein Link: nichts getan"
+            # a change is a modification or a change time (inode) after the reference: a tree that was put back from an archive keeps its
+            # modification times, but not the time of the change. The newest of both over the whole tree, in whole seconds
+            orefsec=$(stat -c %Y "$oref") && nrefsec=$(stat -c %Y "$nref") || die "Die Zeit der Bezugsdatei ließ sich nicht lesen"
+            newest() { find "$1" -print0 2>/dev/null | xargs -r -0 -n 500 stat -c '%Y %Z' 2>/dev/null | tr ' ' '\n' | sort -n | tail -n 1; }
+            changed() { n=$(newest "$1"); [ "${n:-0}" -gt "$2" ]; }   # changed <tree> <reference time>
+            oldchg=0; [ ! -d "$w" ] || ! changed "$w" "$orefsec" || oldchg=1
+            newchg=0; ! changed "$c" "$nrefsec" || newchg=1
+            if [ "$keepwork" = 2 ]; then
+                workaction=replace
+            elif [ "$newchg" = 0 ]; then
+                echo "Die Arbeit von Claude ist seit dem letzten Mal unverändert."
+                # the old guest changed it and the agent did not: both differ now, and the reference stays (a later change of the agent
+                # is then a conflict, not a silent replacement)
+                [ "$oldchg" = 0 ] && [ ! -f "$top/.back-keep" ] || advance=0
+            elif [ "$oldchg" = 1 ] || [ -f "$top/.back-keep" ]; then
+                die "Die Arbeit von Claude in der Kopie hat sich geändert, und /root/work des alten Gastes auch (oder es wurde früher --keep-work gewählt): nichts getan. rootbridge separation work holt die Arbeit aus der Kopie nach /root/work-from-claude; dann entweder von Hand abgleichen und rootbridge separation off --keep-work (lässt /root/work, wie es ist), oder rootbridge separation off --take-work (die Arbeit aus der Kopie ersetzt /root/work, der bisherige Ordner kommt in die Sicherung)"
+            else
+                workaction=replace
+            fi
+        fi
+        stamp=$(date +%Y%m%d-%H%M%S) || die "Die Zeit ließ sich nicht lesen"
+        baseb="$src/root/.rootbridge-vor-rueckfuehrung"; bak="$baseb/$stamp"
+        # the folder of the backups is made here, fresh: a link of the old guest in its place would send root out of the guest
+        [ ! -L "$baseb" ] || die "$baseb ist ein Link: nichts getan"
+        [ -d "$baseb" ] || mkdir "$baseb" || die "$baseb ließ sich nicht anlegen"
+        mkdir "$bak" || die "$bak ließ sich nicht anlegen (gibt es schon: noch eine Sekunde warten)"
+        [ "$(readlink -f "$bak")" = "$(readlink -f "$src/root")/.rootbridge-vor-rueckfuehrung/$stamp" ] || die "$bak liegt nicht im alten Gast: nichts getan"
+        helper="$top/.back-merge.sh"; new="$top/.back-new"; saved="$top/.back-saved"
+        trap 'rm -f "$helper" "$new" "$saved"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+        : > "$new"; : > "$saved"
+        # the backups belong to the Termux user (root made them): called before every end
+        finish_bak() {
+            chown -hR "$owner" "$bak" 2>/dev/null
+            if rmdir "$bak" 2>/dev/null; then kept=""; rmdir "$baseb" 2>/dev/null; else kept=" (in /root/.rootbridge-vor-rueckfuehrung/$stamp)"; chown "$owner" "$baseb" 2>/dev/null; fi
+        }
+        # the copy of the work folder is made now, next to /root/work, so that a long copy that is cut off leaves /root/work as it was
+        if [ "$workaction" = replace ]; then
+            echo "Bereite die Arbeit von Claude vor (das dauert bei viel Arbeit) ..."
+            stage=$(mktemp -d "$src/root/.work-zurueck.XXXXXX") || { finish_bak; die "Der Zwischenordner ließ sich nicht anlegen: nichts getan"; }
+            cp -a "$c/." "$stage/" && chown -hR "$owner" "$stage" || { finish_bak; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
+        fi
+        # merge <from> <to> <find expression that prunes>: one batch of paths at a time goes to the helper. In the old guest nothing
+        # is followed: a name that is not a plain file or folder is left alone, and each file is written only where readlink -f
+        # says that its folder is the path it seems to be (no link on the way)
+        cat > "$helper" <<'MERGE'
+from=$1; to=$2; rto=$3; owner=$4; bak=$5; new=$6; saved=$7; shift 7
+rc=0
+# a database (main file, -wal, -shm) is one thing: copy_db <source main> <target main> <path below the folder>. The old set is kept
+# first, the new one is made next to it, and only then it goes over the old one (a failure puts the old set back)
+parent() { case $1 in */*) printf '%s' "${1%/*}" ;; *) printf '.' ;; esac; }   # the folder of a path below the home
+copy_db() {
+    mkdir -p "$bak/$(parent "$3")" 2>/dev/null || return 1
+    # the set as it is now, for the way back when the swap fails; and in the backup the set as the old guest had it, once (when the
+    # main file is there already, an earlier home saved the original: what is there now is that home's, with its journals)
+    rbk=$(mktemp -d "$2.rollback.XXXXXX") || return 1
+    kept=0; [ ! -e "$bak/$3" ] || kept=1
+    for sfx in "" -wal -shm; do
+        [ -e "$2$sfx" ] || [ -L "$2$sfx" ] || continue
+        { [ -f "$2$sfx" ] && [ ! -L "$2$sfx" ] && cp -p "$2$sfx" "$rbk/m$sfx" && { [ "$kept" = 1 ] || cp -p "$2$sfx" "$bak/$3$sfx"; }; } || { rm -rf "$rbk"; return 1; }
+    done
+    tm=""; tw=""; ts=""
+    for sfx in "" -wal -shm; do
+        { [ -f "$1$sfx" ] && [ ! -L "$1$sfx" ]; } || continue
+        t=$(mktemp "$2$sfx.XXXXXX") && cp -p "$1$sfx" "$t" && chown "$owner" "$t" || { rm -rf "$t" "$tm" "$tw" "$ts" "$rbk"; return 1; }
+        case $sfx in "") tm=$t ;; -wal) tw=$t ;; -shm) ts=$t ;; esac
+    done
+    for sfx in -wal -shm ""; do
+        case $sfx in "") t=$tm ;; -wal) t=$tw ;; -shm) t=$ts ;; esac
+        if [ -n "$t" ]; then
+            mv -f "$t" "$2$sfx" 2>/dev/null || {
+                for r in "" -wal -shm; do if [ -f "$rbk/m$r" ]; then cp -p "$rbk/m$r" "$2$r"; else rm -f "$2$r"; fi; done
+                rm -rf "$tm" "$tw" "$ts" "$rbk"; return 1; }
+        else
+            rm -f "$2$sfx"   # a journal of the old database does not fit the new one (it is kept above)
+        fi
+    done
+    rm -rf "$rbk"
+    return 0
+}
+for p; do
+    rel=${p#"$from"/}
+    [ "$rel" != "$p" ] || continue
+    d="$to/$rel"; pd=${d%/*}
+    [ "$(readlink -f "$pd" 2>/dev/null)" = "$rto${pd#"$to"}" ] || { echo "übersprungen (Link im Weg): $rel" >&2; continue; }
+    if [ -d "$p" ] && [ ! -L "$p" ]; then
+        if [ -d "$d" ] && [ ! -L "$d" ]; then continue; fi
+        if [ -e "$d" ] || [ -L "$d" ]; then echo "übersprungen (dort liegt kein Ordner): $rel" >&2; continue; fi
+        mkdir "$d" && chown "$owner" "$d" && chmod 755 "$d" || { echo "Ordner nicht angelegt: $rel" >&2; rc=1; }
+        continue
+    fi
+    [ -f "$p" ] && [ ! -L "$p" ] || continue
+    case $p in *-wal|*-shm) continue ;; esac       # a database goes together with its journal
+    db=0; case $p in *.sqlite|*.sqlite3|*.db) db=1 ;; esac
+    if [ -e "$d" ] || [ -L "$d" ]; then
+        { [ -f "$d" ] && [ ! -L "$d" ]; } || { echo "übersprungen (dort liegt keine Datei): $rel" >&2; continue; }
+        if [ "$db" = 1 ]; then
+            # the same set: nothing to do. A different one comes when the file or a journal here is newer than the file there
+            same=1
+            for sfx in "" -wal -shm; do
+                if [ -f "$p$sfx" ] && [ ! -L "$p$sfx" ]; then cmp -s "$p$sfx" "$d$sfx" 2>/dev/null || same=0; else [ ! -e "$d$sfx" ] || same=0; fi
+            done
+            [ "$same" = 0 ] || continue
+            # the newest of file and journal here against the newest there (the committed changes may sit in the journal on either side;
+            # the -shm is only an index that every opening rewrites)
+            newer=0
+            for sfx in "" -wal; do
+                [ -f "$p$sfx" ] || continue
+                all=1
+                for dsfx in "" -wal; do [ ! -f "$d$dsfx" ] || [ "$p$sfx" -nt "$d$dsfx" ] || all=0; done
+                [ "$all" = 0 ] || newer=1
+            done
+            [ "$newer" = 1 ] || continue
+        else
+            cmp -s "$p" "$d" && continue
+            [ "$p" -nt "$d" ] || continue                  # the file of the old guest is newer or as new: it stays
+            # saved once: a second home with the same path does not take the first backup (the original) away
+            mkdir -p "$bak/$(parent "$rel")" 2>/dev/null && { [ -e "$bak/$rel" ] || cp -p "$d" "$bak/$rel"; } || { echo "Sicherung nicht angelegt: $rel" >&2; rc=1; continue; }
+        fi
+        printf x >> "$saved"
+    fi
+    if [ "$db" = 1 ]; then
+        copy_db "$p" "$d" "$rel" || { echo "Datenbank nicht kopiert: $rel" >&2; rc=1; continue; }
+    else
+        t=$(mktemp "$d.XXXXXX") && cp -p "$p" "$t" && chown "$owner" "$t" && mv -f "$t" "$d" || { rm -f "$t"; echo "Nicht kopiert: $rel" >&2; rc=1; continue; }
+    fi
+    printf x >> "$new"
+done
+exit $rc
+MERGE
+        failed=0
+        merge() {   # merge <from> <to> [prune path ...]
+            from=$1; to=$2; shift 2
+            [ -d "$from" ] && [ ! -L "$from" ] || return 0
+            empty_dir "$from" && return 0
+            rto=$(readlink -f "$to") && [ -d "$rto" ] || { echo "$to ist nicht da" >&2; failed=1; return 0; }
+            echo "Bringe $from nach ${to#"$src"} im alten Gast zurück ..."
+            for x; do set -- "$@" -path "$from/$x" -o; shift; done
+            if [ $# -gt 0 ]; then
+                find "$from" \( "$@" -path "$from/.back-never" \) -prune -o \( -type d -o -type f \) -print0
+            else
+                find "$from" \( -type d -o -type f \) -print0
+            fi | xargs -r -0 -n 200 sh "$helper" "$from" "$to" "$rto" "$owner" "$bak" "$new" "$saved" || failed=1
+        }
+        # the homes: no caches and no programs (the old guest has its own, they are big, and what an agent put there would run in the old guest), no shell startup files (setup made them from
+        # /etc/skel, the old guest's own carry the aliases and settings of the user); the Claude work folder is the work folder
+        # of the old guest that the agent took over, so it goes back to its place
+        for h in "$top"/home/*; do
+            name=${h##*/}
+            case $name in ''|*[!a-z]*) continue ;; esac
+            merge "$h" "$src/root" .cache .npm .codex/packages .local/share/claude .opencode/bin .local/bin .bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .claude/paste-cache .claude/shell-snapshots .claude/telemetry .claude/downloads .claude/cache .claude/session-env
+        done
+        # a home that did not come over stops it before the work folder is touched (a retry then sees the same state)
+        [ "$failed" = 0 ] || { finish_bak; die "Nicht alles ließ sich zurückbringen (die Zeilen oben): nichts ist verloren, die Agenten bleiben getrennt. Noch einmal versuchen"; }
+        # the work folder of Claude goes in last, in two renames: the old folder into the backup, the staged copy in its place
+        if [ -n "$stage" ]; then
+            if [ -d "$w" ]; then mv "$w" "$bak/work" || { finish_bak; die "/root/work ließ sich nicht in die Sicherung verschieben: nichts getan"; }; fi
+            if mv "$stage" "$w"; then
+                stage=""
+                echo "Die Arbeit von Claude liegt wieder in /root/work (der bisherige Ordner in der Sicherung)."
+            else
+                [ ! -d "$bak/work" ] || mv "$bak/work" "$w"
+                finish_bak
+                die "Die Arbeit von Claude ließ sich nicht an ihren Platz setzen: /root/work ist wie vorher, die Agenten bleiben getrennt"
+            fi
+        fi
+        finish_bak
+        echo "zurück: $(wc -c < "$new" | tr -d ' ') Dateien übernommen, $(wc -c < "$saved" | tr -d ' ') ältere Dateien gesichert$kept"
+        # the references of the next return
+        case $advance in
+            1) rm -f "$top/.back-done" "$top/.back-seen" "$top/.back-keep"; : > "$top/.back-done"; : > "$top/.back-seen" ;;
+            seen) rm -f "$top/.back-seen"; : > "$top/.back-seen" ;;
+        esac
+        exit 0   # the work folders of the other agents and the shared folder stay in the copy: rootbridge separation work copies them
+    fi
     # export_dir <folder> <name in the old guest under /root>: a folder with something in it is copied there, if the name is free
     export_dir() {
         [ -d "$1" ] && [ ! -L "$1" ] || return 0

@@ -109,7 +109,9 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   `rootbridge-agent-start.sh` gives Claude a copy of the PulseAudio cookie that only its own group reads (`audio/cookie-claude`, bound over
   the placeholder of the Termux cookie), and Claude's session gets `PULSE_SERVER` and `PULSE_COOKIE`. With it Claude can record the microphone
   **whenever it likes** (not only while you hold ptt) and play and control streams, those of the reading aloud of the other agents too.
-  Codex and OpenCode get no cookie. The daemon learns that Claude records from a file `recording` in its exchange folder (the pid, touched
+  Codex and OpenCode get no cookie. The way back (`rootbridge separation off`) takes what the agents made into the old guest, where nothing
+  protects it (that is the old state): the settings and plugins of the home, the work folder. Programs of the agents (`.opencode/bin`,
+  `.local/bin`, `.codex/packages`) are not taken; a hook or plugin that an agent wrote into its home is. The daemon learns that Claude records from a file `recording` in its exchange folder (the pid, touched
   every second by `rootbridge-ptt-watch` in the guest); a made-up or left-over file can only keep the music down for up to 10 s. `rootbridge voice stop` / `VOICE=off` takes the copy away at the next start. Do not enable it if you do not
   trust Claude Code with the microphone. A session gets the player only while PulseAudio itself holds the four ports (checked
   at every start); an app that grabbed a port before PulseAudio started could take the sound of a session that is already running. The microphone
