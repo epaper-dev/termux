@@ -18,6 +18,9 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
 #   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
+#   rootbridge separation off        the agents run in the old guest again (the copy stays but is outdated: remove, then setup)
+#   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the old guest (root)
+#   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
 #                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
 #                        as each agent, to change them
@@ -1011,12 +1014,75 @@ pm list packages -U @PKG@ </dev/null 2>&1'
     done
 }
 
+# separation_end off|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
+separation_end() {
+    local what="$1" src script out answer discard=0 owner
+    local -a su_args
+    shift
+    case $what in
+        off|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
+        remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
+                [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
+    esac
+    case $what in
+        off)
+            separated || die "Die Agenten laufen nicht getrennt"
+            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
+            # the daemon serves the sessions only while the flag is there: none may run when it goes (a shell outside tmux too)
+            for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
+            echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Die Kopie bleibt liegen, mit der Arbeit darin:"
+            echo "  rootbridge separation work   holt sie in den alten Gast; rootbridge separation remove löscht die Kopie."
+            echo "Die Kopie ist danach veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
+            echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
+            read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
+            case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            read -r -a su_args <<< "$SU_ARGS"
+            # no session may start between the check of root (it sees the processes of the apps of the agents, Termux does not) and the flag
+            guest_free
+            mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+            # shellcheck disable=SC2064  # the path is fixed now on purpose
+            trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" || die "$out"
+            # the note that a copy is there first (a setup of an older version did not write it): the flag is the only trace otherwise
+            mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
+            rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"
+            rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
+            echo "Fertig: die Agenten laufen im alten Gast." ;;
+        work|remove)
+            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root geht das nicht"
+            [ "$what" = remove ] && separated && die "Die Agenten laufen noch getrennt: erst rootbridge separation off"
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            read -r -a su_args <<< "$SU_ARGS"
+            if [ "$what" = work ]; then
+                src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
+                owner="$(id -u):$(id -g)"
+                out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" work "$src" "$owner" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+                    || { rb_audit SEPARATION-WORK 1 "$RB_SEPARATION_DIR"; die "$out"; }
+                printf '%s\n' "$out"; rb_audit SEPARATION-WORK 0 "$RB_SEPARATION_DIR"
+            else
+                echo "Die Kopie des Gastes, die Homes (Anmeldungen, Verlauf), der gemeinsame Ordner und die Arbeitsordner der Agenten in $RB_SEPARATION_DIR werden gelöscht (als Android-Root, endgültig)."
+                [ "$discard" = 0 ] || echo "Mit --discard-work auch die Arbeit der Agenten darin."
+                read -r -p "Jetzt löschen? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+                guest_free
+                out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" remove "$discard" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+                    || { rb_audit SEPARATION-REMOVE 1 "$RB_SEPARATION_DIR"; die "$out"; }
+                printf '%s\n' "$out"; rb_audit SEPARATION-REMOVE 0 "$RB_SEPARATION_DIR"
+                rm -f "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht entfernen"
+                # what only made sense with the copy: the marks of the starts and of the switches that were put into its folders
+                rm -f "$HOME"/.cache/rootbridge-agent-*.lock "$HOME"/.cache/rootbridge-speak-seeded-* 2>/dev/null
+            fi ;;
+    esac
+}
+
 # separation setup: moves the guest to where each agent runs under the user number of its own app (rootbridge-separation.sh,
 # as Android root): a copy that root owns, the shared work folder, a home for each agent. The old guest stays as the way back.
 cmd_separation() {
-    local src script answer out
+    local src script answer out note_before=0
     local -a su_args
-    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup"
+    case "${1:-}" in off|work|remove) separation_end "$@"; return ;; esac
+    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup|off|work|remove"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
@@ -1033,6 +1099,10 @@ cmd_separation() {
     # shellcheck disable=SC2064  # the path is fixed now on purpose
     trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    # from here a copy may exist (also when the run is cut off): the note stays until separation remove has deleted it, unless root
+    # said no or refused before it made anything and the note is from this run (below)
+    [ ! -e "$RB_SEPARATION_COPY" ] || note_before=1
+    mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
     read -r -a su_args <<< "$SU_ARGS"
     if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$PREFIX" "$RB_AGENT_PACKAGE" "claude codex opencode" "$RB_PROC_DIR" "$(separated && echo 1 || echo 0)" \
             | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
@@ -1047,6 +1117,8 @@ cmd_separation() {
         ( cmd_protect on ) || echo "Hinweis: Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on" >&2
     else
         rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
+        # root said no, or the script refused before it made anything: no copy, so no note either (it would hold up the uninstall)
+        case "$out" in *"Beginne in $RB_SEPARATION_DIR"*) ;; *) [ "$note_before" = 1 ] || rm -f "$RB_SEPARATION_COPY" ;; esac
         die "$out"
     fi
 }

@@ -512,10 +512,31 @@ echo "codex: Benutzernummer 10210, Home /x/home/codex"
 echo "Fertig: /x"
 STUB
 chmod +x "$T/stubs/su-setup"
+# root says no (nothing of the script ran) or the script refuses before it made anything: no copy, so no note; after "Beginne in": the note stays
+for mode in denied refused started; do
+    cat > "$T/stubs/su-$mode" <<STUB
+#!/bin/bash
+cat > /dev/null
+case $mode in denied) echo "su: Permission denied" ;; refused) echo "Es laufen noch Sitzungen im Gast" ;; started) echo "Beginne in $DEST"; echo "Kopieren scheiterte" ;; esac
+exit 1
+STUB
+    chmod +x "$T/stubs/su-$mode"
+    rm -f "$CFG/separation-copy"
+    printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su-$mode" BRIDGE_DIR="$T/home/.rootbridge" \
+        RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
+    rc=$?
+    check "Umzug scheitert ($mode): Fehler, die Notiz über die Kopie nur nach 'Beginne in'" "1 $([ $mode = started ] && echo ja || echo nein)" \
+        "$rc $([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
+done
+: > "$CFG/separation-copy"   # a note from an earlier setup (after separation off): a refused retry must not take it away
+printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su-denied" BRIDGE_DIR="$T/home/.rootbridge" \
+    RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
+check "Umzug verweigert, Notiz von früher: sie bleibt" ja "$([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
 printf 'j\n' | env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su-setup" BRIDGE_DIR="$T/home/.rootbridge" \
     RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" timeout 60 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
 check "Umzug: Erfolg" 0 "$?"
 check "Umzug: die Liste nennt die Agenten mit Nummer" "claude codex" "$(tr '\n' ' ' < "$CFG/separation" | sed 's/ $//')"
+check "Umzug: die Notiz, dass eine Kopie da sein kann, ist geschrieben" ja "$([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
 
 # --- rootbridge theme: the change of epaper.json is made in the guest under the number of claude (its home is its own), not by Termux
 printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nTHEME_FOLLOW=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"

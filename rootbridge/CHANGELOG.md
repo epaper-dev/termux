@@ -33,6 +33,13 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
+* **The way back from the separation** (sixth piece of the user separation, last part): `rootbridge separation off` (root checks first that no session runs, a shell outside tmux included; the agents start in the old
+  guest again; the copy stays but is outdated, so a new separation needs `remove` and `setup`), `separation work` (the work of each
+  agent from its work folder into `/root/work-from-<agent>` of the old guest, the shared folder into `/root/share-from-separation`, old
+  work that no agent took over into `/root/work-from-unclaimed`; owned by Termux, links stay links, nothing overwritten) and `separation remove [--discard-work]` (deletes
+  `/data/local/rootbridge` after taking the immutable flag off; refuses while a session runs, while the folder is not root's or not one
+  of the separation, and while work or shared files lie in it unless `--discard-work`). Root work is `rootbridge-separation-end.sh` (only
+  Android's own tools). `uninstall.sh` runs `off` and `remove` on a terminal, else it prints the commands; it uninstalls nothing while the separation is still there. Test: `tests/test_separation_end.sh`.
 * **`rootbridge theme` and `rootbridge status` know the separated guest** (sixth piece of the user separation, third part). The theme
   file `epaper.json` is in the home of Claude, which only its number can enter: `rootbridge theme light|dark` now runs
   `rootbridge-theme-edit.sh` in the guest under that number (as the command itself, handed over as base64, like the protection check;

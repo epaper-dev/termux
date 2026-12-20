@@ -116,6 +116,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 * **Bypass mode is bypass mode.** Everything not covered above runs unattended by design. Use it with projects
   and MCP servers you trust.
 
+### The way back from the separation
+
+`rootbridge separation remove` deletes `/data/local/rootbridge` as Android root, without a way to undo it, after you answer yes. It refuses
+when the folder is not root's or lacks the marks `separation setup` leaves, when a guest session runs, and while work or shared files of the agents are in it
+(unless `--discard-work`). `separation work` copies that work into the old guest with `cp -a` and `chown -h`: a link in it stays a link and
+is never followed. The work of an agent is not trusted: look at it before you use it (it can hold scripts that run when you start them).
+
 ### Emergency switch
 
 If the hooks block everything (for example `python3` is broken), run in Termux: `rootbridge guard-off`

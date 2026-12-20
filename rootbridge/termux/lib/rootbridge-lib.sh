@@ -61,6 +61,8 @@ RB_STAGE_DIR="${RB_STAGE_DIR:-$RB_SEPARATION_DIR/stage}"      # where the daemon
 RB_PROTECT_LIST="${RB_PROTECT_LIST:-${RB_CONFIG%/*}/protect.list}"   # the files the user added to the protected ones (rootbridge protect add), paths in the guest
 RB_SEPARATION_FLAG="${RB_SEPARATION_FLAG:-${RB_CONFIG%/*}/separation}"   # the agents of rootbridge separation setup, one name per line: while it is there they start under the user number of their app
 
+RB_SEPARATION_COPY="${RB_SEPARATION_COPY:-${RB_CONFIG%/*}/separation-copy}"   # there from the start of a separation setup until rootbridge separation remove: Termux cannot see inside the folder of root, this says that a copy may be there
+
 # --- config (parsed as data, never sourced) ---------------------------------
 rb_load_config() {
     local line key val
