@@ -553,6 +553,21 @@ rb_exchange_speaker() {
     return 1
 }
 
+# rb_exchange_recorders: adds to REC_PIDS the recorder of each agent of the separation. Its process lies in /proc of another user
+# number, which Termux does not see: the guest (rootbridge-ptt-watch) writes its pid into `recording` of the exchange folder and
+# touches the file every second while it runs; it counts only while it is fresh. The worst a made-up file does is the music turned down.
+rb_exchange_recorders() {
+    local agent xdir f pid
+    rb_exchange_ready || return 0
+    for agent in $(rb_separated_agents); do
+        xdir="$RB_SEPARATION_DIR/bridge/$agent"; f="$xdir/recording"
+        [ -d "$xdir" ] && [ ! -L "$xdir" ] && [ -f "$f" ] && [ ! -L "$f" ] && rb_exchange_fresh "$f" || continue
+        pid="$(timeout 1 head -c 16 "$f" 2>/dev/null | tr -d '[:space:]')"
+        [[ "$pid" =~ ^[0-9]{1,9}$ ]] && REC_PIDS+=("$pid")
+    done
+    return 0
+}
+
 # rb_speak_ready <pid> [folder]: the player has said that its first sound is ready (speak-ready names its pid): the music is turned
 # down from then on, not while the text is still being computed
 rb_speak_ready() {
@@ -665,7 +680,7 @@ rb_speak_focus() {
     local pid answer why fdir="$BRIDGE_DIR" sep=""
     [ "$rb_focus_skip" -eq 0 ] || rb_focus_skip=$((rb_focus_skip - 1))
     REC_PIDS=()
-    [ "$VOICE" != on ] || rb_find_recorders "$RB_PROC_DIR"
+    if [ "$VOICE" = on ]; then rb_find_recorders "$RB_PROC_DIR"; rb_exchange_recorders; fi
     rb_fresh_recorders
     pid="$(rb_speak_player)" && rb_speak_ready "$pid" || pid=""
     # a player of an agent of the separation counts like the one in the guest: the music goes down, a call stops it

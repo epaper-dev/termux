@@ -52,7 +52,7 @@ done
 . "$lib"
 rb_load_config
 
-VERSION="2.1.2-dev"
+VERSION="2.2.0-dev"
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 GUEST_BIN="/usr/local/bin"
 
@@ -179,6 +179,9 @@ agent_prepare() {
         # native port of PulseAudio
         case $agent in claude|codex) [ "${SPEAK:-$VOICE}" != on ] || echo "rootbridge: Vorlesen für $agent ohne Ton: rootbridge-speak-play fehlt im Gast, oder PulseAudio hält die vier Eingänge nicht (bash install.sh; rootbridge separation setup)" >&2 ;; esac ;;
     esac
+    # the tones of push to talk (rootbridge-ptt-watch) go through the same inputs, whether or not anything is read aloud
+    RB_BEEP=0
+    if [ "$PTT_BEEP" = on ] && rb_play_inputs_ok; then RB_BEEP=1; fi
     speak_seed "$agent"
 }
 
@@ -221,6 +224,11 @@ agent_run() {
     cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE" ;; esac
     case " $RB_AUDIO " in *" mic "*) cmd="$cmd PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$RB_GUEST_COOKIE" ;; esac
+    # push to talk: Termux does not see the recorder of this session, rootbridge-ptt-watch in the guest tells the daemon (music down)
+    # and beeps (PTT_BEEP, while PulseAudio holds the inputs; independent of reading aloud)
+    case " $RB_AUDIO " in *" mic "*)
+        cmd="$cmd RB_PTT_WATCH=on"
+        [ "${RB_BEEP:-0}" != 1 ] || cmd="$cmd RB_PTT_BEEP=on" ;; esac
     case " $RB_AUDIO " in
         *" play "*) cmd="$cmd RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play" ;;
         *) case $agent in claude|codex) cmd="$cmd RB_SPEAK_PLAY=/bin/false" ;; esac ;;   # never the play of the guest (native PulseAudio port)

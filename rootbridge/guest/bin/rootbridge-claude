@@ -89,5 +89,14 @@ prepare_claude_args() {
     fi
 }
 prepare_claude_args "${1:-}" || exit $?
+# push to talk in a separated session: Termux does not see the recorder of this session, so this program tells the daemon that
+# Claude Code records (the music goes down) and beeps (RB_PTT_WATCH=on, RB_PTT_BEEP=on from `rootbridge agent-run`); it ends with the session
+beep_pid=
+if [ "${RB_PTT_WATCH:-}" = on ] && command -v rootbridge-ptt-watch >/dev/null 2>&1; then
+    rootbridge-ptt-watch </dev/null >/dev/null 2>&1 &
+    beep_pid=$!
+    # it also ends by itself when this script is gone (it checks its parent); the trap ends it when the script ends
+    trap 'kill "$beep_pid" 2>/dev/null' EXIT
+fi
 ( limit_nofile; exec "$claude_bin" --allow-dangerously-skip-permissions "${extra[@]}" )
 after_tool "Claude Code" claude "$?"

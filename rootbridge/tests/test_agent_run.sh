@@ -420,6 +420,13 @@ check "Ton: Claude spielt über rootbridge-speak-play, auch mit Spracheingabe (V
 guestcookie=/data/data/com.termux/files/home/.config/pulse/cookie
 check "Mikrofon: Claude bekommt mit VOICE=on den Cookie, als Kopie nur für die eigene Gruppe, gebunden auf den Termux-Pfad, mit Server und Cookie in der Umgebung" "1 1 cookie-1 1 0" \
     "$(has "$call" " -b $DEST/audio/cookie-claude:$guestcookie ") $(has "$call" " PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$guestcookie ") $(cat "$DEST/audio/cookie-claude") $(grep -c "^chown 0:10209 $DEST/audio/cookie-claude.new" "$STUB_LOG") $(grep -c "^chown 0:5700 $DEST/audio/cookie" "$STUB_LOG")"
+check "ptt: Claude bekommt den Wächter und das Piepen (Termux sieht die Aufnahme nicht)" "1 1" "$(has "$call" " RB_PTT_WATCH=on ") $(has "$call" " RB_PTT_BEEP=on ")"
+printf 'DISTRO=debian\nVOICE=on\nPTT_BEEP=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
+call2="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "ptt: PTT_BEEP=off: kein Piepen, der Wächter für die Tonabsenkung bleibt" "0 1" "$(has "$call2" "RB_PTT_BEEP") $(has "$call2" " RB_PTT_WATCH=on ")"
+printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
+run agent-run claude /bin/true
 check "Mikrofon: der Einhängepunkt im Gast ist eine Datei, vom Root gemacht; nichts im Austausch-Ordner oder im Home" "ja nein nein" \
     "$(exists "$DEST/guest$guestcookie") $(exists "$DEST/bridge/claude/pulse-cookie") $(exists "$DEST/home/claude/.config/pulse/cookie")"
 check "Ton: Claude bekommt auch die aufgenommene Stimme, gebunden und im Programm angegeben" "1 1" \
@@ -442,6 +449,7 @@ run agent-run codex /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: Codex ebenso wie Claude (Ton-Programm und eigene Stimme)" "1 1" \
     "$(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play") $(has "$call" " -b $DEST/audio/voice-codex.wav:")"
+check "Mikrofon: Codex bekommt weder den Wächter noch das Piepen von ptt" "0" "$(has "$call" "RB_PTT_")"
 check "Mikrofon: Codex bekommt keinen Cookie, keinen Server, keine Kopie" "0 0 nein" \
     "$(has "$call" "cookie") $(has "$call" "PULSE_") $(exists "$DEST/audio/cookie-codex")"
 
@@ -470,7 +478,7 @@ run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: VOICE=on, aber SPEAK=off: kein Ton-Programm (false statt play), keine gespeicherte Stimme, die Kopie ist weg" "0 0 nein" \
     "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "voice-") $(exists "$DEST/audio/voice-claude.wav")"
-check "Mikrofon: VOICE=on, SPEAK=off: /voice braucht das Vorlesen nicht, der Cookie bleibt" "1" "$(has "$call" " PULSE_COOKIE=$guestcookie ")"
+check "Mikrofon: VOICE=on, SPEAK=off: /voice braucht das Vorlesen nicht, der Cookie, der Wächter und das Piepen von ptt bleiben" "1 1 1" "$(has "$call" " PULSE_COOKIE=$guestcookie ") $(has "$call" " RB_PTT_WATCH=on ") $(has "$call" " RB_PTT_BEEP=on ")"
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
 run agent-run claude /bin/true
 

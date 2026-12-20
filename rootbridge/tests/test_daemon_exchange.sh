@@ -288,4 +288,25 @@ ln -s "$T/victim/file" "$T/sep/bridge/claude/open-9_1.url"
 bash "$DAEMON" --once
 check "Link als URL-Datei: nicht geöffnet, abgelehnt mit 2" "0 2" "$(wc -l < "$T/open.log" | tr -d ' ') $(head -n 1 "$T/sep/bridge/claude/open-res-9_1")"
 
+echo "== Aufnahme eines Agenten: recording im Austausch-Ordner (Termux sieht den Recorder nicht)"
+printf 'VOICE=on\n' > "$T/test.cfg"
+echo 5151 > "$T/sep/bridge/claude/recording"
+check "Ein frisches recording im Ordner von Claude: der Fokus wird geholt (die Musik geht herunter)" "held" "$(focus_round)"
+grep -q "Aufnahme 5151" "$T/focus.err" && ok=ja || ok=nein
+check "... und das Log nennt die Aufnahme" "ja" "$ok"
+touch -d '1 minute ago' "$T/sep/bridge/claude/recording"
+check "Ein recording ohne Lebenszeichen (Sitzung beendet, Datei übrig) zählt nicht" "leer" "$(focus_round)"
+echo abc > "$T/sep/bridge/claude/recording"
+check "Ein recording ohne Zahl zählt nicht" "leer" "$(focus_round)"
+rm -f "$T/sep/bridge/claude/recording"; ln -s "$T/victim/file" "$T/sep/bridge/claude/recording"
+check "Ein Link als recording zählt nicht" "leer" "$(focus_round)"
+rm -f "$T/sep/bridge/claude/recording"
+echo 5151 > "$T/sep/bridge/opencode/recording" 2>/dev/null || true
+check "Der Ordner ohne App in der Liste (opencode): kein Fokus" "leer" "$(focus_round)"
+rm -f "$T/sep/bridge/opencode/recording"
+printf 'VOICE=off\n' > "$T/test.cfg"
+echo 5151 > "$T/sep/bridge/claude/recording"
+check "VOICE=off: ein recording zählt nicht" "leer" "$(focus_round)"
+rm -f "$T/sep/bridge/claude/recording"
+
 finish
