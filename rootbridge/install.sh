@@ -427,6 +427,7 @@ AUTOSTART_DELAY=3
 # HEADSET=off           # on | off: long press on the key of a wired headset as push to talk; install.sh --headset / --no-headset
 # PHANTOM_KILLER=off    # off: Android's phantom process killer switched off (root, on every install); install.sh --phantom-killer-off / -on
 # DEVICE=none           # the device file in devices/ (its id) or none; installed as device.conf next to this file; install.sh --device
+# FOCUS_HOLD=2          # seconds the music stays down after the last text read aloud or recording (0-60; between two texts it does not swell)
 # PTT_TARGET=ubuntu:claude   # `ptt`: tmux window it presses its key in (default <SESSION>:claude)
 # PTT_KEY=M-k           # `ptt`: tmux key name (Claude Code: voice:pushToTalk is bound to meta+k)
 # PTT_MODE=auto         # `ptt`: auto (the mode of Claude Code's /voice, read from its settings) | hold (repeat the key until stop) | tap (one press each); PTT_INTERVAL=50 (ms), PTT_WARMUP=1200 (ms before the first repeat), PTT_MAX=120 (s), PTT_BEEP=on (high beep: recording, low: ended)
