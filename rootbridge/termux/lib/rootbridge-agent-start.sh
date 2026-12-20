@@ -22,7 +22,8 @@
 #   bridge/<agent> the folder where the agent hands in requests (androidsu): Termux owns it, the agent's number is its group
 #                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
 # It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing), "audio=<words>" (voice: the
-# recorded voice for Articulino is there for the guest, readable by this agent only; play: the guest has rootbridge-speak-play) and, as its last line,
+# recorded voice for Articulino is there for the guest, readable by this agent only; play: the guest has rootbridge-speak-play;
+# mic: Claude gets a copy of the PulseAudio cookie for /voice, readable by its group only) and, as its last line,
 # "uid=<user number of the agent>".
 [ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
 export PATH
@@ -41,11 +42,12 @@ each_path() {
 }
 plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
 
-{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio; } || die "Eingabe unvollständig"
+{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio && read -r mic; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$thome" || die "unerwarteter Pfad"
 case $name in ''|*[!a-z]*) die "unerwarteter Name des Agenten" ;; esac
 case $group in ''|*[!0-9]*) die "unerwartete Gruppennummer" ;; esac
 case $audio in 0|1) ;; *) die "unerwartete Angabe zum Ton" ;; esac
+case $mic in 0|1) ;; *) die "unerwartete Angabe zum Mikrofon" ;; esac
 case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
 
 # what separation setup built: the folder is root's, and the agent has a number
@@ -268,8 +270,17 @@ fi
 # the program that plays for the guest (rootbridge-speak-play): the guest is a copy from `rootbridge separation setup`; one made
 # before this program existed does not have it, and then the agent gets no sound until setup is run again
 case $name in claude|codex) [ "$audio" = 1 ] && [ -x "$top/guest/usr/local/bin/rootbridge-speak-play" ] && audio_out="$audio_out play" ;; esac
+# the microphone (/voice of Claude Code): only Claude gets the cookie of PulseAudio, a copy of its own that only its group reads and that
+# is bound over the placeholder of the Termux cookie in the guest. With it Claude can record whenever it likes, and play and control
+# streams; the other agents get none (SECURITY.md).
+if [ "$mic" = 1 ] && [ "$name" = claude ] \
+        && copy_audio "$thome/.config/pulse/cookie" "cookie-$name" 4096 "$uid" \
+        && mount_point /data/data/com.termux/files/home/.config/pulse/cookie; then
+    audio_out="$audio_out mic"
+fi
 # what is not handed over any more goes
 case " $audio_out " in *" voice "*) ;; *) rm -f "$top/audio/voice-$name.wav" ;; esac
+case " $audio_out " in *" mic "*) ;; *) rm -f "$top/audio/cookie-$name" ;; esac
 
 echo "reviewers=$reviewers"
 echo "audio=${audio_out# }"

@@ -56,6 +56,7 @@ RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where ro
 RB_SEPARATION_DIR="${RB_SEPARATION_DIR:-/data/local/rootbridge}"      # the guest of the separation, the homes of the agents (rootbridge separation)
 RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/home}/.cache/rootbridge-separation-running}"   # holds the pid of rootbridge separation setup while it copies
 RB_AGENT_GROUP="${RB_AGENT_GROUP:-5700}"                              # group number of the shared work folder (OEM range of Android)
+RB_GUEST_COOKIE=/data/data/com.termux/files/home/.config/pulse/cookie   # where the guest looks for the PulseAudio cookie (the Termux path; for Claude with the microphone, bound in from $RB_SEPARATION_DIR/audio/cookie-claude)
 RB_GUEST_VOICE=/usr/local/share/rootbridge-voice/voice.wav   # where the guest of an agent finds the recorded voice (Articulino), bound in from $RB_SEPARATION_DIR/audio/voice-<agent>.wav
 RB_STAGE_DIR="${RB_STAGE_DIR:-$RB_SEPARATION_DIR/stage}"      # where the daemon works on requests of the agents (made by rootbridge-agent-start.sh)
 RB_PROTECT_LIST="${RB_PROTECT_LIST:-${RB_CONFIG%/*}/protect.list}"   # the files the user added to the protected ones (rootbridge protect add), paths in the guest

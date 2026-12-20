@@ -48,6 +48,11 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   of the guest: `find -print0` writes a list and `xargs -0 -n 200` hands the paths over in batches (the toybox `find` of Android hands
   over more than `execve` takes). The same in the first start of an agent (`rootbridge-agent-start.sh`). Test: `tests/test_separation.sh`
   (450 files, a name with a line break).
+* **Microphone for Claude in the separated guest** (`/voice`, found missing in the first real run on the device). With `VOICE=on`, Claude
+  (not Codex, not OpenCode) gets a copy of the PulseAudio cookie that only its own group reads, bound over the placeholder of the Termux
+  cookie in the guest, and `PULSE_SERVER=127.0.0.1` / `PULSE_COOKIE` in its session; `rootbridge-claude` already used the cookie when it
+  was readable. `VOICE=off` removes the copy at the next start. Claude can then record whenever it likes (SECURITY.md). Test:
+  `tests/test_agent_run.sh`.
 * **The way back from the separation** (sixth piece of the user separation, last part): `rootbridge separation off` (root checks first that no session runs, a shell outside tmux included; the agents start in the old
   guest again; the copy stays but is outdated, so a new separation needs `remove` and `setup`), `separation work` (the work of each
   agent from its work folder into `/root/work-from-<agent>` of the old guest, the shared folder into `/root/share-from-separation`, old
@@ -151,7 +156,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   player touches them every 2 s, `keep_fresh` in `speak.py`; its process is in another user number's `/proc`, which Termux does
   not see), turns the music down, answers in `speak-focus`, and a phone call stops the reading through the stop mark. As Termux
   cannot signal that process, the player watches the stop mark itself and ends its process group when a stop comes. Not yet:
-  the microphone (`/voice`, ptt, recorders) does not work in separated sessions, and a guest copy that was made before this
+  the microphone (`/voice`, ptt, recorders) does not work in separated sessions (see the entry on the microphone), and a guest copy that was made before this
   piece is not brought up to date (the player and the new `speak.py` are copied by `install-guest.sh` into the copy; running that
   against an existing copy is the update step of the next piece, protection and updates; no separated guest exists on a device
   yet, so a copy that was made before is only a copy of a test). Test: `tests/test_speak_play.py`,

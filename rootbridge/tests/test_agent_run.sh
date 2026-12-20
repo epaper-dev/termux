@@ -417,8 +417,11 @@ run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: Claude spielt über rootbridge-speak-play, auch mit Spracheingabe (VOICE=on)" 1 \
     "$(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play")"
-check "Ton: kein PulseAudio-Cookie im Gast (nicht gebunden, nichts im Austausch-Ordner, keine PULSE_COOKIE)" "0 0 nein" \
-    "$(has "$call" "cookie") $(has "$call" "PULSE_COOKIE") $(exists "$DEST/bridge/claude/pulse-cookie")"
+guestcookie=/data/data/com.termux/files/home/.config/pulse/cookie
+check "Mikrofon: Claude bekommt mit VOICE=on den Cookie, als Kopie nur für die eigene Gruppe, gebunden auf den Termux-Pfad, mit Server und Cookie in der Umgebung" "1 1 cookie-1 1 0" \
+    "$(has "$call" " -b $DEST/audio/cookie-claude:$guestcookie ") $(has "$call" " PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$guestcookie ") $(cat "$DEST/audio/cookie-claude") $(grep -c "^chown 0:10209 $DEST/audio/cookie-claude.new" "$STUB_LOG") $(grep -c "^chown 0:5700 $DEST/audio/cookie" "$STUB_LOG")"
+check "Mikrofon: der Einhängepunkt im Gast ist eine Datei, vom Root gemacht; nichts im Austausch-Ordner oder im Home" "ja nein nein" \
+    "$(exists "$DEST/guest$guestcookie") $(exists "$DEST/bridge/claude/pulse-cookie") $(exists "$DEST/home/claude/.config/pulse/cookie")"
 check "Ton: Claude bekommt auch die aufgenommene Stimme, gebunden und im Programm angegeben" "1 1" \
     "$(has "$call" " -b $DEST/audio/voice-claude.wav:$guestvoice ") $(has "$call" " RB_SPEAK_VOICE_SAMPLE=$guestvoice ")"
 check "Ton: die Stimme ist die aus /root des Gastes, nur für die Gruppe dieses Agenten (nicht die gemeinsame)" "my-voice 1 0" \
@@ -431,14 +434,16 @@ cp "$DEST/agents" "$T/agents.keep3"; cp "$CFG/separation" "$T/flag.keep3"
 echo "opencode 10211" >> "$DEST/agents"; echo opencode >> "$CFG/separation"; mkdir -p "$DEST/home/opencode"
 run agent-run opencode /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
-check "Ton: OpenCode liest nichts vor: weder Ton-Programm noch Stimme" "0 0 0" \
-    "$(has "$call" "RB_SPEAK_PLAY") $(has "$call" "voice-") $(has "$call" "RB_SPEAK_VOICE_SAMPLE")"
+check "Ton: OpenCode liest nichts vor: weder Ton-Programm noch Stimme noch Mikrofon" "0 0 0 0" \
+    "$(has "$call" "RB_SPEAK_PLAY") $(has "$call" "voice-") $(has "$call" "RB_SPEAK_VOICE_SAMPLE") $(has "$call" "cookie")"
 cp "$T/agents.keep3" "$DEST/agents"; cp "$T/flag.keep3" "$CFG/separation"; rm -rf "$DEST/home/opencode" "$DEST/home/.filled-opencode" "$DEST/bridge/opencode" "$DEST/tmp/opencode" "$DEST/state/opencode" "$DEST/workdirs/opencode"
 
 run agent-run codex /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: Codex ebenso wie Claude (Ton-Programm und eigene Stimme)" "1 1" \
     "$(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play") $(has "$call" " -b $DEST/audio/voice-codex.wav:")"
+check "Mikrofon: Codex bekommt keinen Cookie, keinen Server, keine Kopie" "0 0 nein" \
+    "$(has "$call" "cookie") $(has "$call" "PULSE_") $(exists "$DEST/audio/cookie-codex")"
 
 # the player is only set when the guest has it and PulseAudio holds the four inputs itself
 chmod -x "$DEST/guest/usr/local/bin/rootbridge-speak-play"
@@ -465,6 +470,7 @@ run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: VOICE=on, aber SPEAK=off: kein Ton-Programm (false statt play), keine gespeicherte Stimme, die Kopie ist weg" "0 0 nein" \
     "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "voice-") $(exists "$DEST/audio/voice-claude.wav")"
+check "Mikrofon: VOICE=on, SPEAK=off: /voice braucht das Vorlesen nicht, der Cookie bleibt" "1" "$(has "$call" " PULSE_COOKIE=$guestcookie ")"
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
 run agent-run claude /bin/true
 
@@ -474,6 +480,7 @@ run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: Vorlesen aus: kein Ton-Programm, keine Stimme, die Kopie ist weg" "0 0 nein" \
     "$(has "$call" "RB_SPEAK_PLAY=/usr/local") $(has "$call" "voice-") $(exists "$DEST/audio/voice-claude.wav")"
+check "Mikrofon: VOICE=off: kein Cookie im Aufruf, die Kopie des Cookies ist weg" "0 nein" "$(has "$call" "cookie") $(exists "$DEST/audio/cookie-claude")"
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
 run agent-run claude /bin/true
 
