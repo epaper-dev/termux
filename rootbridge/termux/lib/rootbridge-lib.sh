@@ -64,6 +64,7 @@ RB_PROTECT_LIST="${RB_PROTECT_LIST:-${RB_CONFIG%/*}/protect.list}"   # the files
 RB_SEPARATION_FLAG="${RB_SEPARATION_FLAG:-${RB_CONFIG%/*}/separation}"   # the agents of rootbridge separation setup, one name per line: while it is there they start under the user number of their app
 
 RB_SEPARATION_COPY="${RB_SEPARATION_COPY:-${RB_CONFIG%/*}/separation-copy}"   # there from the start of a separation setup until rootbridge separation remove: Termux cannot see inside the folder of root, this says that a copy may be there
+RB_AGENT_APPS_NOTE="${RB_AGENT_APPS_NOTE:-${RB_CONFIG%/*}/agent-apps}"   # the names of the agent apps that rootbridge agents-install put on the phone (one per line)
 
 # --- config (parsed as data, never sourced) ---------------------------------
 rb_load_config() {

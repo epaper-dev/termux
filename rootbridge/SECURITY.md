@@ -131,6 +131,17 @@ when the folder is not root's or lacks the marks `separation setup` leaves, when
 (unless `--discard-work`). `separation work` copies that work into the old guest with `cp -a` and `chown -h`: a link in it stays a link and
 is never followed. The work of an agent is not trusted: look at it before you use it (it can hold scripts that run when you start them).
 
+### The apps of the agents
+
+The separation rests on three small apps (`dev.epaper.rootbridge.agent.claude`, `.codex`, `.opencode`: only the right to use the network,
+no code): an agent runs under the user number of its app. `rootbridge agents-install` installs the missing ones as Android root (the
+installer, after your yes). An app that is **there already is trusted by its package name**: it is not replaced and its signing
+certificate is not compared with anything, because the apps carry the throwaway key of the run that built them (every build has another one;
+see `agents-apk/prebuilt/README.md`). Code in an app of that name would run under the number that the agent gets, and see what the agent
+sees. Installing such an app needs your yes in Android's installer or root, so look at what is installed under that name before you
+separate (`rootbridge agents-install` says which ones it found). A fixed certificate to compare with comes with the apps signed by the key
+of the release set (a later step).
+
 ### Emergency switch
 
 If the hooks block everything (for example `python3` is broken), run in Termux: `rootbridge guard-off`

@@ -39,6 +39,9 @@ jobs:
           persist-credentials: false
       - name: Build, sign and check the three apps
         run: bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/apks"
+      - name: "Checksums of the apps (log and run summary; rootbridge agents-install shows the ones to compare)"
+        run: |
+          { echo '### SHA-256 of the agent apps'; echo '```'; (cd "$RUNNER_TEMP/apks" && sha256sum rootbridge-agent-*.apk); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: rootbridge-agent-apps

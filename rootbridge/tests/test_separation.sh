@@ -17,7 +17,7 @@ mkdir -p "$T/home/.config/termux-rootbridge"; echo "DISTRO=debian" > "$T/home/.c
 mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home" "$T/proc/100" "$P/bin" "$P/lib" "$P/libexec/proot" \
     "$OLD/usr/bin" "$OLD/root/work/repo/.git" "$OLD/.l2s" "$OLD/etc"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-separation.sh" "$T/lib/termux-rootbridge/"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-separation.sh" "$ROOT/termux/lib/rootbridge-protect.sh" "$T/lib/termux-rootbridge/"
 printf 'proot' > "$P/bin/proot"; chmod +x "$P/bin/proot"
 printf 'loader' > "$P/libexec/proot/loader"
 printf 'talloc' > "$P/lib/libtalloc.so.2.4.2"; ln -s libtalloc.so.2.4.2 "$P/lib/libtalloc.so.2"
@@ -47,6 +47,8 @@ cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 # su -c <script>: runs the script as a shell script (no root here); its standard input goes on
 [ "$1" = -c ] && shift
+# the protection of the files (rootbridge-protect.sh) is tested in test_protect.sh: here it only answers
+case "$1" in *.protect-dirs*) cat > /dev/null; echo "protected=0 immutable=0"; exit "${STUB_PROTECT_RC:-0}" ;; esac
 exec sh -c "$1"
 STUB
 cat > "$T/stubs/pm" <<'STUB'
@@ -70,7 +72,7 @@ export STUB_LOG="$T/stub.log" BRIDGE_DIR="$T/bridge" STUB_APPS="claude:10209 cod
 run() {
     printf '%s\n' "$1" | env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" \
         RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 \
-        timeout 120 bash "$T/bin/rootbridge" separation setup > "$T/out.txt" 2>&1
+        timeout 120 bash "$T/bin/rootbridge" separation setup ${SETUP_ARGS:-} > "$T/out.txt" 2>&1
     RC=$?
 }
 calls() { grep -c -- "$1" "$STUB_LOG"; }
@@ -125,8 +127,13 @@ check "Anderer Arbeitsordner im Gast: der Grund steht in der Ausgabe" 1 "$(grep 
 check "Anderer Arbeitsordner im Gast: nichts kopiert" 0 "$([ -e "$DEST/guest" ] || [ -e "$DEST/guest.part" ] && echo 1 || echo 0)"
 echo 'WORKDIR=/root/work' > "$OLD/etc/termux-rootbridge.conf"; rm -rf "$DEST"
 
-# --- yes
-run j
+# --- an option that does not exist
+SETUP_ARGS="--vielleicht" run j
+check "Unbekannte Option: Aufruf, nichts angelegt" "1 1 0" "$RC $(grep -c 'Aufruf: rootbridge separation setup' "$T/out.txt") $([ -e "$DEST" ] && echo 1 || echo 0)"
+
+# --- yes (--yes: no question, as when the installer has asked before)
+SETUP_ARGS="--yes" run ""
+check "Ja: ohne Rückfrage" 0 "$(grep -c 'Jetzt umziehen' "$T/out.txt")"
 check "Ja: Erfolg" 0 "$RC"
 check "Ja: Programm im Gast kopiert" git "$(cat "$DEST/guest/usr/bin/git")"
 check "Ja: Hardlink im Arbeitsordner ist eine Datei mit Inhalt" pack-content "$(cat "$DEST/work/repo/.git/pack")"
@@ -291,5 +298,9 @@ for odd in root work .l2s; do
         .l2s) mv "$OLD/.l2s.keep" "$OLD/.l2s" ;;
     esac
 done
+
+# the protection of the files fails: the copy stays and is listed, but the run fails and says what to do (the installer sets it again)
+STUB_PROTECT_RC=1 SETUP_ARGS="--yes" run ""
+check "Schutz scheitert: Fehler mit Hinweis, die Liste der Agenten steht" "1 1 ja" "$RC $(grep -c 'Der Schutz der Dateien ließ sich nicht setzen' "$T/out.txt") $([ -s "$T/home/.config/termux-rootbridge/separation" ] && echo ja || echo nein)"
 
 finish

@@ -13,7 +13,11 @@
 #                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
 #                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
-#                   [--device ID|none] [--distro ubuntu|debian]
+#                   [--device ID|none] [--distro ubuntu|debian] [--separation | --no-separation]
+#
+# --separation: the agents run under their own Android user numbers (root): the installer puts the three small apps of
+# agents-apk/prebuilt on the phone (the ones that are missing), copies the guest and protects the hooks. --no-separation brings it
+# all back (rootbridge separation off). The uninstaller does that too, and asks about the apps.
 #
 # Questions: all of them come first, before anything is installed; then the installation runs through. On a terminal each
 # one is asked once (Claude Code, Codex, the language, reading aloud, dictation, the device name for Claude Remote Control,
@@ -183,6 +187,7 @@ HOMEKEY_OFF_OPT=0   # --no-home-key given: the assistant role is taken back in a
 USE_BYPASS=yes; USE_BYPASS_SET=0   # Codex without its own sandbox
 USE_GUIDE=yes; USE_GUIDE_SET=0     # code quality guidelines in CLAUDE.md / AGENTS.md
 USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=0   # switch Android's phantom process killer off (root)
+USE_SEPARATION=no; USE_SEPARATION_SET=0; SEPARATION_OFF_OPT=0   # the agents under their own Android user numbers (root; --no-separation takes it back)
 DEVICE=""; DEVICE_SET=0            # the device file in devices/ (its id) or none
 DISTRO=""; DISTRO_SET=0            # the guest: ubuntu | debian
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
@@ -255,6 +260,8 @@ while [ $# -gt 0 ]; do
         --home-key) USE_HOMEKEY=yes; USE_HOMEKEY_SET=1 ;;
         --no-home-key) USE_HOMEKEY=no; USE_HOMEKEY_SET=1; HOMEKEY_OFF_OPT=1 ;;
         --headset) USE_HEADSET=yes; USE_HEADSET_SET=1 ;;
+        --separation) USE_SEPARATION=yes; USE_SEPARATION_SET=1 ;;
+        --no-separation) USE_SEPARATION=no; USE_SEPARATION_SET=1; SEPARATION_OFF_OPT=1 ;;
         --phantom-killer-off) USE_PHANTOM_OFF=yes; USE_PHANTOM_OFF_SET=1 ;;
         --phantom-killer-on) USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=1 ;;
         --no-headset) USE_HEADSET=no; USE_HEADSET_SET=1 ;;
@@ -899,6 +906,18 @@ fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 fehlt (pkg install python)"
 
+# the separation of the agents, the last question (it is the one that takes long; default off; a choice that was made stays: the installer then carries it on when it was cut off)
+SEP_FLAG="$(dirname "${ROOTBRIDGE_CONFIG:-$CFG}")/separation"
+if [ "$USE_SEPARATION_SET" != 1 ] && [ "$(cfg_get SEPARATION)" = on ]; then USE_SEPARATION=yes; fi
+if [ "$DO_GUEST" = 1 ]; then
+    ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no \
+        "Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (nur das Recht Internet), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+fi
+SEP_RC=0     # 1 when the separation was asked for (or its way back) and did not get done: the installer does the rest and ends with it
+# the way back is stored only when it has been made (below): a refusal (a session runs) leaves the choice as it was
+if [ "$USE_SEPARATION_SET" = 1 ] && { [ "$SEPARATION_OFF_OPT" != 1 ] || [ ! -s "$SEP_FLAG" ]; }; then
+    cfg_set SEPARATION "$(onoff "$USE_SEPARATION")" "Trennung der Agenten: $USE_SEPARATION"
+fi
 say "== 1/5 Programme"
 inst "$REPO/termux/bin/rootbridge"        "$PREFIX/bin/rootbridge"
 inst "$REPO/termux/bin/rootbridge-daemon" "$PREFIX/bin/rootbridge-daemon"
@@ -1679,6 +1698,57 @@ if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
     cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
+# the separation, in one go: the apps that are missing (the files of agents-apk/prebuilt as text, decoded, root, with the checksums shown), the move of
+# the guest, the protection. A run that is cut off is carried on by the next one (the choice is stored). Nothing here ends the installer.
+if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
+    # an agent that has no number yet (a separation made when only one app was there) gets its app and a second run of setup
+    SEP_MISSING=""
+    for n in claude codex opencode; do grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_MISSING="$SEP_MISSING $n"; done
+    if [ -z "$SEP_MISSING" ]; then
+        say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
+        # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
+        "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { say "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; SEP_RC=1; }
+    else
+        [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
+        # the apps lie in the repo as text (.b64, so that a review can read them); only the three expected ones are decoded into a folder of
+        # their own and checked there (agents-install takes every rootbridge-agent-*.apk of its folder)
+        APK_STAGE="$(mktemp -d)" || die "Der Zwischenordner für die Apps ließ sich nicht anlegen"
+        for n in claude codex opencode; do base64 -d "$REPO/agents-apk/prebuilt/rootbridge-agent-$n.apk.b64" > "$APK_STAGE/rootbridge-agent-$n.apk" 2>/dev/null; done
+        if ! { grep -E ' rootbridge-agent-(claude|codex|opencode)\.apk$' "$REPO/agents-apk/prebuilt/SHA256SUMS" > "$APK_STAGE/SHA256SUMS" \
+                && [ "$(wc -l < "$APK_STAGE/SHA256SUMS")" -eq 3 ] && (cd "$APK_STAGE" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }; then
+            say "Trennung nicht eingerichtet: die Prüfsummen der Apps in agents-apk/prebuilt stimmen nicht (oder die Textdateien sind keine gültige Base64-Kodierung)."
+            SEP_RC=1
+        else
+            rm -f "$APK_STAGE/SHA256SUMS"
+            say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
+            # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
+            # setup does not copy a guest in use
+            if "$PREFIX/bin/rootbridge" agents-install --yes "$APK_STAGE" && "$PREFIX/bin/rootbridge" stop \
+                    && { n=0; while tmux has-session -t "=ubuntu-apt" 2>/dev/null && [ "$n" -lt 120 ]; do
+                             [ "$n" -ne 0 ] || say "Das Paket-Update des Gastes läuft noch: ich warte darauf (höchstens 20 Minuten) ..."
+                             sleep 10; n=$((n + 1))
+                         done; true; } \
+                    && "$PREFIX/bin/rootbridge" separation setup --yes; then
+                say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
+            else
+                say "Trennung nicht abgeschlossen (siehe oben; Sitzungen und Fenster im Gast schließen). Noch einmal: bash install.sh"
+                SEP_RC=1
+            fi
+        fi
+        rm -rf "$APK_STAGE"
+    fi
+fi
+if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then
+    # the way back: asks, root, brings the conversations, the memory and the work back into the old guest
+    # the option on the command line is the consent (the question of off is skipped); everything off checks stays: no session, the old guest there
+    if "$PREFIX/bin/rootbridge" separation off --yes; then
+        cfg_set SEPARATION off "Trennung der Agenten: no"
+    else
+        say "Die Agenten laufen noch getrennt (rootbridge separation off, wenn keine Sitzung mehr läuft)."
+        SEP_RC=1
+    fi
+fi
+
 # start the daemon with the new code: without it nothing reads aloud and no root request gets through until the next session
 if "$PREFIX/bin/rootbridge" daemon-start >/dev/null 2>&1; then
     say "Daemon läuft."
@@ -1765,3 +1835,5 @@ if [ -n "$DEV_SRC" ] && [ "$(cfg_get APP_FREEZE "$DEV_SRC")" = boox ]; then
     say "die Schalter für Termux und Termux:API (auch Termux:Boot und Termux:Widget, falls benutzt) auf OFF stellen."
     say "Sonst erscheint die Root-Rückfrage nicht. Nach einer Neuinstallation einer dieser Apps erneut prüfen."
 fi
+
+exit "$SEP_RC"

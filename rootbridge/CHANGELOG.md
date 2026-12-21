@@ -8,6 +8,23 @@ sound relay, the microphone and push to talk for Claude, the backup before root 
 without `rootbridge separation setup` everything works as in 2.1.2. Besides: Claude reads its answers aloud; the microphone goes off after
 a push-to-talk stop; Termux without clang.
 
+### Added
+* **The separation in one go with the normal installer.** `bash install.sh` asks once (on a terminal, default no; stored as `SEPARATION`)
+  whether the agents should run under their own user numbers, or `--separation` says yes. Then the installer puts the apps that are missing
+  on the phone (the three small files of `agents-apk/prebuilt`, kept as Base64 text and decoded by the installer, from one run of the workflow `rootbridge_agents_apk`; `SHA256SUMS` is
+  checked first, and `rootbridge agents-install` shows the sums again before it hands the files to Android; an app that is installed
+  already is left as it is), copies the guest and protects the hooks (`rootbridge agents-install --yes DIR`, `rootbridge separation setup
+  --yes`: the question of the installer has said all of it). A run that is cut off is carried on by the next one. `bash install.sh
+  --no-separation` is the way back (`rootbridge separation off`). `rootbridge agents-uninstall NAME|--all` takes the apps off the phone
+  (asks, root; refused for an agent that still runs separated); `bash uninstall.sh` takes the separation back (as before) and asks about the
+  apps too (without a terminal it prints the command).
+  The checksums of `agents-apk/prebuilt/SHA256SUMS` guard against damaged files only (the list lies in the same repository): the workflow
+  `rootbridge_agents_apk` now prints the SHA-256 of the apps it builds (log and run summary), and `rootbridge agents-install` says to compare
+  with that run. The bundled apps carry the throwaway key of one run (not the key of the release set): later updates over other builds are
+  not possible. `separation off` and `separation on` store the choice (`SEPARATION`), so a plain installer run after the way back does not
+  set the separation up again; `separation off --yes` skips the question (what `--no-separation` uses); the installer ends with an error
+  status when the separation or its way back could not be done.
+
 ### Changed
 * **`rootbridge separation off` brings everything back into the old guest first** (the way back is two-track: one can go back at any time, with
   the conversation and the memory). Before the agents leave the separation, root merges what they made into the old guest: the homes
