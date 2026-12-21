@@ -37,6 +37,16 @@ if here; then
     say "Trennung der Agenten entfernt."
 fi
 
+# the three small apps of the agents (rootbridge agents-install): Termux cannot list the apps, so the note says whether rootbridge put them
+# there. Asked on a terminal (root); a no leaves them (they hold nothing but the right to use the network), with the command for later.
+if [ -s "$CONFDIR/agent-apps" ]; then
+    if ! { [ -t 0 ] && [ -f "$REPO/termux/bin/rootbridge" ] && bash "$REPO/termux/bin/rootbridge" agents-uninstall --all \
+            && [ ! -s "$CONFDIR/agent-apps" ]; }; then
+        say "Die Apps der Agenten sind noch da (dev.epaper.rootbridge.agent.claude, .codex, .opencode). Entfernen (Root):"
+        say "  su -c 'for a in claude codex opencode; do pm uninstall dev.epaper.rootbridge.agent.\$a; done'"
+    fi
+fi
+
 if [ "$DO_GUEST" = 1 ] && command -v proot-distro >/dev/null 2>&1; then
     CFG="$HOME/.config/termux-rootbridge/config"
     DISTRO="$(sed -n 's/^DISTRO=//p' "$CFG" 2>/dev/null | tail -n 1)"; DISTRO="${DISTRO:-ubuntu}"

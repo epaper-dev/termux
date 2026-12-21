@@ -27,6 +27,8 @@ echo "pm $*" >> "$STUB_LOG"
 case "$1" in
     install) wc -c >> "$STUB_LOG"; echo "${STUB_PM_INSTALL:-Success}"; [ "${STUB_PM_INSTALL:-Success}" = Success ] ;;
     list) echo "package:${*: -1} uid:10${#STUB_LOG}" ;;
+    path) case " ${STUB_INSTALLED:-} " in *" ${*: -1} "*) echo "package:/data/app/x/base.apk" ;; *) exit 1 ;; esac ;;
+    uninstall) echo Success ;;
 esac
 STUB
 cat > "$T/stubs/cmd" <<'STUB'
@@ -109,5 +111,34 @@ check "pm lehnt ab: Fehler" 1 "$RC"
 check "pm lehnt ab: Grund steht in der Ausgabe" 1 "$(grep -c 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' "$T/out.txt")"
 check "pm lehnt ab: keine Akku-Ausnahme" 0 "$(calls '^cmd deviceidle')"
 check "pm lehnt ab: Audit mit Fehlercode" 1 "$(grep -c 'AGENTS-INSTALL.1' "$BRIDGE_DIR/audit.log")"
+
+# --- an app that is there already stays (no install, no exception); the other one is installed; --yes asks nothing
+rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
+check "--yes, claude da: Exit 0, keine Rückfrage" "0 0" "$RC $(grep -c 'Jetzt installieren' "$T/out.txt")"
+check "--yes, claude da: nur codex installiert (Größe 9 Byte)" "1 1" "$(calls '^pm install') $(calls "^pm install -r -S 9\$")"
+check "--yes, claude da: sagt es, die Akku-Ausnahme für beide (auch für die schon vorhandene App)" "1 2 0" "$(grep -c 'claude: bereits installiert' "$T/out.txt") $(calls '^cmd deviceidle') $(grep -c ACHTUNG "$T/out.txt")"
+rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" STUB_NO_ADDED=1 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
+check "--yes, claude da, Ausnahme nicht bestätigt: Hinweis für beide Apps" 2 "$(grep -c ACHTUNG "$T/out.txt")"
+check "--yes: die Prüfsummen stehen trotzdem da" 1 "$(grep -c "^  $sha_claude  rootbridge-agent-claude.apk" "$T/out.txt")"
+check "Notiz der Apps: beide Namen" "claude codex" "$(sort "$T/home/.config/termux-rootbridge/agent-apps" 2>/dev/null | paste -sd' ')"
+
+# --- agents-uninstall: asks, refuses an agent that runs separated, removes the apps, forgets the names
+rbu() { local answer="$1"; shift; rb "$answer" bash "$T/bin/rootbridge" agents-uninstall "$@"; }
+rbu j
+check "agents-uninstall ohne Name: Aufruf" "1 1" "$RC $(grep -c 'Aufruf: rootbridge agents-uninstall' "$T/out.txt")"
+rbu n codex
+check "agents-uninstall, nein: nichts entfernt" "0 0" "$RC $(calls '^pm uninstall')"
+rb j env STUB_INSTALLED="dev.epaper.rootbridge.agent.codex" bash "$T/bin/rootbridge" agents-uninstall codex
+check "agents-uninstall codex: entfernt, mit Ausnahme zurück" "0 1 1" "$RC $(calls '^pm uninstall dev.epaper.rootbridge.agent.codex$') $(calls '^cmd deviceidle whitelist -dev.epaper.rootbridge.agent.codex$')"
+check "agents-uninstall codex: nur claude steht noch in der Notiz" "claude" "$(paste -sd' ' "$T/home/.config/termux-rootbridge/agent-apps")"
+mkdir -p "$T/home/.config/termux-rootbridge"; printf 'claude
+' > "$T/home/.config/termux-rootbridge/separation"
+rbu j --all
+check "agents-uninstall --all, claude getrennt: abgelehnt, nichts entfernt" "1 0 1" "$RC $(calls '^pm uninstall') $(grep -c 'claude läuft noch getrennt' "$T/out.txt")"
+rm -f "$T/home/.config/termux-rootbridge/separation"
+rb j env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude dev.epaper.rootbridge.agent.codex dev.epaper.rootbridge.agent.opencode" bash "$T/bin/rootbridge" agents-uninstall --all
+check "agents-uninstall --all: alle drei versucht, Notiz weg" "0 3 nein" "$RC $(calls '^pm uninstall') $([ -e "$T/home/.config/termux-rootbridge/agent-apps" ] && echo ja || echo nein)"
+rbu j nonsense
+check "agents-uninstall mit Unsinn: Aufruf" "1" "$RC"
 
 finish

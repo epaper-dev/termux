@@ -83,6 +83,10 @@ check "off, ein proot läuft: die Sperre ist wieder weg" nein "$([ -e "$T/home/.
 rm -f "$T/proc/100/comm"
 run n off
 check "off, Antwort nein: nichts geändert" "0 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
+run j off --yes --bogus
+check "off, unbekannte Option: Fehler mit Aufruf, nichts geändert" "1 1 ja" "$RC $(grep -c 'separation off \[--keep-work|--take-work\] \[--yes\]' "$T/out.txt") $([ -s "$CFG/separation" ] && echo ja || echo nein)"
+run j off --keep-work --take-work
+check "off, --keep-work und --take-work zusammen: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'Aufruf: rootbridge separation off' "$T/out.txt")"
 # the setup ended after the old guest was last changed, and the agent changed its work folder after that
 sleep 1; touch "$DEST/.complete"; sleep 1; printf 'work-of-claude' > "$DEST/workdirs/claude/proj/file.txt"
 # what the agents made goes back into the old guest before they leave (the homes into /root, the work of claude into /root/work)
@@ -169,12 +173,16 @@ check "off, Arbeit auf beiden Seiten geändert: auch die Homes sind nicht angefa
 check "off, Arbeit auf beiden Seiten geändert: Fehler, nichts getan, die Liste bleibt" "1 nein ja" "$RC $([ -e "$OLD/root/work/proj/changed-here.txt" ] && echo ja || echo nein) $([ -s "$CFG/separation" ] && echo ja || echo nein)"
 check "off, Arbeit auf beiden Seiten geändert: der Grund steht in der Ausgabe" "1" "$(grep -c 'hat sich geändert' "$T/out.txt")"
 ref_before=$(stat -c %Y "$DEST/.back-done" 2>/dev/null || echo none)
-run j off --keep-work
+run n off --keep-work --yes
 check "off --keep-work: die Bezugszeit rückt nicht vor (die nächste Änderung in der Kopie ist wieder ein Konflikt)" "$ref_before" "$(stat -c %Y "$DEST/.back-done" 2>/dev/null || echo none)"
 check "off --keep-work (nach dem Abgleichen von Hand): Erfolg, /root/work bleibt, die Liste ist weg" "0 old-guest nein" "$RC $(cat "$OLD/root/work/changed-there.txt") $([ -e "$CFG/separation" ] && echo ja || echo nein)"
 # nothing changed since the user's decision: going on and off again is no conflict (the folder of the agent counts from the decision)
-sleep 1; run j on; run j off
+printf 'SEPARATION=on\n' >> "$CFG/config"
+sleep 1; run j on
+check "on: SEPARATION=on in der Konfiguration (einmal), die übrigen Zeilen bleiben" "1 DISTRO=debian" "$(grep -c '^SEPARATION=on$' "$CFG/config") $(grep '^DISTRO=' "$CFG/config")"
+run j off
 check "off nach --keep-work, nichts geändert: Erfolg, kein erneuter Konflikt" "0 1" "$RC $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")"
+check "off: SEPARATION=off in der Konfiguration (ein Installer-Lauf richtet sie nicht wieder ein), die übrigen Zeilen bleiben" "SEPARATION=off DISTRO=debian" "$(grep '^SEPARATION=' "$CFG/config") $(grep '^DISTRO=' "$CFG/config")"
 run j on
 # an agent's change after the decision is a conflict again (it must not replace what the user merged)
 sleep 1; printf 'later' > "$DEST/workdirs/claude/proj/changed-later.txt"
@@ -293,6 +301,6 @@ check "remove ohne Arbeit im Ordner: Erfolg ohne --discard-work" "0 nein" "$RC $
 
 # --- unknown word
 run j frob
-check "unbekanntes Wort: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'setup|off|on|work|remove' "$T/out.txt")"
+check "unbekanntes Wort: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'setup \[--yes\]|off|on|work|remove' "$T/out.txt")"
 
 finish

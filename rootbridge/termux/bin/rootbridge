@@ -16,9 +16,10 @@
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
-#   rootbridge agents-install DIR    the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first)
-#   rootbridge separation setup      moves the guest to where each agent runs under its own user number (root; asks first)
-#   rootbridge separation off [--keep-work|--take-work]   the agents run in the old guest again, with what they made (conversations, memory,
+#   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first;
+#                                     one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
+#   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (root; asks first)
+#   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the old guest again, with what they made (conversations, memory,
 #                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the old guest as it
 #                                     is (after merging it by hand), --take-work puts the folder of the agent in its place (the old one is kept)
 #   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the old guest got since is not in it)
@@ -908,6 +909,16 @@ phantom_choice() {
     rm -f "$tmp"
     echo "Hinweis: PHANTOM_KILLER=$1 ließ sich nicht in $RB_CONFIG schreiben; bash install.sh --phantom-killer-$1" >&2
 }
+# separation_choice <on|off>: the same for the separation (SEPARATION): after `separation off` a plain installer run must not set it up again,
+# after `separation on` it carries it on
+separation_choice() {
+    local tmp="$RB_CONFIG.new.$$" rc=0
+    [ -f "$RB_CONFIG" ] || return 0
+    grep -v '^SEPARATION=' "$RB_CONFIG" > "$tmp" || rc=$?
+    if [ "$rc" -le 1 ] && echo "SEPARATION=$1" >> "$tmp" && mv -f "$tmp" "$RB_CONFIG"; then return 0; fi
+    rm -f "$tmp"
+    echo "Hinweis: SEPARATION=$1 ließ sich nicht in $RB_CONFIG schreiben; bash install.sh --$([ "$1" = on ] || echo no-)separation" >&2
+}
 cmd_phantom_killer() {
     local out marker
     marker="$(dirname "$RB_CONFIG")/phantom-killer-off"
@@ -981,13 +992,20 @@ cmd_root_restore() {
 # agents-install DIR: installs the rootbridge-agent-<name>.apk files of DIR as Android root. On Android only an installed app
 # gives a user number network, so each agent gets an app that holds nothing but the INTERNET permission (rootbridge/agents-apk).
 # An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
+# An app that is installed already is left as it is (an update with another signing key would fail anyway). --yes: no question
+# (the installer asked before, naming this); the checksums are shown and checked all the same.
 cmd_agents_install() {
-    local dir="${1:-}" apk name pkg out answer script
+    local yes=0 dir apk name pkg out answer script
     local -a apks=() su_args
     local -A sums=()
+    [ "${1:-}" != --yes ] || { yes=1; shift; }
+    dir="${1:-}"
     # the APK is copied once into a folder that only root reaches (not /data/local/tmp: the shell user writes there), checked
     # against the checksum of the question and handed to pm through a pipe (system_server reads no file of the shared storage)
-    local template='mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordner nicht angelegt"; exit 1; }
+    local template='if pm path @PKG@ </dev/null >/dev/null 2>&1; then
+echo "bereits installiert"; cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1; exit 0
+fi
+mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordner nicht angelegt"; exit 1; }
 trap '"'"'rm -rf "$d"'"'"' EXIT
 cp "@APK@" "$d/app.apk" || { echo "Kopieren fehlgeschlagen"; exit 1; }
 echo "@SHA@  $d/app.apk" | sha256sum -c - >/dev/null 2>&1 || { echo "Die Datei hat sich seit der Rückfrage geändert"; exit 1; }
@@ -995,7 +1013,7 @@ out=$(cat "$d/app.apk" | pm install -r -S "$(stat -c %s "$d/app.apk")" 2>&1)
 case $out in *Success*) ;; *) echo "$out"; exit 1 ;; esac
 cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
 pm list packages -U @PKG@ </dev/null 2>&1'
-    [ -d "$dir" ] || die "Aufruf: rootbridge agents-install <Ordner mit rootbridge-agent-<name>.apk>"
+    [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht installieren"
     dir="$(cd "$dir" && pwd)"
     for apk in "$dir"/rootbridge-agent-*.apk; do
@@ -1007,14 +1025,17 @@ pm list packages -U @PKG@ </dev/null 2>&1'
         sums[$apk]="$(sha256sum "$apk" | cut -d' ' -f1)"
     done
     [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
-    echo "Diese Apps werden als Android-Root installiert. Vergleiche die Prüfsummen mit dem Bau-Protokoll (CI): nur das sagt, dass"
-    echo "es die Apps sind, die nichts als das Recht INTERNET haben:"
+    echo "Diese Apps werden als Android-Root installiert. Nur ein Vergleich mit dem CI-Lauf sagt, dass es die Apps sind, die nichts als das"
+    echo "Recht INTERNET haben: die Prüfsummen stehen im Protokoll und in der Zusammenfassung des Workflows rootbridge_agents_apk (Artefakt"
+    echo "rootbridge-agent-apps; die Dateien in agents-apk/prebuilt sind aus dem Lauf 50403146725). Eine Liste im selben Repo beweist nichts:"
     for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
     case "$dir" in
-        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Vergleiche die Prüfsummen mit dem Bau-Protokoll (CI) und nimm besser einen Ordner in Termux." ;;
+        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Vergleiche die Prüfsummen mit dem CI-Lauf und nimm besser einen Ordner in Termux." ;;
     esac
-    read -r -p "Jetzt installieren? [j/N] " answer
-    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    if [ "$yes" = 0 ]; then
+        read -r -p "Jetzt installieren? [j/N] " answer
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
     read -r -a su_args <<< "$SU_ARGS"
     for apk in "${apks[@]}"; do
         name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
@@ -1024,8 +1045,14 @@ pm list packages -U @PKG@ </dev/null 2>&1'
         script="${script//@SHA@/${sums[$apk]}}"
         if out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
             rb_audit AGENTS-INSTALL 0 "$name"
-            echo "$name: installiert, $(sed -n 's/.*uid:\([0-9]*\).*/Benutzernummer \1/p' <<< "$out" | head -n 1)"
+            if [[ "$out" == "bereits installiert"* ]]; then
+                echo "$name: bereits installiert (die App bleibt, wie sie ist und wird nur am Namen erkannt, ihre Signatur wird nicht geprüft; die Akku-Ausnahme wird sichergestellt)"
+            else
+                echo "$name: installiert, $(sed -n 's/.*uid:\([0-9]*\).*/Benutzernummer \1/p' <<< "$out" | head -n 1)"
+            fi
             grep -q '^Added:' <<< "$out" || echo "  ACHTUNG: die Akku-Ausnahme ist nicht bestätigt, ohne sie bleibt das Netz der App gesperrt"
+            # the note that apps are there: the uninstaller asks about them only then (Termux cannot list the apps)
+            mkdir -p "${RB_AGENT_APPS_NOTE%/*}" && { grep -qxF "$name" "$RB_AGENT_APPS_NOTE" 2>/dev/null || echo "$name" >> "$RB_AGENT_APPS_NOTE"; }
         else
             rb_audit AGENTS-INSTALL 1 "$name"
             die "$name: Installation fehlgeschlagen: $out"
@@ -1033,14 +1060,58 @@ pm list packages -U @PKG@ </dev/null 2>&1'
     done
 }
 
+# agents-uninstall NAME|--all: takes the agent apps off the phone (as Android root, after asking). An app of an agent that still runs
+# separated stays: its files in the copy belong to its user number, and a new app would get another one (rootbridge separation off first).
+cmd_agents_uninstall() {
+    local which="${1:-}" name pkg out answer script
+    local -a names=() su_args
+    case $which in
+        --all) names=(claude codex opencode) ;;
+        claude|codex|opencode) names=("$which") ;;
+        *) die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all" ;;
+    esac
+    [ $# -eq 1 ] || die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all"
+    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht entfernen"
+    for name in "${names[@]}"; do
+        ! separated "$name" || die "$name läuft noch getrennt: erst rootbridge separation off (das bringt auch die Gespräche und die Arbeit zurück)"
+    done
+    echo "Diese Apps werden als Android-Root entfernt: ${names[*]} (Pakete $RB_AGENT_PACKAGE.<Name>). Programme und Dateien in den Gästen bleiben."
+    read -r -p "Jetzt entfernen? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    read -r -a su_args <<< "$SU_ARGS"
+    for name in "${names[@]}"; do
+        pkg="$RB_AGENT_PACKAGE.$name"
+        script="if pm path $pkg </dev/null >/dev/null 2>&1; then cmd deviceidle whitelist -$pkg </dev/null >/dev/null 2>&1; pm uninstall $pkg </dev/null 2>&1; else echo 'nicht installiert'; fi"
+        if out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+            rb_audit AGENTS-UNINSTALL 0 "$name"
+            echo "$name: $(case $out in *Success*) echo entfernt ;; *) echo "$out" ;; esac)"
+            if [ -f "$RB_AGENT_APPS_NOTE" ]; then
+                grep -vxF "$name" "$RB_AGENT_APPS_NOTE" > "$RB_AGENT_APPS_NOTE.new"
+                mv -f "$RB_AGENT_APPS_NOTE.new" "$RB_AGENT_APPS_NOTE"
+                [ -s "$RB_AGENT_APPS_NOTE" ] || rm -f "$RB_AGENT_APPS_NOTE"
+            fi
+        else
+            rb_audit AGENTS-UNINSTALL 1 "$name"
+            die "$name: Entfernen fehlgeschlagen: $out"
+        fi
+    done
+}
+
 # separation_end off|on|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
 separation_end() {
-    local what="$1" src script out answer discard=0 owner keepwork=0
+    local what="$1" src script out answer discard=0 owner keepwork=0 yes=0
     local -a su_args
     shift
     case $what in
-        off) case "${1:-}" in '') ;; --keep-work) keepwork=1 ;; --take-work) keepwork=2 ;; *) die "Aufruf: rootbridge separation off [--keep-work|--take-work]" ;; esac
-             [ $# -le 1 ] || die "Aufruf: rootbridge separation off [--keep-work|--take-work]" ;;
+        off) while [ $# -gt 0 ]; do
+                 case "$1" in
+                     --keep-work|--take-work) [ "$keepwork" = 0 ] || die "Aufruf: rootbridge separation off [--keep-work|--take-work] [--yes]"
+                                              [ "$1" = --keep-work ] && keepwork=1 || keepwork=2 ;;
+                     --yes) yes=1 ;;
+                     *) die "Aufruf: rootbridge separation off [--keep-work|--take-work] [--yes]" ;;
+                 esac
+                 shift
+             done ;;
         on|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
         remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
                 [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
@@ -1057,8 +1128,10 @@ separation_end() {
             echo "Die Kopie bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht die Kopie."
             echo "Wieder in die Kopie: rootbridge separation on. Die Kopie ist veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
             echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
-            read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
-            case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            if [ "$yes" = 0 ]; then
+                read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            fi
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             read -r -a su_args <<< "$SU_ARGS"
             # no session may start between the check of root (it sees the processes of the apps of the agents, Termux does not) and the flag
@@ -1076,6 +1149,7 @@ separation_end() {
             mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
             rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"
             rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
+            separation_choice off
             echo "Fertig: die Agenten laufen im alten Gast." ;;
         on)
             separated && die "Die Agenten laufen schon getrennt"
@@ -1099,6 +1173,7 @@ separation_end() {
                 && [ -s "$RB_SEPARATION_FLAG.new" ] && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" \
                 || { rm -f "$RB_SEPARATION_FLAG.new"; die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"; }
             rb_audit SEPARATION-ON 0 "$RB_SEPARATION_DIR"
+            separation_choice on
             echo "Fertig: die Agenten laufen wieder in der Kopie." ;;
         work|remove)
             command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root geht das nicht"
@@ -1130,10 +1205,13 @@ separation_end() {
 # separation setup: moves the guest to where each agent runs under the user number of its own app (rootbridge-separation.sh,
 # as Android root): a copy that root owns, the shared work folder, a home for each agent. The old guest stays as the way back.
 cmd_separation() {
-    local src script answer out note_before=0
+    local src script answer out note_before=0 yes=0
     local -a su_args
     case "${1:-}" in off|on|work|remove) separation_end "$@"; return ;; esac
-    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup|off|on|work|remove"
+    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup [--yes]|off|on|work|remove"
+    shift
+    case "${1:-}" in '') ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge separation setup [--yes]" ;; esac
+    [ $# -le 1 ] || die "Aufruf: rootbridge separation setup [--yes]"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
@@ -1142,8 +1220,10 @@ cmd_separation() {
     script="$(cat "$RB_LIB_DIR/rootbridge-separation.sh" 2>&1)" || die "$script"
     echo "Der Gast wird nach $RB_SEPARATION_DIR kopiert (rund $(($(du -sk "$src" | cut -f1) / 1024)) MB). Dort gehört er Android-Root,"
     echo "der Arbeitsordner wird gemeinsam für alle Agenten, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
-    read -r -p "Jetzt umziehen? [j/N] " answer
-    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    if [ "$yes" = 0 ]; then
+        read -r -p "Jetzt umziehen? [j/N] " answer
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
     # no session may start while the guest is copied (guest_free), and none that started during the question may run
     guest_free
     mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
@@ -1165,7 +1245,7 @@ cmd_separation() {
             && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"
         # the copy is done: its hooks and settings get the protection (owner root, immutable)
         rm -f "$RB_SEPARATION_LOCK"
-        ( cmd_protect on ) || echo "Hinweis: Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on" >&2
+        ( cmd_protect on ) || { echo "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on" >&2; return 1; }
     else
         rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
         # root said no, or the script refused before it made anything: no copy, so no note either (it would hold up the uninstall)
@@ -1354,6 +1434,7 @@ case "${1:-}" in
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
     root-restore) shift; cmd_root_restore "$@" ;;
     agents-install) shift; cmd_agents_install "$@" ;;
+    agents-uninstall) shift; cmd_agents_uninstall "$@" ;;
     separation)   shift; cmd_separation "$@" ;;
     protect)      shift; cmd_protect "$@" ;;
     update)       shift; cmd_update "$@" ;;

@@ -55,5 +55,6 @@ for name in claude codex opencode; do
         || { echo "$apk: INTERNET permission missing" >&2; exit 1; }
     echo "$apk: $("$tools/aapt2" dump packagename "$apk")"
 done
+( cd "$out" && sha256sum rootbridge-agent-*.apk | sed 's/^/APK SHA-256: /' )
 echo "Signing certificate (SHA-256): $("$tools/apksigner" verify --print-certs "$out/rootbridge-agent-claude.apk" \
     | sed -n 's/.*certificate SHA-256 digest: *//p' | head -n 1)"
