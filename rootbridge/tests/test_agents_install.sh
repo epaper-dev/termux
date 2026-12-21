@@ -19,14 +19,16 @@ cat > "$T/stubs/su" <<'STUB'
 # su -c <script>: runs the script (no root here); STUB_SWAP names a file that is swapped before it runs
 [ "$1" = -c ] && shift
 [ -z "${STUB_SWAP:-}" ] || printf swapped > "$STUB_SWAP"
-exec bash -c "$1"
+bash -c "$1"; rc=$?
+[ -z "${STUB_SU_RC:-}" ] || exit "$STUB_SU_RC"    # su that gives an error status although the script went through (seen on the A9)
+exit "$rc"
 STUB
 cat > "$T/stubs/pm" <<'STUB'
 #!/bin/bash
 echo "pm $*" >> "$STUB_LOG"
 case "$1" in
     install) wc -c >> "$STUB_LOG"; echo "${STUB_PM_INSTALL:-Success}"; [ "${STUB_PM_INSTALL:-Success}" = Success ] ;;
-    list) echo "package:${*: -1} uid:10${#STUB_LOG}" ;;
+    list) [ -z "${STUB_NO_UID:-}" ] || exit 1; echo "package:${*: -1} uid:10${#STUB_LOG}" ;;
     path) case " ${STUB_INSTALLED:-} " in *" ${*: -1} "*) echo "package:/data/app/x/base.apk" ;; *) exit 1 ;; esac ;;
     uninstall) echo Success ;;
 esac
@@ -119,6 +121,13 @@ check "--yes, claude da: nur codex installiert (Größe 9 Byte)" "1 1" "$(calls 
 check "--yes, claude da: sagt es, die Akku-Ausnahme für beide (auch für die schon vorhandene App)" "1 2 0" "$(grep -c 'claude: bereits installiert' "$T/out.txt") $(calls '^cmd deviceidle') $(grep -c ACHTUNG "$T/out.txt")"
 rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" STUB_NO_ADDED=1 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
 check "--yes, claude da, Ausnahme nicht bestätigt: Hinweis für beide Apps" 2 "$(grep -c ACHTUNG "$T/out.txt")"
+rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" STUB_SU_RC=1 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
+check "su mit Fehlerstatus, das Skript lief durch (letzte Zeile gemeldet): zählt als erledigt, nichts Fremdes in der Ausgabe" "0 1 0" "$RC $(grep -c 'claude: bereits installiert' "$T/out.txt") $(grep -c 'RB-FERTIG' "$T/out.txt")"
+rb "" env STUB_PM_INSTALL=Failure STUB_SU_RC=0 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
+check "Installation scheitert: Fehler auch ohne Fehlerstatus von su" "1" "$RC"
+rb "" env STUB_NO_UID=1 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
+check "installiert, aber die Benutzernummer ist nicht abfragbar: Fehler, kein Erfolg gemeldet" "1 0" "$RC $(grep -c 'codex: installiert' "$T/out.txt")"
+
 check "--yes: die Prüfsummen stehen trotzdem da" 1 "$(grep -c "^  $sha_claude  rootbridge-agent-claude.apk" "$T/out.txt")"
 check "Notiz der Apps: beide Namen" "claude codex" "$(sort "$T/home/.config/termux-rootbridge/agent-apps" 2>/dev/null | paste -sd' ')"
 

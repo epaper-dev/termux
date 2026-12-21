@@ -1003,7 +1003,7 @@ cmd_agents_install() {
     # the APK is copied once into a folder that only root reaches (not /data/local/tmp: the shell user writes there), checked
     # against the checksum of the question and handed to pm through a pipe (system_server reads no file of the shared storage)
     local template='if pm path @PKG@ </dev/null >/dev/null 2>&1; then
-echo "bereits installiert"; cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1; exit 0
+echo "bereits installiert"; cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1; echo RB-FERTIG; exit 0
 fi
 mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordner nicht angelegt"; exit 1; }
 trap '"'"'rm -rf "$d"'"'"' EXIT
@@ -1012,7 +1012,8 @@ echo "@SHA@  $d/app.apk" | sha256sum -c - >/dev/null 2>&1 || { echo "Die Datei h
 out=$(cat "$d/app.apk" | pm install -r -S "$(stat -c %s "$d/app.apk")" 2>&1)
 case $out in *Success*) ;; *) echo "$out"; exit 1 ;; esac
 cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
-pm list packages -U @PKG@ </dev/null 2>&1'
+uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
+case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
     [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
     command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht installieren"
     dir="$(cd "$dir" && pwd)"
@@ -1043,7 +1044,11 @@ pm list packages -U @PKG@ </dev/null 2>&1'
         script="${template//@STAGE@/$RB_AGENT_STAGE}"
         script="${script//@APK@/$apk}"; script="${script//@PKG@/$pkg}"
         script="${script//@SHA@/${sums[$apk]}}"
-        if out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+        # done is what the script says (its last line), not the exit status: on the A9 su gave an error status after a script that
+        # had printed everything and ended with exit 0
+        out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+        if [[ "$out" == *RB-FERTIG ]]; then
+            out="${out%RB-FERTIG}"
             rb_audit AGENTS-INSTALL 0 "$name"
             if [[ "$out" == "bereits installiert"* ]]; then
                 echo "$name: bereits installiert (die App bleibt, wie sie ist und wird nur am Namen erkannt, ihre Signatur wird nicht geprüft; die Akku-Ausnahme wird sichergestellt)"
