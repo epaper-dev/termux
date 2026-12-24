@@ -49,6 +49,8 @@ a push-to-talk stop; Termux without clang.
   keys that you make in the home of Codex or OpenCode stay there. The GitHub login still goes to all of them, the
   settings of git and gh to Claude only (Codex and OpenCode start with your name, your mail address and the login). A home that is filled already
   keeps its copy until you delete it.
+* The `$` of the Termux prompt has the colour of the text. Termux paints it bright white, which is white on white on the light E-Paper
+  scheme and only an outline with Android's high-contrast text; the block of the installer in `.bashrc` changes that colour and nothing else.
 * **`rootbridge separation off` brings everything back into the old guest first** (the way back is two-track: one can go back at any time, with
   the conversation and the memory). Before the agents leave the separation, root merges what they made into the old guest: the homes
   (conversations, memory, plans, settings, logins; no `.cache`, no programs such as `.codex/packages`, `.opencode/bin`, `.local/bin`, no
