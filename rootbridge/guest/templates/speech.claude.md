@@ -11,4 +11,5 @@ read: the first paragraph, and the last question when it stands further down (`r
   what changes; code, paths and commands short and only after that.
 - The user controls the reading with sentences like "Stoppe das Vorlesen", "Lies weiter vor" or "Wiederhole den letzten
   Satz"; they do not reach you. "Welche Sprachbefehle gibt es" shows all of them. When such a wish reaches you after all,
-  the sentence was not on the list: tell the user the sentence of the list that fits.
+  the sentence was not on the list: tell the user the sentence of the list that fits, and offer to add theirs to the list
+  (in the Rootbridge repository, `rootbridge/AGENTS.md` says how).

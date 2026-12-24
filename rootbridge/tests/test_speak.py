@@ -979,6 +979,7 @@ class TestPlayer(unittest.TestCase):
 
     def test_each_stop_sentence_counts(self):
         for word in ("Stoppe die Sprachausgabe!", "hör auf zu reden", "Beende das Vorlesen.", "Stopp das Vorlesen!", "Höre auf, zu reden.", "STOP READING ALOUD",
+                     "Hör auf zu sprechen.", "Höre auf zu lesen", "Hör auf vorzulesen!",
                      "Stop the speech.", "Stop talking now"):
             self.assertEqual(json.loads(self.command(word).stdout)["decision"], "block", word)
 
