@@ -1025,6 +1025,21 @@ class TestBackup(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(home, ".config/termux-rootbridge/device.conf")))
         self.assertIn("REMOTE_NAME=a9", self.config_of(home))
 
+    def test_the_root_setting_of_this_phone_stays(self):
+        config = ".config/termux-rootbridge/config"
+        with open(os.path.join(self.home, config), "a") as fh:
+            fh.write("PHONE_ROOT=off\n")
+        self.backup()
+        for mine in ("", "PHONE_ROOT=on\n"):
+            home, guest = self.fresh()
+            self.write(home, config, mine)
+            r = self.run_tool(["restore", self.out, "--yes"], home, guest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(home, config)) as fh:
+                self.assertEqual([l for l in fh if l.startswith("PHONE_ROOT")], [mine] if mine else [])
+            shutil.rmtree(home)
+            shutil.rmtree(guest)
+
     def test_no_device_option(self):
         home, guest = self.device_backup()
         r = self.run_tool(["restore", self.out, "--yes", "--no-device"], home, guest)

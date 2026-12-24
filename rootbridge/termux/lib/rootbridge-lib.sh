@@ -15,6 +15,7 @@ STALE_TIMEOUT=70        # requests older than this were abandoned by androidsu
 ASK_TIMEOUT=120         # seconds the Android dialog waits for your answer (no answer = refused)
 POLL_INTERVAL=0.5
 SU_ARGS="-c"            # "-mm -c" = global mount namespace (Magisk)
+PHONE_ROOT="auto"       # auto | on | off: does the phone have root? auto looks for su (rb_have_root); install.sh --root / --no-root
 AUTH_OPEN="auto"        # auto | copy | off   (used by the Claude hook)
 CLAUDE_ARGS=""
 TOOL_CLAUDE="on"        # on | off: Claude Code is part of this installation (install.sh --no-claude sets off)
@@ -43,6 +44,8 @@ GUEST_ISOLATE="on"      # on | off: guest sessions see nothing of Termux but the
 # Test hooks / binaries. Taken from the environment only, never from the
 # config file, because the config file lies in a directory the guest can write.
 RB_SU="${RB_SU:-su}"
+# where the su script of Termux looks for the real one (termux-tools), so this list has to be the same
+RB_SU_PATHS="${RB_SU_PATHS:-/debug_ramdisk/su /sbin/su /system/sbin/su /system/bin/su /system/xbin/su /su/bin/su /magisk/.core/bin/su}"
 RB_TMUX="${RB_TMUX:-tmux}"
 RB_OPEN_CMD="${RB_OPEN_CMD:-termux-open-url}"
 RB_CLIP_CMD="${RB_CLIP_CMD:-termux-clipboard-set}"
@@ -86,6 +89,8 @@ rb_load_config() {
                 [[ "$val" =~ ^[0-9]{1,2}(\.[0-9]{1,3})?$ ]] && POLL_INTERVAL="$val" ;;
             SU_ARGS)
                 case "$val" in "-c"|"-mm -c") SU_ARGS="$val" ;; esac ;;
+            PHONE_ROOT)
+                case "$val" in auto|on|off) PHONE_ROOT="$val" ;; esac ;;
             AUTH_OPEN)
                 case "$val" in auto|copy|off) AUTH_OPEN="$val" ;; esac ;;
             PTT_TARGET)
@@ -111,6 +116,18 @@ rb_load_config() {
 }
 
 # --- small helpers ----------------------------------------------------------
+# rb_have_root: does this phone have root? Never starts su (the root manager would ask). Termux always brings a su of its own, a
+# script that only looks for the real one: finding that script says nothing, the real one has to be there. A root manager that
+# hides su from apps without the grant (KernelSU) needs PHONE_ROOT=on.
+rb_have_root() {
+    local su path
+    case "$PHONE_ROOT" in on) return 0 ;; off) return 1 ;; esac
+    su="$(command -v "$RB_SU" 2>/dev/null)" || return 1
+    [ "$su" = "${PREFIX:-/data/data/com.termux/files/usr}/bin/su" ] || return 0
+    for path in $RB_SU_PATHS; do [ -x "$path" ] && return 0; done
+    return 1
+}
+
 rb_valid_id() { [[ "$1" =~ ^[A-Za-z0-9_]+$ ]]; }
 
 # Appends one tab separated line: time, decision, exit code, command.

@@ -74,7 +74,7 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
 
 * Android con Termux (compilación de F-Droid/GitHub), `proot-distro` con un invitado Ubuntu y Claude Code instalado en
   el invitado (`curl -fsSL https://claude.ai/install.sh | bash`); `install.sh` prepara lo que falte de esto y de los paquetes de abajo
-* Un `su` que funcione (Magisk, KernelSU, ...); sin él, solo funcionan las funciones de inicio de sesión
+* Root (Magisk, KernelSU, ...) es opcional, ver la tabla de abajo
 * Onyx Boox: en la vista de apps, en App Management → App Freeze, pon en Off los interruptores de **Termux** y **Termux:API**
   (también Termux:Boot y Termux:Widget si los usas). Con Termux:API congelada no aparece la solicitud de root y toda
   solicitud se rechaza; compruébalo de nuevo tras reinstalar una de estas apps. El interruptor es independiente del
@@ -86,6 +86,21 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
 * Codex (activado por defecto, `--no-codex` lo omite): `install.sh` lo instala con el instalador oficial; el plugin de
   Claude Code necesita además `git` y `nodejs` (≥ 18.18) en el invitado (la revisión previa al commit solo `git`), y Codex necesita
   `bubblewrap` (`bwrap`). El instalador configura estos paquetes con `apt`.
+
+### Con y sin root
+
+Un solo instalador para ambos: busca root por sí mismo y solo pregunta por lo que el teléfono puede hacer. `--no-root` / `--root` lo fijan a mano
+(para un gestor de root que oculta `su`), guardado como `PHONE_ROOT=auto|on|off`. `rootbridge status` dice lo que encontró.
+
+| | sin root | con root |
+|---|---|---|
+| Claude Code, Codex, OpenCode, enlaces de login, widgets, copia de seguridad | sí | sí |
+| Dictado, pulsar para hablar (widget, barra de teclas), lectura en voz alta | sí, Android pide el micrófono | sí |
+| Pulsación larga en Inicio | eliges Termux como asistente en los ajustes | lo pone el instalador |
+| Android termina procesos en segundo plano | un interruptor en las opciones de desarrollador | lo pone el instalador |
+| Tecla lateral, tecla del auricular | no | sí |
+| Órdenes root con tu confirmación, y su copia | no, código 127 al instante | sí |
+| Agentes con su propio número de usuario, hooks protegidos | no | sí |
 
 ## Instalación
 

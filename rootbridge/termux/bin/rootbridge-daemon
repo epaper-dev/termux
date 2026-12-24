@@ -98,8 +98,8 @@ handle_request() {
         fi
     fi
 
-    if ! command -v "$RB_SU" >/dev/null 2>&1; then
-        write_res "$id" 127 "su nicht gefunden - kein Android-Root verfügbar."
+    if ! rb_have_root; then
+        write_res "$id" 127 "Dieses Telefon hat kein Android-Root: Der Befehl wurde nicht ausgeführt, und der Nutzer wurde nicht gefragt. Einen Weg ohne Root nehmen."
         rb_audit NO-SU 127 "$cmd"
         rm -f "$work"; return 0
     fi

@@ -45,6 +45,8 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 
 ### Known limits
 
+* **Without root the hooks are not protected.** The separation of the agents and `rootbridge protect` need root. On a phone without it an
+  agent can change its own hooks and settings in the guest, and the pre-commit review with them. The isolation from Termux works the same.
 * **The dialog protects `androidsu`, the isolation protects the rest.** Without the isolation (`GUEST_ISOLATE=off`, or a
   session you opened by hand with plain `proot-distro login`) the guest runs as the Termux user and sees the Termux home and
   `usr`: an agent could overwrite the daemon, call the `su` wrapper of Termux directly, or plant files Termux runs later,

@@ -1066,6 +1066,7 @@ def copy_all(trees, roots, distro=None, keep_keys=()):
         staged = os.path.join(tmp, "t", os.path.relpath(os.path.abspath(CONFIG), os.path.abspath(roots["termux"])))
         if os.path.isfile(staged) and not os.path.islink(staged):   # only when the config is part of this restore
             pin_line(staged, "DISTRO", distro)
+            pin_line(staged, "PHONE_ROOT", config_value("PHONE_ROOT"))   # what this phone has, not the one of the backup
             for key in keep_keys:
                 pin_line(staged, key, config_value(key))
         guest_conf = os.path.join(tmp, "g", "etc", "termux-rootbridge.conf")

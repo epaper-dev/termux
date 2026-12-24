@@ -72,7 +72,7 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
 
 * Android with Termux (F-Droid/GitHub build), `proot-distro` with an Ubuntu guest, Claude Code installed in the guest
   (`curl -fsSL https://claude.ai/install.sh | bash`); `install.sh` sets up what is missing of this and of the packages below
-* A working `su` (Magisk, KernelSU, ...) — without it, only the login features work
+* Root (Magisk, KernelSU, ...) is optional, see the table below
 * Onyx Boox: in the app overview, under App Management → App Freeze, switch **Termux** and **Termux:API** off (also
   Termux:Boot and Termux:Widget if you use them). A frozen Termux:API shows no root request, so every request is refused;
   check again after reinstalling one of these apps. This switch is separate from the permission to run in the background.
@@ -83,6 +83,21 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
 * Codex (on by default, `--no-codex` leaves it out): `install.sh` installs it with the official installer; the Claude Code
   plugin also needs `git` and `nodejs` (≥ 18.18) in the guest (the pre-commit review needs only `git`), and Codex needs `bubblewrap`
   (`bwrap`). The installer sets up these packages with `apt`.
+
+### With and without root
+
+One installer for both: it looks for root itself and asks only for what the phone can do. `--no-root` / `--root` decide it by hand (for a
+root manager that hides `su`), stored as `PHONE_ROOT=auto|on|off`. `rootbridge status` says what was found.
+
+| | without root | with root |
+|---|---|---|
+| Claude Code, Codex, OpenCode, login links, widgets, backup | yes | yes |
+| Dictation, push to talk (widget, key bar), reading aloud | yes, Android asks for the microphone | yes |
+| Long press on Home | you choose Termux as the assistant in the settings | set by the installer |
+| Android ending background processes | a switch in the developer options | set by the installer |
+| Side key, headset key | no | yes |
+| Root commands with your confirmation, and their backup | no, answered with code 127 at once | yes |
+| Agents under their own user numbers, protected hooks | no | yes |
 
 ## Install
 

@@ -12,3 +12,12 @@ The same sentence stands in all of these places:
 - Three words or more: Claude Code does not send a single dictated word by itself.
 - Nothing that could be a task for the agent: the whole prompt is compared, and a match never reaches it.
 - `tests/test_speak.py` and `tests/test_voice.sh` fail when the places differ.
+
+## Two variants: with and without root
+
+Everything has to work on an ordinary phone without root as well; root only adds protection and convenience. For every change:
+
+- Say what it does without root. What Android allows an app by itself (a permission, a page of its settings) goes that way first.
+- Ask `rb_have_root` (`termux/lib/rootbridge-lib.sh`), never `command -v su`: Termux brings a `su` script on every phone.
+- Without root a command ends at once and names the way that is left; the installer leaves the question out.
+- Add the case without root to `tests/test_noroot.sh`, and the table "With and without root" of the three READMEs when it changes.
