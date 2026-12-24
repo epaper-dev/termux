@@ -112,7 +112,9 @@ def said(text):
 STOP_SENTENCES = ("Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Stopp die Sprachausgabe",
                   "Beende die Sprachansage", "Stoppe die Sprachansage", "Stoppe jetzt die Sprachansage",
                   "Beende das Vorlesen", "Stoppe das Vorlesen", "Stopp das Vorlesen", "Hör auf zu reden",
-                  "Höre auf zu reden", "Stop reading aloud", "Stop the speech", "Stop talking now")
+                  "Höre auf zu reden", "Hör auf zu sprechen", "Höre auf zu sprechen", "Hör auf zu lesen",
+                  "Höre auf zu lesen", "Hör auf vorzulesen", "Höre auf vorzulesen", "Stop reading aloud",
+                  "Stop the speech", "Stop talking now")
 OFF_SENTENCES = ("Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Sprachausgabe dauerhaft aus",
                  "Turn speech off", "Turn reading off", "Switch speech off")
 ON_SENTENCES = ("Schalte die Sprachausgabe ein", "Schalte die Sprachausgabe an", "Schalte das Vorlesen ein",

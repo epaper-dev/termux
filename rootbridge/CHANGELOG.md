@@ -9,6 +9,9 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
+  `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
+  the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
 * **The separation in one go with the normal installer.** `bash install.sh` asks once (on a terminal, default no; stored as `SEPARATION`)
   whether the agents should run under their own user numbers, or `--separation` says yes. Then the installer puts the apps that are missing
   on the phone (the three small files of `agents-apk/prebuilt`, kept as Base64 text and decoded by the installer, from one run of the workflow `rootbridge_agents_apk`; `SHA256SUMS` is

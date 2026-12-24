@@ -414,7 +414,8 @@ rb_speak_hold() {
 RB_SPEAK_SENTENCES=(
     "beende die sprachausgabe" "stoppe die sprachausgabe" "stopp die sprachausgabe" "beende die sprachansage"
     "stoppe die sprachansage" "stoppe jetzt die sprachansage" "hör auf zu reden" "höre auf zu reden" "beende das vorlesen"
-    "stoppe das vorlesen" "stopp das vorlesen" "stop reading aloud" "stop the speech" "stop talking now"
+    "hör auf zu sprechen" "höre auf zu sprechen" "hör auf zu lesen" "höre auf zu lesen" "hör auf vorzulesen"
+    "höre auf vorzulesen" "stoppe das vorlesen" "stopp das vorlesen" "stop reading aloud" "stop the speech" "stop talking now"
     "schalte die sprachausgabe aus" "schalte das vorlesen aus" "sprachausgabe dauerhaft aus" "turn speech off"
     "turn reading off" "switch speech off"
     "schalte die sprachausgabe ein" "schalte die sprachausgabe an" "schalte das vorlesen ein" "schalte das vorlesen an"
