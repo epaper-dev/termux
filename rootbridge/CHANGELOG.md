@@ -9,6 +9,16 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **`rootbridge backup` and `rootbridge restore` work with separated agents**, and a backup of either variant can be restored on the other.
+  Each agent hands over its own files, and gets them back, under its own user number (`rootbridge-agent-files.py` in the guest); root
+  touches no path of an agent. The git and GitHub logins come from Claude's home and go to every agent, its settings of git to
+  no other (git runs programs that they name; each agent gets its own ones back, and the name and e-mail for commits where it has none); the SSH keys of each agent
+  go back to that agent only (in a guest without separation those of Codex and OpenCode wait in `~/.ssh-codex` and `~/.ssh-opencode`; `separation
+  off` puts them there too, and a changed `.bashrc` of an agent as `~/.bashrc-<agent>`). A restore is all or nothing over Termux, the guest and all agents; what it replaces is
+  kept in `~/.rootbridge-vor-wiederherstellung`. The login and settings of the OpenCode that reviews Claude's commits stay apart from those of
+  OpenCode: in a guest without separation they lie in `claude-reviewer` below `~/.config`, `~/.local/share` and `~/.local/state`, and the review
+  hook uses them when they are there (delete the three folders, and it uses OpenCode's own login again). The list of your own protected files is saved too, and `SEPARATION` counts as the device's
+  configuration. With separated agents `REVIEWERS` stays as it is on this phone: Claude's home has the programs of those reviewers.
 * More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
@@ -35,6 +45,10 @@ a push-to-talk stop; Termux without clang.
   status when the separation or its way back could not be done.
 
 ### Changed
+* **Every separated agent has SSH keys of its own.** The first start copied `~/.ssh` into the home of every agent; now only Claude gets it, and
+  keys that you make in the home of Codex or OpenCode stay there. The GitHub login still goes to all of them, the
+  settings of git and gh to Claude only (Codex and OpenCode start with your name, your mail address and the login). A home that is filled already
+  keeps its copy until you delete it.
 * The `$` of the Termux prompt has the colour of the text. Termux paints it bright white, which is white on white on the light E-Paper
   scheme and only an outline with Android's high-contrast text; the block of the installer in `.bashrc` changes that colour and nothing else.
 * **`rootbridge separation off` brings everything back into the old guest first** (the way back is two-track: one can go back at any time, with

@@ -110,6 +110,7 @@ guest_root() {
 guest_free() {
     local pid
     pid="$(cat "$RB_SEPARATION_LOCK" 2>/dev/null)" || return 0
+    [ "$pid" != "${RB_RESTORE_PID:-}" ] || return 0   # our own restore hands the agents their files (cmd_backup)
     [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
     die "Der Gast wird gerade umgezogen (rootbridge separation setup läuft); danach geht es weiter"
 }
@@ -1459,6 +1460,34 @@ cmd_update() {
     fi
 }
 
+# cmd_backup <backup|restore> [args]: rootbridge-backup.py; with separated agents it reaches their homes through agent-run (root)
+cmd_backup() {
+    local script out
+    local -a su_args
+    if separated; then
+        need_root "die Homes der getrennten Agenten sind ohne Root nicht erreichbar"
+        RB_SEPARATED="$(tr '\n' ' ' < "$RB_SEPARATION_FLAG")"
+        export RB_SEPARATED RB_SELF="$self"
+        if [ "$1" = restore ]; then
+            # no session may run (root sees those of the agents, Termux does not), and none may start until the files are back
+            guest_free
+            mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+            # shellcheck disable=SC2064  # the path is fixed now on purpose
+            trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            read -r -a su_args <<< "$SU_ARGS"
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+            # what it says counts, not the exit status: su may report an error after a success
+            [[ "$out" == *"check: keine Sitzung läuft"* ]] || die "$out"
+            export RB_RESTORE_PID="$$"
+            trap : HUP TERM   # a closed window: the lock stays until python is done with the agents
+            python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
+            return
+        fi
+    fi
+    exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -1493,8 +1522,7 @@ case "${1:-}" in
     update)       shift; cmd_update "$@" ;;
     agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
     perf)         cmd_perf ;;
-    backup|restore) old_guest_only "$1"
-                  exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
+    backup|restore) cmd_backup "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;
     daemon-stop)  daemon_stop; echo "Daemon gestoppt." ;;
     version|--version) echo "rootbridge $VERSION" ;;

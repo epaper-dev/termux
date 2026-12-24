@@ -80,7 +80,33 @@ printf 'proot\n' > "$T/proc/100/comm"
 run j off
 check "off, ein proot läuft: Fehler, die Liste der Agenten bleibt" "1 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
 check "off, ein proot läuft: die Sperre ist wieder weg" nein "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+
+# --- restore with separated agents: root looks for sessions, and none may start until the files are back
+cat > "$T/lib/termux-rootbridge/rootbridge-backup.py" <<'STUB'
+import os, subprocess, time
+print("restore für " + os.environ["RB_SEPARATED"])
+env = {k: v for k, v in os.environ.items() if k != "RB_RESTORE_PID"}
+for name, e in (("fremd", env), ("eigen", dict(os.environ))):   # a session of the user, and the helper of this restore
+    r = subprocess.run(["bash", os.environ["RB_SELF"], "agent-run", "gibtesnicht", "true"], env=e, capture_output=True, text=True)
+    print(name + ": " + ("gesperrt" if "gerade umgezogen" in r.stderr else "frei"))
+os.kill(os.getppid(), 1)   # the window is closed: rootbridge waits, and the lock stays
+time.sleep(0.5)
+print("Fenster zu: " + ("gesperrt" if os.path.exists(os.environ["HOME"] + "/.cache/rootbridge-separation-running") else "frei"))
+STUB
+restore() {
+    env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" \
+        timeout 60 bash "$T/bin/rootbridge" restore > "$T/out.txt" 2>&1
+    RC=$?
+}
+restore
+check "restore, ein proot läuft: Fehler, nichts zurückgespielt" "1 1 0" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $(grep -c '^restore für' "$T/out.txt")"
 rm -f "$T/proc/100/comm"
+restore
+check "restore, keine Sitzung: läuft, mit den Agenten"   "0 1" "$RC $(grep -c '^restore für claude codex' "$T/out.txt")"
+check "restore: so lange startet keine Sitzung, nur der eigene Helfer" "1 1" "$(grep -c '^fremd: gesperrt' "$T/out.txt") $(grep -c '^eigen: frei' "$T/out.txt")"
+check "restore: ein geschlossenes Fenster nimmt die Sperre nicht weg" 1 "$(grep -c '^Fenster zu: gesperrt' "$T/out.txt")"
+check "restore: die Sperre ist danach weg"               nein "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+
 run n off
 check "off, Antwort nein: nichts geändert" "0 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
 run j off --yes --bogus
@@ -109,16 +135,32 @@ printf 'db-from-codex' > "$H/codex/.twice.db"; printf 'db-original' > "$OLD/root
 printf 'same-db' > "$H/codex/.codex/other.sqlite"; printf 'same-db' > "$OLD/root/.codex/other.sqlite"; touch -d '2 days ago' "$OLD/root/.codex/other.sqlite"           # the main file is the same, only the journal here is new
 printf 'wal-only' > "$H/codex/.codex/other.sqlite-wal"
 mkdir -p "$H/claude/.opencode/bin" "$H/claude/.local/bin"; printf 'x' > "$H/claude/.opencode/bin/opencode"; printf 'x' > "$H/claude/.local/bin/tool"
-printf 'from-claude' > "$H/claude/.gitconfig"; printf 'from-codex' > "$H/codex/.gitconfig"; printf 'original' > "$OLD/root/.gitconfig"; touch -d '4 days ago' "$OLD/root/.gitconfig"
-touch -d '2 days ago' "$H/claude/.gitconfig"; touch -d '1 day ago' "$H/codex/.gitconfig"
+printf 'from-claude' > "$H/claude/.git-credentials"; printf 'from-codex' > "$H/codex/.git-credentials"; printf 'original' > "$OLD/root/.git-credentials"; touch -d '4 days ago' "$OLD/root/.git-credentials"
+printf 'aliases' > "$OLD/root/.gitconfig"; touch -d '4 days ago' "$OLD/root/.gitconfig"; printf 'git-of-codex' > "$H/codex/.gitconfig"; mkdir -p "$H/claude/.local/share/opencode"; printf 'reviewer' > "$H/claude/.local/share/opencode/auth.json"
+mkdir -p "$OLD/root/.local/share/opencode"; printf 'opencode' > "$OLD/root/.local/share/opencode/auth.json"; touch -d '4 days ago' "$OLD/root/.local/share/opencode/auth.json"; printf 'evil' > "$H/opencode/.gitconfig-codex"
+mkdir -p "$H/codex/.config/gh" "$OLD/root/.config/gh" "$H/codex/.rootbridge-vor-wiederherstellung/1/root"; printf 'defaults' > "$H/codex/.config/gh/config.yml"; printf 'gh-login' > "$H/codex/.config/gh/hosts.yml"
+printf 'gh-aliases' > "$OLD/root/.config/gh/config.yml"; touch -d '4 days ago' "$OLD/root/.config/gh/config.yml"; printf 'old-key' > "$H/codex/.rootbridge-vor-wiederherstellung/1/root/id"
+ mkdir -p "$H/codex/.config/git"; printf 'x' > "$H/codex/.config/git/ignore"; printf 'new-login' > "$H/codex/.config/git/credentials"
+mkdir -p "$OLD/root/.config/git"; printf 'old-login' > "$OLD/root/.config/git/credentials"; touch -d '4 days ago' "$OLD/root/.config/git/credentials"
+touch -d '2 days ago' "$H/claude/.git-credentials"; touch -d '1 day ago' "$H/codex/.git-credentials"
 printf 'x' > "$H/claude/.bash_profile"; printf 'x' > "$H/claude/.bash_login"
-printf 'skel-copy' > "$H/claude/.bashrc"; printf 'my-aliases' > "$OLD/root/.bashrc"; touch -d '2 days ago' "$OLD/root/.bashrc"   # made at setup: must not replace the file of the user
+printf 'my-aliases' > "$OLD/root/.bashrc"; touch -d '2 days ago' "$OLD/root/.bashrc"
+mkdir -p "$DEST/guest/etc/skel"; printf 'skel-copy\n' > "$DEST/guest/etc/skel/.bashrc"   # those of the agents, made at setup: must not replace the file of the user
+for a in claude codex; do printf '%s\n' skel-copy 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"' > "$H/$a/.bashrc"; done; printf 'export OWN=codex\n' >> "$H/codex/.bashrc"
+mkdir -p "$H/claude/.ssh" "$H/codex/.ssh" "$OLD/root/.ssh-codex"; printf 'of-claude' > "$H/claude/.ssh/id"; printf 'of-codex' > "$H/codex/.ssh/id"
+printf 'PRIVATE KEY 1' | tee "$H/claude/.ssh/id_same" > "$H/codex/.ssh/id_same"   # a copy, from an earlier version
+python3 -c 'import os, socket, sys; os.chdir(sys.argv[1]); socket.socket(socket.AF_UNIX).bind("ctl")' "$H/codex/.ssh"   # ssh was killed
+printf 'earlier' > "$OLD/root/.ssh-codex/id"; touch -d '2 days ago' "$OLD/root/.ssh-codex/id"
 run j off
 check "off: Erfolg, die Liste der Agenten ist weg, die Kopie bleibt, die Notiz über die Kopie ist da" "0 nein ja ja" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein) $([ -d "$DEST/guest" ] && echo ja || echo nein) $([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
 check "off bringt zurück: ein neueres Gespräch ersetzt das alte, ein neues kommt dazu" "new-and-longer fresh" "$(cat "$OLD/root/.claude/projects/-root-work/conv.jsonl") $(cat "$OLD/root/.claude/projects/-root-work/new.jsonl")"
 BAK="$(find "$OLD/root/.rootbridge-vor-rueckfuehrung" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 check "off bringt zurück: die ersetzte Datei liegt gesichert, Pfad wie im Gast" "old" "$(cat "$BAK/.claude/projects/-root-work/conv.jsonl" 2>/dev/null)"
 check "off bringt zurück: eine neuere Datei im alten Gast bleibt, eine gleiche wird nicht angefasst" "old-guest-is-newer same" "$(cat "$OLD/root/.claude/settings.json") $(cat "$OLD/root/.claude/same.txt")"
+check "off bringt zurück: die SSH-Schlüssel jedes Agenten bleiben für sich, Ersetztes ist gesichert" "of-claude of-codex earlier" \
+    "$(cat "$OLD/root/.ssh/id") $(cat "$OLD/root/.ssh-codex/id") $(cat "$BAK/.ssh-codex/id")"
+check "off: eine Kopie von Claudes Schlüssel kommt nicht als Schlüssel von Codex mit" "ja nein" \
+    "$([ -e "$OLD/root/.ssh/id_same" ] && echo ja || echo nein) $([ -e "$OLD/root/.ssh-codex/id_same" ] && echo ja || echo nein)"
 check "off bringt zurück: Zwischenspeicher und Programme kommen nicht mit" "nein nein nein" "$([ -e "$OLD/root/.cache/c" ] && echo ja || echo nein) $([ -e "$OLD/root/.codex/packages/big" ] && echo ja || echo nein) $([ -e "$OLD/root/.local/share/claude/bin" ] && echo ja || echo nein)"
 check "off bringt zurück: ein Link im Home wird nicht kopiert" "nein" "$([ -e "$OLD/root/.claude/link" ] || [ -L "$OLD/root/.claude/link" ] && echo ja || echo nein)"
 check "off bringt zurück: ein Link im alten Gast wird nicht gefolgt (nichts landet dahinter)" "nein" "$([ -e "$T/outside/inner.txt" ] && echo ja || echo nein)"
@@ -128,11 +170,24 @@ check "off bringt zurück: zwei Homes, dieselbe Datenbank: die Sicherung hat das
     "$(cat "$OLD/root/.twice.db") $(cat "$BAK/.twice.db") $([ -e "$BAK/.twice.db-wal" ] && echo ja || echo nein)"
 check "off bringt zurück: ein neues Journal bei gleicher Datenbank kommt mit" "same-db wal-only" "$(cat "$OLD/root/.codex/other.sqlite") $(cat "$OLD/root/.codex/other.sqlite-wal")"
 check "off bringt zurück: die Startdatei der Shell (.bashrc) wird nicht ersetzt" "my-aliases" "$(cat "$OLD/root/.bashrc")"
+check "off bringt zurück: eine geänderte Startdatei der Shell liegt daneben (ohne die PATH-Zeile), eine unveränderte nicht" "skel-copy export OWN=codex nein" \
+    "$(tr '\n' ' ' < "$OLD/root/.bashrc-codex")$([ -e "$OLD/root/.bashrc-claude" ] && echo ja || echo nein)"
 check "off bringt zurück: kein Zwischenstand einer Datenbank bleibt liegen" "0" "$(find "$OLD/root/.codex" -name '*.sqlite*.??????' | wc -l)"
 check "off bringt zurück: die Arbeit von claude liegt in /root/work, der bisherige Ordner ganz in der Sicherung" "work-of-claude mine nein" \
     "$(cat "$OLD/root/work/proj/file.txt") $(cat "$BAK/work/own.txt") $([ -e "$OLD/root/work/own.txt" ] && echo ja || echo nein)"
 check "off bringt zurück: programme der Agenten (.opencode/bin, .local/bin) kommen nicht mit" "nein nein" "$([ -e "$OLD/root/.opencode/bin/opencode" ] && echo ja || echo nein) $([ -e "$OLD/root/.local/bin/tool" ] && echo ja || echo nein)"
-check "off bringt zurück: zwei Homes mit derselben Datei: die neuere gewinnt, die Sicherung hat das Original" "from-codex original" "$(cat "$OLD/root/.gitconfig") $(cat "$BAK/.gitconfig")"
+check "off bringt zurück: zwei Homes mit derselben Datei: die neuere gewinnt, die Sicherung hat das Original" "from-codex original" "$(cat "$OLD/root/.git-credentials") $(cat "$BAK/.git-credentials")"
+check "off bringt zurück: die Git-Einstellungen bleiben, die von Codex liegen daneben" "aliases git-of-codex x" \
+    "$(cat "$OLD/root/.gitconfig") $(cat "$OLD/root/.gitconfig-codex") $(cat "$OLD/root/.config/git-codex/ignore")"
+check "off bringt zurück: der neuere Git-Login kommt an seinen üblichen Platz" "new-login nein" \
+    "$(cat "$OLD/root/.config/git/credentials") $([ -e "$OLD/root/.config/git-codex/credentials" ] && echo ja || echo nein)"
+check "off bringt zurück: die Anmeldung von Claudes Prüfer OpenCode liegt neben der von OpenCode" "opencode reviewer" \
+    "$(cat "$OLD/root/.local/share/opencode/auth.json") $(cat "$OLD/root/.local/share/claude-reviewer/opencode/auth.json")"
+check "off bringt zurück: von gh kommt nur der Login eines Agenten, die Einstellungen bleiben" "gh-aliases gh-login" \
+    "$(cat "$OLD/root/.config/gh/config.yml") $(cat "$OLD/root/.config/gh/hosts.yml")"
+check "off bringt zurück: was eine Wiederherstellung ersetzt hat, bleibt im Home des Agenten" "nein" \
+    "$([ -e "$OLD/root/.rootbridge-vor-wiederherstellung" ] && echo ja || echo nein)"
+check "off bringt zurück: kein Zwischenordner bleibt liegen" 0 "$(find "$DEST" -maxdepth 1 -name '.back-own.*' | wc -l)"
 check "off bringt zurück: die Sicherung gehört dem Benutzer von Termux" "ja" "$(grep -q "^chown -hR $(id -u):$(id -g) $BAK$" "$STUB_LOG" && echo ja || echo nein)"
 check "off bringt zurück: der gemeinsame Ordner und die Ordner der anderen Agenten bleiben in der Kopie (dafür ist work)" "nein nein" \
     "$([ -e "$OLD/root/share-from-separation" ] && echo ja || echo nein) $([ -e "$OLD/root/work-from-claude/proj" ] && echo ja || echo nein)"
@@ -217,6 +272,27 @@ run j off
 check "off nach --keep-work (/root/work nicht geändert), der Agent ändert danach: Konflikt, nichts ersetzt" "1 nein ja" "$RC $([ -e "$OLD/root/work/proj/later2.txt" ] && echo ja || echo nein) $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
 run j off --take-work
 check "off --take-work: Erfolg, die Arbeit des Agenten liegt in /root/work, die Entscheidung ist weg" "0 later2 nein" "$RC $(cat "$OLD/root/work/proj/later2.txt") $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
+
+# a link in place of the reviewer's login is not followed (root would copy what it points to)
+login="$OLD/root/.local/share/claude-reviewer/opencode/auth.json"
+rm -f "$login" "$DEST/home/claude/.local/share/opencode/auth.json"
+printf 'secret' > "$T/outside/login"; ln -s "$T/outside/login" "$DEST/home/claude/.local/share/opencode/auth.json"; run j on; run j off
+check "off, ein Link statt der Anmeldung des Prüfers: nicht gefolgt" "0 nein" "$RC $([ -e "$login" ] && echo ja || echo nein)"
+rm -f "$DEST/home/claude/.local/share/opencode/auth.json"
+# OpenCode itself has settings, but no login: what is Claude's reviewer's stays in its own folders
+rm -f "$OLD/root/.local/share/opencode/auth.json"; mkdir -p "$OLD/root/.config/opencode" "$DEST/home/claude/.config/opencode" "$DEST/home/opencode/.local/share/claude-reviewer/opencode"
+printf 'settings' > "$OLD/root/.config/opencode/opencode.json"; printf 'evil' > "$DEST/home/opencode/.local/share/claude-reviewer/opencode/evil"
+sleep 1; printf 'reviewer2' > "$DEST/home/claude/.local/share/opencode/auth.json"; printf 'of-the-reviewer' > "$DEST/home/claude/.config/opencode/opencode.json"
+run j on; run j off
+check "off: Anmeldung und Einstellungen des Prüfers liegen für sich, OpenCode behält seine" "reviewer2 of-the-reviewer settings nein" \
+    "$(cat "$login") $(cat "$OLD/root/.config/claude-reviewer/opencode/opencode.json") $(cat "$OLD/root/.config/opencode/opencode.json") $([ -e "$OLD/root/.local/share/opencode/auth.json" ] && echo ja || echo nein)"
+check "off: ein anderer Agent legt dem Prüfer nichts in seine Ordner" "nein" "$([ -e "${login%/*}/evil" ] && echo ja || echo nein)"
+
+# a linked .config in a home: the keys come all the same, what lies behind the link is named and stays
+mv "$DEST/home/codex/.config" "$DEST/home/codex/elsewhere"; ln -s elsewhere "$DEST/home/codex/.config"; sleep 1; printf 'newer-key' > "$DEST/home/codex/.ssh/id"
+run j on; run j off
+check "off, .config von Codex ist ein Link: die SSH-Schlüssel kommen trotzdem, das andere wird genannt" "newer-key 1" \
+    "$(cat "$OLD/root/.ssh-codex/id") $(grep -c 'bleibt im Home von codex: .config/git' "$T/out.txt")"
 
 # --- work: the work of the agent goes into the old guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work

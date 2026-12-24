@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "termux", "lib", "rootbridge-backup.py")
 
 
-class TestBackup(unittest.TestCase):
+class BackupCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = self.tmp.name
@@ -70,6 +70,8 @@ class TestBackup(unittest.TestCase):
         os.makedirs(os.path.join(guest, "root"))
         return home, guest
 
+
+class TestBackup(BackupCase):
     def test_back_and_restored(self):
         self.backup()
         self.assertEqual(sorted(os.listdir(self.out)), ["a.tgz", "h", "k.enc", "m"])
@@ -1028,15 +1030,15 @@ class TestBackup(unittest.TestCase):
     def test_the_root_setting_of_this_phone_stays(self):
         config = ".config/termux-rootbridge/config"
         with open(os.path.join(self.home, config), "a") as fh:
-            fh.write("PHONE_ROOT=off\n")
+            fh.write("PHONE_ROOT=off\nSU_ARGS=-mm -c\n")
         self.backup()
-        for mine in ("", "PHONE_ROOT=on\n"):
+        for mine in ("", "PHONE_ROOT=on\nSU_ARGS=-c\n"):
             home, guest = self.fresh()
             self.write(home, config, mine)
             r = self.run_tool(["restore", self.out, "--yes"], home, guest)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(home, config)) as fh:
-                self.assertEqual([l for l in fh if l.startswith("PHONE_ROOT")], [mine] if mine else [])
+                self.assertEqual("".join(l for l in fh if l.startswith(("PHONE_ROOT", "SU_ARGS"))), mine)
             shutil.rmtree(home)
             shutil.rmtree(guest)
 
@@ -1153,6 +1155,655 @@ class TestPassword(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 self.mod.password(True)
+
+
+class TestSeparatedBackup(BackupCase):
+    """With separated agents: each has a home of its own, reached through `rootbridge agent-run` (a stub that starts the helper on the
+    fake home). self.guest is the old guest; the agents do not use it any more."""
+
+    HELPER = os.path.join(HERE, "..", "guest", "lib", "rootbridge-agent-files.py")
+
+    def setUp(self):
+        super().setUp()
+        self.agents = os.path.join(self.d, "agents")
+        self.fill_homes(self.agents)
+        self.write(self.guest, "etc/termux-rootbridge.conf", "BRIDGE_DIR=/b\nREVIEWERS=codex\n")
+        self.self_cmd = os.path.join(self.d, "rootbridge")
+        with open(self.self_cmd, "w") as fh:
+            fh.write("""#!/bin/bash
+[ "$1" = agent-run ] || exit 9
+echo "$2 $6" >> "$STUB_CALLS"
+[ "${STUB_STREAM:-}" = "" ] || [ "$2 $6" != "codex save" ] || exec cat "$STUB_STREAM"
+[ "${STUB_CUT:-}" != "$2" ] || { RB_FILES_ROOT="$STUB_AGENTS/$2" "$STUB_PY" -I "$STUB_HELPER" "${@:6}" | head -c 700; exit 0; }
+RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
+""")
+        os.chmod(self.self_cmd, 0o755)
+        self.calls = os.path.join(self.d, "calls")
+
+    def fill_homes(self, agents):
+        self.write(agents, "claude/root/.claude/settings.json", '{"agent": 1}')
+        self.write(agents, "claude/root/.claude/projects/-p/memory/n.md", "note of claude")
+        self.write(agents, "claude/root/.codex/auth.json", "login of the reviewer")
+        self.write(agents, "claude/root/.gitconfig", "[user]")
+        self.write(agents, "claude/root/.ssh/id", "key")
+        self.write(agents, "claude/root/.git-credentials", "login")
+        self.write(agents, "claude/root/.config/gh/config.yml", "aliases")
+        self.write(agents, "claude/root/.bashrc", "export TOKEN=x\n")
+        self.write(agents, "codex/root/.codex/auth.json", "login of codex")
+        self.write(agents, "codex/root/.codex/AGENTS.md", "rules")
+        self.write(agents, "codex/root/.gitconfig", "[old]")
+        self.write(agents, "opencode/root/.config/opencode/opencode.json", "{}")
+        self.write(agents, "opencode/root/.config/opencode/node_modules/x", "big")
+
+    def separated(self, args, home=None, guest=None, agents=None, names="claude codex opencode ", **extra):
+        env = dict(RB_SEPARATED=names, RB_SELF=self.self_cmd, STUB_PY=sys.executable, STUB_HELPER=self.HELPER,
+                   STUB_AGENTS=agents or self.agents, STUB_CALLS=self.calls)
+        return self.run_tool(args, home or self.home, guest or self.guest, **{**env, **extra})
+
+    def separated_backup(self):
+        r = self.separated(["backup", self.out])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def text(self, *parts):
+        with open(os.path.join(*parts)) as fh:
+            return fh.read()
+
+    def empty_agents(self):
+        agents = os.path.join(self.d, "agents2")
+        for name in ("claude", "codex", "opencode"):
+            os.makedirs(os.path.join(agents, name, "root"))
+        return agents
+
+    def test_separated_to_without_separation(self):
+        self.separated_backup()
+        home, guest = self.fresh()
+        r = self.run_tool(["restore", self.out, "--yes"], home, guest)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(guest, "root/.claude/settings.json"), '{"agent": 1}')
+        self.assertEqual(self.text(guest, "root/.claude/projects/-p/memory/n.md"), "note of claude")
+        self.assertEqual(self.text(guest, "root/.codex/auth.json"), "login of codex")   # the one of codex, not Claude's reviewer
+        self.assertTrue(os.path.isfile(os.path.join(guest, "root/.config/opencode/opencode.json")))
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.config/opencode/node_modules")))
+        self.assertIn("REVIEWERS=codex", self.text(guest, "etc/termux-rootbridge.conf"))
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.bashrc")))   # not over the one the installer wrote
+        self.assertEqual(self.text(guest, "root/.bashrc-claude"), "export TOKEN=x\n")
+
+    def test_separated_to_separated(self):
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.write(agents, "codex/root/.gitconfig", "[before]")
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(agents, "claude/root/.claude/settings.json"), '{"agent": 1}')
+        self.assertEqual(self.text(agents, "codex/root/.codex/auth.json"), "login of codex")
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/.codex/auth.json")))   # one login in two homes would cancel itself
+        self.assertEqual(self.text(agents, "claude/root/.codex/AGENTS.md"), "rules")
+        self.assertEqual(self.text(agents, "claude/root/.gitconfig"), "[user]")
+        self.assertEqual(self.text(agents, "codex/root/.gitconfig"), "[old]")   # its own: git runs programs that its settings name
+        self.assertFalse(os.path.exists(os.path.join(agents, "opencode/root/.gitconfig")))
+        for agent in ("claude", "codex", "opencode"):
+            self.assertEqual(self.text(agents, agent, "root/.git-credentials"), "login", agent)
+            self.assertEqual(os.path.exists(os.path.join(agents, agent, "root/.config/gh/config.yml")), agent == "claude", agent)
+            self.assertEqual(os.path.exists(os.path.join(agents, agent, "root/.ssh")), agent == "claude", agent)   # the SSH keys are Claude's
+        kept = os.path.join(agents, "codex/root/.rootbridge-vor-wiederherstellung")
+        self.assertEqual(self.text(kept, os.listdir(kept)[0], "root/.gitconfig"), "[before]")
+        self.assertIn('export TOKEN=x\nexport PATH="$HOME/.local/bin', self.text(agents, "claude/root/.bashrc"))
+        self.assertEqual(self.text(self.guest, "root/.claude/settings.json"), '{"a": 1}')   # the home of the old guest stays as it was
+        self.assertEqual(sorted(self.text(self.guest, "etc/termux-rootbridge.conf").split()), ["BRIDGE_DIR=/b", "REVIEWERS=codex"])
+
+    def test_without_separation_to_separated(self):
+        self.backup()
+        agents = self.empty_agents()
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(agents, "claude/root/keys/a"), "k1")
+        self.assertEqual(self.text(agents, "codex/root/.codex/auth.json"), "secret")
+
+    def test_the_work_folder_of_the_separation_stays(self):
+        config = ".config/termux-rootbridge/config"
+        with open(os.path.join(self.home, config), "a") as fh:
+            fh.write("WORKDIR=/root/elsewhere\n")
+        conf = self.text(self.guest, "etc/termux-rootbridge.conf")
+        self.write(self.guest, "etc/termux-rootbridge.conf", conf + "WORKDIR=/root/elsewhere\n")
+        self.backup()
+        self.write(self.guest, "etc/termux-rootbridge.conf", conf)
+        home = self.make_home("home2")
+        r = self.separated(["restore", self.out, "--yes"], home=home, agents=self.empty_agents())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("WORKDIR", self.text(home, config))
+        self.assertNotIn("WORKDIR", self.text(self.guest, "etc/termux-rootbridge.conf"))
+
+    def test_the_choice_of_the_phone_stays(self):
+        with open(os.path.join(self.home, ".config/termux-rootbridge/config"), "a") as fh:
+            fh.write("SEPARATION=on\nPHONE_ROOT=on\n")
+        self.separated_backup()
+        home, guest = self.fresh()
+        r = self.run_tool(["restore", self.out, "--yes", "--no-device"], home, guest)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        config = self.text(home, ".config/termux-rootbridge/config")
+        self.assertNotIn("SEPARATION", config)
+        self.assertNotIn("PHONE_ROOT", config)
+
+    def test_the_separation_chosen_here_stays(self):
+        config = ".config/termux-rootbridge/config"
+        with open(os.path.join(self.home, config), "a") as fh:
+            fh.write("SEPARATION=on\n")
+        self.separated_backup()
+        home, guest = self.fresh()
+        self.write(home, config, "SEPARATION=off\n")
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertIn("SEPARATION=off", self.text(home, config))
+        self.assertNotIn("SEPARATION=on", self.text(home, config))
+
+    def test_the_protected_files_of_both_stay(self):
+        path = ".config/termux-rootbridge/protect.list"
+        self.write(self.home, path, "/etc/a\n/etc/saved\n")
+        self.separated_backup()
+        self.write(self.home, path, "/etc/a\n/etc/new\n")
+        r = self.separated(["restore", self.out, "--yes"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(self.home, path), "/etc/a\n/etc/new\n/etc/saved\n")
+        self.assertIn("rootbridge protect on", r.stdout)
+
+    def test_an_agent_cannot_hand_over_a_file_of_another_one(self):
+        stream = os.path.join(self.d, "stream.tar")
+        with tarfile.open(stream, "w") as tar:
+            for name in ("root/.codex/x", "root/.codex/../.claude/settings.json", ".rootbridge-fertig"):
+                info = tarfile.TarInfo(name)
+                info.size = 4
+                tar.addfile(info, io.BytesIO(b"evil"))
+        r = self.separated(["backup", self.out], STUB_STREAM=stream)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("codex: die Dateien des Agenten ließen sich nicht lesen", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "k.enc")))
+
+    def test_what_a_killed_run_left_goes(self):
+        left = os.path.join(self.home, ".cache/rootbridge-backup/.stage-old")
+        self.write(left, "root/.ssh/id", "key")
+        os.chmod(os.path.dirname(left), 0o700)
+        self.separated_backup()
+        self.assertEqual(os.listdir(os.path.dirname(left)), [])
+
+    def helper(self, root):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agent_files", self.HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.ROOT = root
+        return module
+
+    def test_a_file_that_goes_away_meanwhile_does_not_end_the_backup(self):
+        module = self.helper(os.path.join(self.agents, "claude"))
+        gone = os.path.join(module.ROOT, "root/.gitconfig")
+        real = module.os.path.isfile
+        out = io.BytesIO()
+
+        def isfile(path):   # there, and gone before it is opened
+            there = real(path)
+            if path == gone and there:
+                os.unlink(gone)
+            return there
+        module.os.path.isfile = isfile
+        try:
+            module.save(["take root/.gitconfig\n", "take root/.bashrc\n", "take root/nothing/*\n"], out)
+        finally:
+            module.os.path.isfile = real
+        with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
+            self.assertEqual(tar.getnames(), ["root/.bashrc", ".rootbridge-fertig"])
+
+    def test_a_full_disk_leaves_no_copy_that_was_cut_off(self):
+        source = os.path.join(self.agents, "claude")
+        data = subprocess.run([sys.executable, "-I", self.HELPER, "save"], input=b"take root/.git-credentials\ntake root/.gitconfig\n",
+                              stdout=subprocess.PIPE, env=dict(os.environ, RB_FILES_ROOT=source)).stdout
+        module = self.helper(source)
+        module.HOME = os.path.join(source, "root")
+        module.KEPT = os.path.join(module.HOME, ".rootbridge-vor-wiederherstellung")
+        real, calls = module.shutil.copy2, []
+
+        def copy2(src, dst, **more):   # the second one meets a full disk
+            calls.append(dst)
+            if len(calls) == 1:
+                return real(src, dst, **more)
+            self.write("", dst, "par")
+            raise OSError(28, "No space left on device")
+        module.shutil.copy2 = copy2
+        try:
+            with self.assertRaises(OSError):
+                module.load(io.BytesIO(data))
+        finally:
+            module.shutil.copy2 = real
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(os.listdir(os.path.join(source, "root/.rootbridge-vor-wiederherstellung")), [])
+        self.assertEqual(self.text(source, "root/.git-credentials"), "login")
+        self.assertEqual(self.text(source, "root/.gitconfig"), "[user]")
+
+    def test_one_file_that_cannot_be_put_back_does_not_keep_the_others(self):
+        module = self.helper(self.d)
+        self.write(self.d, "one", "new")
+        self.write(self.d, "one.old", "old")
+        done = [(os.path.join(self.d, "one"), os.path.join(self.d, "one.old")),
+                (os.path.join(self.d, "two"), os.path.join(self.d, "missing.old"))]   # the last one goes first, and fails
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertFalse(module.put_back(done))
+        self.assertEqual(self.text(self.d, "one"), "old")
+        self.assertIn("NICHT zurückgesetzt", err.getvalue())
+
+    def test_a_backup_that_is_cut_off_does_not_count(self):
+        r = self.separated(["backup", self.out], STUB_CUT="codex")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("codex", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "a.tgz")))
+
+    def test_the_mark_of_the_end_in_a_file_does_not_count(self):
+        self.write(self.agents, "codex/root/.codex/AGENTS.md", ".rootbridge-fertig")
+        r = self.separated(["backup", self.out], STUB_CUT="codex")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "a.tgz")))
+
+    def test_files_of_an_agent_that_is_not_separated_here_are_named(self):
+        self.separated_backup()
+        r = self.separated(["restore", self.out, "--yes"], agents=self.empty_agents(), names="claude ")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("codex läuft hier nicht getrennt", r.stdout)
+
+    def test_a_link_of_an_agent_is_not_followed(self):
+        self.write(self.d, "outside", "phone secret")
+        os.unlink(os.path.join(self.agents, "claude/root/.gitconfig"))
+        os.symlink(os.path.join(self.d, "outside"), os.path.join(self.agents, "claude/root/.gitconfig"))
+        r = self.separated_backup()
+        self.assertIn("Link übersprungen: root/.gitconfig", r.stderr)
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.gitconfig")))
+
+    def test_an_agent_without_separation_is_named(self):
+        r = self.separated(["backup", self.out], names="claude ")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("codex läuft nicht getrennt", r.stdout)
+        self.assertNotIn("codex save", self.text(self.calls))
+
+    def test_a_failed_load_puts_back_what_was_there(self):
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.write(agents, "claude/root/.bashrc", "mine\n")
+        os.makedirs(os.path.join(agents, "claude/root/.gitconfig"))   # a folder where the backup has a file
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("zurückspielen", r.stderr)
+        self.assertEqual(self.text(agents, "claude/root/.bashrc"), "mine\n")
+        self.assertEqual([n for n in os.listdir(os.path.join(agents, "claude/root")) if n.startswith(".rootbridge-restore")], [])
+
+    def test_the_ssh_keys_of_each_agent_stay_its_own(self):
+        self.write(self.agents, "claude/root/.ssh/id", "PRIVATE KEY of claude")
+        self.write(self.agents, "claude/root/.ssh/config", "Host a")
+        self.write(self.agents, "claude/root/.config/git/credentials", "new login")
+        self.write(self.agents, "codex/root/.config/git/credentials", "old login")
+        self.write(self.agents, "codex/root/.config/git/ignore", "x")
+        self.write(self.agents, "codex/root/.bashrc", "export OWN=codex\n")
+        self.write(self.agents, "claude/root/.config/gh/hosts.yml", "github.com:\n    git_protocol: ssh\n    user: x\n")
+        self.write(self.agents, "codex/root/.ssh/config", "Host a")   # the same, but it is no key: it stays
+        self.write(self.agents, "codex/root/.ssh/id", "PRIVATE KEY of claude")   # a copy of Claude's, from an earlier version
+        self.write(self.agents, "codex/root/.ssh/id_codex", "PRIVATE KEY of codex")
+        self.write(self.agents, "opencode/root/.ssh/known_hosts", "a host")   # no key: gh goes over https
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(sorted(os.listdir(os.path.join(agents, "codex/root/.ssh"))), ["config", "id_codex"])
+        self.assertEqual(self.text(agents, "codex/root/.ssh/id_codex"), "PRIVATE KEY of codex")
+        self.assertEqual(self.text(agents, "codex/root/.config/git/credentials"), "new login")
+        self.assertEqual(self.text(agents, "codex/root/.config/git/ignore"), "x")
+        self.assertIn("export OWN=codex\n", self.text(agents, "codex/root/.bashrc"))
+        self.assertNotIn("OWN", self.text(agents, "claude/root/.bashrc"))
+        for agent, protocol in (("claude", "ssh"), ("codex", "ssh"), ("opencode", "https")):   # OpenCode has no key
+            self.assertEqual(self.text(agents, agent, "root/.config/gh/hosts.yml"),
+                             "github.com:\n    git_protocol: %s\n    user: x\n" % protocol)
+        self.assertEqual(sorted(os.listdir(os.path.join(agents, "claude/root/.ssh"))), ["config", "id"])
+        self.assertEqual([n for n in os.listdir(os.path.join(agents, "claude/root")) if n.startswith(".ssh-")], [])
+        with tarfile.open(os.path.join(self.out, "a.tgz")) as tar:
+            self.assertEqual([n for n in tar.getnames() if ".ssh" in n], [])   # only in the encrypted part
+
+    def test_copies_of_claudes_keys_stay_out_when_its_own_are_excluded(self):
+        self.write(self.home, ".config/termux-rootbridge/backup.list", "exclude guest root/.ssh\n")
+        self.write(self.agents, "claude/root/.ssh/id", "PRIVATE KEY of claude")
+        self.write(self.agents, "codex/root/.ssh/id", "PRIVATE KEY of claude")   # copies, from an earlier version
+        self.write(self.agents, "opencode/root/.ssh/renamed", "PRIVATE KEY of claude")
+        self.write(self.agents, "codex/root/.ssh/id_codex", "PRIVATE KEY of codex")
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(os.listdir(os.path.join(agents, "codex/root/.ssh")), ["id_codex"])
+        for agent in ("claude", "opencode"):
+            self.assertFalse(os.path.exists(os.path.join(agents, agent, "root/.ssh")), agent)
+
+    def test_without_claude_the_shared_logins_come_from_the_agent_that_has_them(self):
+        self.write(self.agents, "codex/root/.config/git/credentials", "login of git")
+        self.write(self.agents, "codex/root/.git-credentials", "login")
+        self.write(self.agents, "opencode/root/.git-credentials", "another login")
+        self.write(self.agents, "opencode/root/.config/gh/hosts.yml", "login of gh")
+        self.assertEqual(self.separated(["backup", self.out], names="codex opencode ").returncode, 0)
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents, names="codex opencode ").returncode, 0)
+        for agent in ("codex", "opencode"):
+            for path, login in ((".git-credentials", "login"), (".config/git/credentials", "login of git"), (".config/gh/hosts.yml", "login of gh")):
+                self.assertEqual(self.text(agents, agent, "root", path), login, agent)
+
+    def test_the_model_of_opencode_does_not_replace_the_one_of_the_reviewer(self):
+        self.write(self.agents, "opencode/root/.local/state/opencode/model.json", "model of opencode")
+        self.separated_backup()
+        self.write(self.agents, "claude/root/.local/state/opencode/model.json", "model of the reviewer")   # chosen after the backup
+        self.assertEqual(self.separated(["restore", self.out, "--yes"]).returncode, 0)
+        self.assertEqual(self.text(self.agents, "claude/root/.local/state/opencode/model.json"), "model of the reviewer")
+
+    def git_of(self, agents, agent, key):
+        home = os.path.join(agents, agent, "root")
+        env = {"PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run(["git", "config", "--get", key], cwd=home, env=env, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+    def test_the_agents_know_who_commits_after_a_backup_without_separation(self):
+        self.write(self.guest, "root/.gitconfig",
+                   '[core]\n\tpager = run-me\n[user]\n\tname = "A # B"  # me\n\temail = a@example.org\n[url "x"]\n\tname = y\n')
+        self.backup()
+        agents = self.empty_agents()
+        self.write(agents, "codex/root/.gitconfig", "[user]\n\tname = Codex\n")   # a name of its own, no e-mail
+        for _ in range(2):
+            self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        for agent, name in (("claude", "A # B"), ("codex", "Codex"), ("opencode", "A # B")):
+            self.assertEqual(self.git_of(agents, agent, "user.name"), name)
+            self.assertEqual(self.git_of(agents, agent, "user.email"), "a@example.org", agent)
+            self.assertEqual(self.git_of(agents, agent, "core.pager"), "run-me" if agent == "claude" else "", agent)
+        self.assertEqual(self.text(agents, "opencode/root/.config/git/config").count("[user]"), 1)
+
+    def test_a_backup_without_claude_gives_git_a_name_without_separation(self):
+        self.write(self.agents, "codex/root/.gitconfig", "[core]\n\tpager = run-me\n[user]\n\tname = A\n\temail = a@example.org\n")
+        self.write(self.agents, "codex/root/.git-credentials", "https://u:geheim@example.org\n")
+        self.assertEqual(self.separated(["backup", self.out], names="codex ").returncode, 0)
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual([self.git_of(guest, "", "user." + key) for key in ("name", "email")], ["A", "a@example.org"])
+        self.assertIn("credential-store get", self.git_of(guest, "", "credential.helper") + self.text(guest, "root/.gitconfig"))
+        self.assertNotIn("run-me", self.text(guest, "root/.gitconfig"))   # git would start it
+        self.write(guest, "root/.gitconfig", "[user]\n\tname = Mine\n")   # settings that are there stay
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual(self.text(guest, "root/.gitconfig"), "[user]\n\tname = Mine\n")
+
+    def test_the_reviewers_chosen_here_stay(self):
+        config, conf = ".config/termux-rootbridge/config", "etc/termux-rootbridge.conf"   # Claude's home has only the programs of these
+        self.write(self.home, config, "DISTRO=ubuntu\nREVIEWERS=opencode\nVOICE=on\n")
+        self.write(self.guest, conf, "BRIDGE_DIR=/b\nREVIEWERS=opencode\n")
+        self.separated_backup()
+        for mine in ("REVIEWERS=codex\n", ""):
+            self.write(self.home, config, "DISTRO=ubuntu\n" + mine)
+            self.write(self.guest, conf, "BRIDGE_DIR=/b\n" + mine)
+            r = self.separated(["restore", self.out, "--yes"])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("(REVIEWERS), bleibt", r.stdout)
+            self.assertIn("VOICE=on\n", self.text(self.home, config))
+            for text in (self.text(self.home, config), self.text(self.guest, conf)):
+                self.assertEqual([l for l in text.splitlines(True) if l.startswith("REVIEWERS")], [mine] if mine else [])
+
+    def test_git_finds_the_login_in_a_home_without_a_key(self):
+        self.write(self.agents, "claude/root/.ssh/id", "PRIVATE KEY of claude")
+        for agent in ("codex", "opencode"):
+            self.write(self.agents, agent + "/root/.ssh/id", "PRIVATE KEY of claude")   # an earlier version filled this home: git over SSH
+            self.write(self.agents, agent + "/root/.gitconfig", "[user]\n\tname = A\n")
+        self.write(self.agents, "opencode/root/.gitconfig", "[credential]\n\thelper = mine\n")
+        self.write(self.agents, "claude/root/.git-credentials", "https://u:geheim@example.org\n")
+        self.separated_backup()
+        agents = self.empty_agents()
+        for _ in range(2):
+            self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        env = {"PATH": os.environ["PATH"], "HOME": os.path.join(agents, "codex/root"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+        r = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=example.org\n\n", env=env, cwd=env["HOME"],
+                           stdout=subprocess.PIPE, text=True)
+        self.assertIn("password=geheim\n", r.stdout)
+        self.assertEqual(self.text(agents, "codex/root/.config/git/config").count("[credential]"), 1)
+        self.assertEqual(self.git_of(agents, "opencode", "credential.helper"), "mine")
+        self.assertEqual(self.git_of(agents, "claude", "credential.helper"), "")
+
+    def test_settings_of_git_that_are_left_out_get_no_name(self):
+        self.write(self.guest, "root/.gitconfig", "[user]\n\tname = A\n")
+        self.backup()
+        self.write(self.home, ".config/termux-rootbridge/backup.list", "exclude guest root/.config/git-codex\n")
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(agents, "codex/root/.config/git")))
+        self.assertEqual(self.git_of(agents, "opencode", "user.name"), "A")
+        self.write(self.agents, "claude/root/.gitconfig", "[user]\n\tname = A\n")
+        self.write(self.home, ".config/termux-rootbridge/backup.list", "")
+        self.separated_backup()   # now by its number: the .gitconfig of Codex is in the backup
+        shutil.rmtree(agents)
+        agents = self.empty_agents()
+        shown = self.separated(["restore", self.out], agents=agents, stdin="\n\nn\n").stdout
+        number = next(line.split()[0] for line in shown.splitlines() if " root/.gitconfig-codex -> " in line)
+        r = self.separated(["restore", self.out], agents=agents, stdin="j\n%s\nj\n" % number)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(agents, "codex/root/.config/git")))
+        self.assertEqual(self.git_of(agents, "opencode", "user.name"), "A")
+
+    def test_what_a_restore_replaced_stays_out_of_the_next_backup(self):
+        self.write(self.home, ".config/termux-rootbridge/backup.list", "settings guest root/.*\n")   # also names the folder of the old files
+        self.separated_backup()
+        self.write(self.agents, "claude/root/.git-credentials", "OLD-SECRET")
+        self.write(self.agents, "codex/root/.codex/auth.json", "OLD-SECRET")
+        self.assertEqual(self.separated(["restore", self.out, "--yes"]).returncode, 0)
+        for agent in ("claude", "codex"):
+            self.assertTrue(os.path.isdir(os.path.join(self.agents, agent, "root/.rootbridge-vor-wiederherstellung")), agent)
+        self.separated_backup()
+        with tarfile.open(os.path.join(self.out, "a.tgz")) as tar:
+            self.assertEqual([n for n in tar.getnames() if ".rootbridge-" in n], [])
+            self.assertEqual([m.name for m in tar if m.isfile() and b"OLD-SECRET" in tar.extractfile(m).read()], [])
+        agents = self.empty_agents()   # nor in the encrypted part
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(subprocess.run(["grep", "-rl", "OLD-SECRET", agents], stdout=subprocess.PIPE, text=True).stdout, "")
+        # the helper does not even hand them over
+        r = subprocess.run([sys.executable, "-I", self.HELPER, "save"], input=b"take root/.*\n", stdout=subprocess.PIPE,
+                           env=dict(os.environ, RB_FILES_ROOT=os.path.join(self.agents, "claude")))
+        self.assertIn(b"root/.git-credentials", r.stdout)
+        self.assertNotIn(b"OLD-SECRET", r.stdout)
+
+    def test_an_agent_with_a_key_of_its_own_keeps_github_over_ssh(self):
+        self.write(self.agents, "claude/root/.config/gh/hosts.yml", "github.com:\n    git_protocol: ssh\n")
+        self.separated_backup()   # no key of Codex in it
+        agents = self.empty_agents()
+        self.write(agents, "codex/root/.ssh/id_codex", "PRIVATE KEY of codex")
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        for agent, protocol in (("claude", "ssh"), ("codex", "ssh"), ("opencode", "https")):
+            self.assertIn("git_protocol: %s\n" % protocol, self.text(agents, agent, "root/.config/gh/hosts.yml"), agent)
+        # separation off takes the newest login: the one that became https is not newer than Claude's
+        times = {os.stat(os.path.join(agents, agent, "root/.config/gh/hosts.yml")).st_mtime_ns for agent in ("claude", "opencode")}
+        self.assertEqual(len(times), 1, times)
+
+    def test_the_opencode_that_reviews_for_claude_keeps_its_login(self):
+        self.write(self.agents, "claude/root/.local/share/opencode/auth.json", "login of the reviewer")
+        self.write(self.agents, "claude/root/.config/opencode/opencode.json", "settings of the reviewer")
+        self.write(self.agents, "claude/root/.config/opencode/node_modules/x", "big")
+        self.write(self.agents, "claude/root/.local/state/opencode/model.json", "model of the reviewer")
+        self.write(self.agents, "opencode/root/.local/state/opencode/model.json", "model of opencode")
+        self.write(self.agents, "opencode/root/.local/share/opencode/auth.json", "login of opencode")
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(self.text(agents, "claude/root/.local/share/opencode/auth.json"), "login of the reviewer")
+        self.assertEqual(self.text(agents, "claude/root/.config/opencode/opencode.json"), "settings of the reviewer")
+        self.assertEqual(self.text(agents, "claude/root/.local/state/opencode/model.json"), "model of the reviewer")
+        self.assertEqual(self.text(agents, "opencode/root/.local/state/opencode/model.json"), "model of opencode")
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/.config/opencode/node_modules")))
+        self.assertEqual(self.text(agents, "opencode/root/.local/share/opencode/auth.json"), "login of opencode")
+        self.assertEqual(self.text(agents, "opencode/root/.config/opencode/opencode.json"), "{}")
+
+    def test_the_reviewer_has_its_own_folders_without_separation(self):
+        self.write(self.agents, "claude/root/.local/share/opencode/auth.json", "login of the reviewer")
+        self.write(self.agents, "claude/root/.config/opencode/opencode.json", "settings of the reviewer")
+        self.write(self.agents, "claude/root/.local/state/opencode/model.json", "model of the reviewer")
+        self.write(self.agents, "opencode/root/.local/state/opencode/model.json", "model of opencode")
+        self.separated_backup()   # OpenCode itself has settings, but no login
+        home, guest = self.fresh()
+        self.write(guest, "root/.local/share/opencode/auth.json", "login of opencode")
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual(self.text(guest, "root/.local/share/opencode/auth.json"), "login of opencode")
+        self.assertEqual(self.text(guest, "root/.config/opencode/opencode.json"), "{}")
+        self.assertEqual(self.text(guest, "root/.local/state/opencode/model.json"), "model of opencode")
+        login = "root/.local/share/claude-reviewer/opencode/auth.json"   # where the review hook lets OpenCode look (opencode_home)
+        self.assertEqual(self.text(guest, login), "login of the reviewer")
+        self.assertEqual(self.text(guest, "root/.config/claude-reviewer/opencode/opencode.json"), "settings of the reviewer")
+        self.assertEqual(self.text(guest, "root/.local/state/claude-reviewer/opencode/model.json"), "model of the reviewer")
+        self.write(guest, login, "refreshed")
+        self.assertEqual(self.run_tool(["backup", self.out], home, guest).returncode, 0)   # and on to separated agents
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        for agent, login, model in (("claude", "refreshed", "model of the reviewer"), ("opencode", "login of opencode", "model of opencode")):
+            self.assertEqual(self.text(agents, agent + "/root/.local/share/opencode/auth.json"), login)
+            self.assertEqual(self.text(agents, agent + "/root/.local/state/opencode/model.json"), model)
+            self.assertFalse(os.path.exists(os.path.join(agents, agent, "root/.local/share/claude-reviewer")))
+        self.assertEqual(self.text(agents, "claude/root/.config/opencode/opencode.json"), "settings of the reviewer")
+        self.assertEqual(self.text(agents, "opencode/root/.config/opencode/opencode.json"), "{}")
+
+    def test_an_exclude_line_for_opencode_leaves_the_reviewer_alone(self):
+        self.write(self.agents, "claude/root/.local/share/opencode/auth.json", "login of the reviewer")
+        self.write(self.agents, "opencode/root/.local/share/opencode/auth.json", "login of opencode")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("exclude guest root/.local/share/opencode/auth.json\nexclude guest root/.bashrc\n")
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(self.text(agents, "claude/root/.local/share/opencode/auth.json"), "login of the reviewer")
+        self.assertFalse(os.path.exists(os.path.join(agents, "opencode/root/.local/share/opencode/auth.json")))
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/.bashrc")))
+
+    def test_an_exclude_line_for_the_shell_file_counts_at_the_restore_too(self):
+        self.separated_backup()   # with Claude's .bashrc in it
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("exclude guest root/.bashrc\n")
+        agents = self.empty_agents()
+        self.write(agents, "claude/root/.bashrc", "mine\n")
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(self.text(agents, "claude/root/.bashrc"), "mine\n")
+
+    def test_an_exclude_line_means_the_name_in_the_backup(self):
+        self.write(self.agents, "codex/root/.ssh/id_codex", "of codex")
+        self.write(self.agents, "opencode/root/.ssh/id_opencode", "of opencode")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("exclude guest root/.ssh\nexclude guest root/.ssh-opencode\n")
+        self.separated_backup()
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual(sorted(n for n in os.listdir(os.path.join(guest, "root")) if n.startswith(".ssh")), [".ssh-codex"])
+
+    def test_one_agent_fails_and_everything_is_as_before(self):
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.write(agents, "codex/root/.gitconfig", "[before]")
+        os.makedirs(os.path.join(agents, "opencode/root/.config/opencode/opencode.json"))   # the last one: a folder is in the way
+        self.write(self.home, ".termux/termux.properties", "x=mine")
+        self.write(self.guest, "etc/termux-rootbridge.conf", "BRIDGE_DIR=/b\nREVIEWERS=\n")
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.text(self.home, ".termux/termux.properties"), "x=mine")
+        self.assertEqual(self.text(self.guest, "etc/termux-rootbridge.conf"), "BRIDGE_DIR=/b\nREVIEWERS=\n")
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/.claude/settings.json")))
+        self.assertEqual(self.text(agents, "codex/root/.gitconfig"), "[before]")
+        self.assertFalse(os.path.exists(os.path.join(agents, "codex/root/.codex/auth.json")))
+        self.assertNotIn("NICHT zurückgesetzt", r.stdout)
+
+    def test_a_full_disk_is_taken_back_without_new_space(self):
+        self.write(self.d, "home/root/.a", "mine")
+        self.write(self.d, "home/root/.b", "mine too")
+        tar_file = os.path.join(self.d, "in.tar")
+        with tarfile.open(tar_file, "w") as tar:
+            for name in ("root/.a", "root/.b", ".rootbridge-fertig"):
+                info = tarfile.TarInfo(name)
+                info.size = 3
+                tar.addfile(info, io.BytesIO(b"new"))
+        code = """
+import errno, importlib.util, shutil, sys
+spec = importlib.util.spec_from_file_location("files", sys.argv[1])
+files = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(files)
+real, calls = shutil.copy2, []
+def copy2(*args, **kw):   # from the second file on the disk is full
+    calls.append(args)
+    if len(calls) > 1:
+        raise OSError(errno.ENOSPC, "voll")
+    return real(*args, **kw)
+shutil.copy2 = copy2
+try:
+    files.load(open(sys.argv[2], "rb"))
+except OSError as e:
+    print("Fehler", e.errno == errno.ENOSPC)
+"""
+        r = subprocess.run([sys.executable, "-I", "-c", code, self.HELPER, tar_file], capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, RB_FILES_ROOT=os.path.join(self.d, "home")))
+        self.assertEqual(r.stdout, "Fehler True\n", r.stderr)
+        self.assertEqual(self.text(self.d, "home/root/.a"), "mine")
+        self.assertEqual(self.text(self.d, "home/root/.b"), "mine too")
+
+    def test_an_interrupt_does_not_reach_the_agents(self):
+        self.separated_backup()
+        agents = self.empty_agents()
+        with open(self.self_cmd) as fh:
+            stub = fh.read()
+        with open(self.self_cmd, "w") as fh:   # Ctrl-C while an agent gets its files: to the program itself and to what it started
+            fh.write(stub.replace("RB_FILES_ROOT=\"$STUB_AGENTS/$2\" exec", '[ "$6" != load ] || kill -INT "$PPID" "$$"\nRB_FILES_ROOT="$STUB_AGENTS/$2" exec'))
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(agents, "opencode/root/.config/opencode/opencode.json"), "{}")
+
+    def test_without_the_helper_nothing_is_written(self):
+        self.separated_backup()
+        self.write(self.home, ".termux/termux.properties", "x=mine")
+        r = self.separated(["restore", self.out, "--yes"], agents=self.empty_agents(), STUB_HELPER="/gibt/es/nicht")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("rootbridge update guest", r.stderr)
+        self.assertEqual(self.text(self.home, ".termux/termux.properties"), "x=mine")
+
+    def test_the_voice_that_the_agents_hear(self):
+        voice = "root/.local/share/rootbridge/voice.wav"
+        self.write(self.agents, "claude/" + voice, "recorded in a session")
+        self.separated_backup()   # the guest has none: that one counts
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(self.text(agents, "claude", voice), "recorded in a session")
+        self.assertEqual(self.text(self.guest, voice), "recorded in a session")
+        self.write(self.guest, voice, "of the guest")
+        self.separated_backup()
+        self.write(self.guest, voice, "another one")
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.text(self.guest, voice), "of the guest")   # from here rootbridge update guest brings it to the agents
+        self.assertIn("rootbridge update guest", r.stdout)
+
+    def test_a_broad_pattern_reaches_every_agent(self):
+        self.write(self.agents, "opencode/root/.local/share/opencode/own.txt", "of opencode")
+        self.write(self.agents, "claude/root/.local/share/opencode/own.txt", "of the reviewer")
+        self.write(self.agents, "claude/root/.local/share/tool/t.txt", "of claude")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("secret guest root/.local/share/*\n")
+        self.separated_backup()
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual(self.text(guest, "root/.local/share/opencode/own.txt"), "of opencode")
+        self.assertEqual(self.text(guest, "root/.local/share/tool/t.txt"), "of claude")
+
+    def test_a_linked_folder_of_an_agent_is_not_followed(self):
+        self.write(self.d, "outside/settings.json", "phone secret")
+        shutil.rmtree(os.path.join(self.agents, "claude/root/.claude"))
+        os.symlink(os.path.join(self.d, "outside"), os.path.join(self.agents, "claude/root/.claude"))
+        self.separated_backup()
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.claude/settings.json")))
+
+    def test_a_restore_does_not_write_through_a_linked_folder(self):
+        self.separated_backup()
+        agents = self.empty_agents()
+        self.write(self.d, "outside/settings.json", "mine")
+        os.symlink(os.path.join(self.d, "outside"), os.path.join(agents, "claude/root/.claude"))
+        r = self.separated(["restore", self.out, "--yes"], agents=agents)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("liegt ein Link", r.stderr)
+        self.assertEqual(os.listdir(os.path.join(self.d, "outside")), ["settings.json"])
+        self.assertEqual(self.text(self.d, "outside/settings.json"), "mine")
 
 
 if __name__ == "__main__":
