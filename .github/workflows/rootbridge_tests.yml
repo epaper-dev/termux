@@ -68,6 +68,8 @@ jobs:
         run: bash tests/test_separation_end.sh
       - name: Daemon and the exchange folders of the agents of the separation (links, folders, answers; fake su / dialog)
         run: bash tests/test_daemon_exchange.sh
+      - name: A phone without root (the su script of Termux does not count; installer, commands, microphone, root request; stubs)
+        run: bash tests/test_noroot.sh
       - name: Messages of your other sessions (--cross-session, settings.json; install-guest / install.sh)
         run: bash tests/test_cross_session.sh
       - name: ptt, push to talk through a tmux key (hold and tap mode, settings; stub tmux)

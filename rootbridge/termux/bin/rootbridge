@@ -60,6 +60,12 @@ PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 GUEST_BIN="/usr/local/bin"
 
 die() { echo "rootbridge: $*" >&2; exit 1; }
+need_root() { rb_have_root || die "kein Root auf diesem Telefon - $1"; }   # need_root <what does not work without it>
+# open_settings <action> <hint>: the page of Android's settings where the user does by hand what root would do
+open_settings() {
+    echo "$2"
+    timeout 15 "${RB_AM_CMD:-am}" start -a "$1" >/dev/null 2>&1 || echo "Die Seite ließ sich nicht öffnen; bitte in den Einstellungen selbst dorthin gehen."
+}
 
 # --- daemon ------------------------------------------------------------------
 daemon_pid() {
@@ -157,7 +163,7 @@ agent_prepare() {
     [[ "$agent" =~ ^[a-z]+$ ]] || die "unbekannter Agent: $agent"
     need_agent "$agent"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nichts unter der Nummer des Agenten starten"
+    need_root "ohne Root lässt sich nichts unter der Nummer des Agenten starten"
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
     read -r -a su_args <<< "$SU_ARGS"
     # one start at a time per agent (the first one fills the home); the lock goes away with the process
@@ -563,11 +569,36 @@ voice_start() {
 
 # Android's microphone permission for Termux: a runtime permission, so it is gone with every new installation of the app.
 # All Termux apps share one user id, and only the Termux:API app declares RECORD_AUDIO (the app itself does not): the grant goes
-# to it first, then to the app as a fallback (a build that declares it too). Needs root (the root manager asks); that is why
-# this is a command of its own and not hidden in a start.
+# to it first, then to the app as a fallback (a build that declares it too). First the normal way, Android's own question, which
+# Termux:API opens by itself; root only when that does not work (the root manager asks, so this is a command of its own and not
+# hidden in a start).
+# voice_grant_dialog: 0 when the permission is there, after Android asked for it if need be; 1 when Android could not ask (no
+# Termux:API), 2 when it asked and the permission is still missing
+voice_grant_dialog() {
+    command -v termux-microphone-record >/dev/null 2>&1 || return 1
+    local answer
+    answer="$(timeout 15 termux-microphone-record -i 2>/dev/null </dev/null)" && [ -n "$answer" ] || return 1
+    [[ "$answer" == *"grant the following permission"* ]] || return 0
+    [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ] || return 2
+    read -r -p "Android fragt jetzt nach dem Mikrofon: bitte erlauben, dann hier Enter drücken. " answer || return 2
+    answer="$(timeout 15 termux-microphone-record -i 2>/dev/null </dev/null)" && [ -n "$answer" ] \
+        && [[ "$answer" != *"grant the following permission"* ]] || return 2
+}
+# voice_grant [--root]: a "no" in Android's question stands; only --root sets the permission without asking there
 voice_grant() {
-    local pkg granted=""
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - die Mikrofon-Berechtigung braucht Root: ${RB_SU}"
+    local pkg granted="" asked=0 settings="in den Einstellungen, Apps, Termux:API, Berechtigungen, Mikrofon"
+    case "${1:-}" in
+        --root) ;;
+        "") voice_grant_dialog || asked=$?
+            case "$asked" in
+                0) echo "Mikrofon-Berechtigung für Termux ist da."
+                   voice_start   # a server that runs already gets the source loaded (voice_load_source)
+                   return ;;
+                2) die "das Mikrofon ist nicht erlaubt. Ändern: $settings; mit Root auch  rootbridge voice grant --root" ;;
+            esac ;;
+        *) die "voice grant [--root]" ;;
+    esac
+    need_root "das Mikrofon erlauben: App Termux:API installieren, dann rootbridge voice grant; oder $settings"
     for pkg in com.termux.api com.termux; do
         # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
         if timeout 60 "$RB_SU" $SU_ARGS "pm grant $pkg android.permission.RECORD_AUDIO" </dev/null; then granted=1; break; fi
@@ -582,7 +613,15 @@ voice_grant() {
 # force-stopped (Settings, App info), and the long press then does nothing. Setting and reading the role need root.
 voice_assistant() {
     local role=android.app.role.ASSISTANT holders
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - die Assistenten-Rolle braucht Root: ${RB_SU}"
+    if ! rb_have_root; then
+        case "${1:-status}" in
+            on) open_settings android.settings.VOICE_INPUT_SETTINGS "Bitte als digitalen Assistenten Termux wählen (Einstellungen, Apps, Standard-Apps, App für digitalen Assistenten)." ;;
+            off) open_settings android.settings.VOICE_INPUT_SETTINGS "Bitte einen anderen digitalen Assistenten wählen, oder keinen (Einstellungen, Apps, Standard-Apps)." ;;
+            status) die "kein Root auf diesem Telefon - der Assistent steht in den Einstellungen, Apps, Standard-Apps" ;;
+            *) die "voice assistant: on | off | status" ;;
+        esac
+        return
+    fi
     # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
     case "${1:-status}" in
         on)
@@ -660,7 +699,7 @@ cmd_voice() {
         start)  local rc=0; voice_start || rc=$?; voice_status; return "$rc" ;;
         stop)   voice_end_all || die "PulseAudio läuft noch oder pgrep schlug fehl: $(voice_pids | tr '\n' ' ')"; echo "PulseAudio gestoppt." ;;
         status) voice_status ;;
-        grant)  voice_grant ;;
+        grant)  voice_grant "${@:2}" ;;
         assistant) voice_assistant "${2:-status}" ;;
         speak)  voice_speak "${2:-status}" ;;
         *) die "voice: start | stop | status | grant | assistant | speak" ;;
@@ -671,6 +710,7 @@ cmd_voice() {
 # of a wired headset: HEADSET=on); empty when none is
 key_readers() {
     local readers=""
+    rb_have_root || return 0   # they read the keys as root
     [ "$SIDEKEY" = on ] && readers="sidekey-ptt"
     # HEADSET not decided yet: it follows SIDEKEY, like install.sh
     if [ "$HEADSET" = on ] || { [ -z "$HEADSET" ] && [ "$SIDEKEY" = on ]; }; then readers="${readers:+$readers }headset-ptt"; fi
@@ -702,6 +742,8 @@ cmd_status() {
     else
         echo "Daemon:       gestoppt"
     fi
+    if rb_have_root; then echo "Root:         verfügbar (jede Anfrage fragt dich)"
+    else echo "Root:         keins gefunden, alles andere läuft (Telefon doch gerootet: bash install.sh --root)"; fi
     local t shown=""
     for t in claude codex opencode; do session_exists "$t" && shown="$shown '$(session_of "$t")'"; done
     if [ -n "$shown" ]; then echo "Session:     $shown läuft"; else echo "Session:      keine"; fi
@@ -922,8 +964,14 @@ separation_choice() {
 cmd_phantom_killer() {
     local out marker
     marker="$(dirname "$RB_CONFIG")/phantom-killer-off"
-    command -v "$RB_SU" >/dev/null 2>&1 \
-        || die "kein su gefunden - ohne Root: Entwickleroptionen, Beschränkungen für untergeordnete Prozesse deaktivieren"
+    if ! rb_have_root; then
+        case "${1:-status}" in
+            off|on) open_settings android.settings.APPLICATION_DEVELOPMENT_SETTINGS "Bitte in den Entwickleroptionen den Schalter Beschränkungen für untergeordnete Prozesse deaktivieren $([ "$1" = off ] && echo einschalten || echo ausschalten) (ab Android 12L; die Entwickleroptionen erscheinen, wenn man siebenmal auf die Build-Nummer tippt)." ;;
+            status) die "kein Root auf diesem Telefon - der Schalter steht in den Entwickleroptionen: Beschränkungen für untergeordnete Prozesse deaktivieren" ;;
+            *) die "phantom-killer: off | on | status" ;;
+        esac
+        return
+    fi
     # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
     case "${1:-status}" in
         off)   # the marker first: also a change that failed half way is given back by on and by uninstall.sh
@@ -973,7 +1021,7 @@ cmd_phantom_killer() {
 # brought back (what is there now is saved first)
 cmd_root_restore() {
     local out answer
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root gibt es keine Sicherungen"
+    need_root "ohne Root gibt es keine Sicherungen"
     if [ -z "${1:-}" ]; then
         out="$(rb_root_backup list)" || die "$out"
         if [ -z "$out" ]; then echo "Keine Sicherungen."; return 0; fi
@@ -1015,7 +1063,7 @@ cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
 uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
 case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
     [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht installieren"
+    need_root "ohne Root lassen sich die Apps nicht installieren"
     dir="$(cd "$dir" && pwd)"
     for apk in "$dir"/rootbridge-agent-*.apk; do
         [ -f "$apk" ] || continue
@@ -1076,7 +1124,7 @@ cmd_agents_uninstall() {
         *) die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all" ;;
     esac
     [ $# -eq 1 ] || die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all"
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lassen sich die Apps nicht entfernen"
+    need_root "ohne Root lassen sich die Apps nicht entfernen"
     for name in "${names[@]}"; do
         ! separated "$name" || die "$name läuft noch getrennt: erst rootbridge separation off (das bringt auch die Gespräche und die Arbeit zurück)"
     done
@@ -1124,7 +1172,7 @@ separation_end() {
     case $what in
         off)
             separated || die "Die Agenten laufen nicht getrennt"
-            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
+            need_root "ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
             # the daemon serves the sessions only while the flag is there: none may run when it goes (a shell outside tmux too)
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
             echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Vorher kommt zurück in den alten Gast, was die Agenten in der"
@@ -1158,7 +1206,7 @@ separation_end() {
             echo "Fertig: die Agenten laufen im alten Gast." ;;
         on)
             separated && die "Die Agenten laufen schon getrennt"
-            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich die Kopie nicht prüfen"
+            need_root "ohne Root lässt sich die Kopie nicht prüfen"
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
             echo "Die Agenten starten wieder in der Kopie des Gastes in $RB_SEPARATION_DIR (mit den Homes, Anmeldungen und der Arbeit, die darin liegen)."
             echo "Was seit dem Umzug im alten Gast (dem von proot-distro) entstanden ist, steht nicht in der Kopie und bleibt im alten Gast."
@@ -1181,7 +1229,7 @@ separation_end() {
             separation_choice on
             echo "Fertig: die Agenten laufen wieder in der Kopie." ;;
         work|remove)
-            command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root geht das nicht"
+            need_root "ohne Root geht das nicht"
             [ "$what" = remove ] && separated && die "Die Agenten laufen noch getrennt: erst rootbridge separation off"
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             read -r -a su_args <<< "$SU_ARGS"
@@ -1218,7 +1266,7 @@ cmd_separation() {
     case "${1:-}" in '') ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge separation setup [--yes]" ;; esac
     [ $# -le 1 ] || die "Aufruf: rootbridge separation setup [--yes]"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht umziehen"
+    need_root "ohne Root lässt sich der Gast nicht umziehen"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
     # a copy of a guest in use would have files that are half written
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
@@ -1264,7 +1312,7 @@ cmd_separation() {
 protect_root() {
     local script listtext=""
     local -a su_args
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich nichts schützen"
+    need_root "ohne Root lässt sich nichts schützen"
     script="$(cat "$RB_LIB_DIR/rootbridge-protect.sh" 2>&1)" || die "$script"
     # a list that is there but cannot be read must not become an empty one (the files in it would go unprotected, or lose the flag)
     if [ -e "$RB_PROTECT_LIST" ]; then listtext="$(cat "$RB_PROTECT_LIST")" || die "Die Liste $RB_PROTECT_LIST ließ sich nicht lesen"; fi
@@ -1368,7 +1416,7 @@ cmd_update() {
     local -a su_args
     separated || die "Dieser Befehl gehört zur Trennung (rootbridge separation setup); sonst: bash install.sh"
     case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - ohne Root lässt sich der Gast nicht aktualisieren"
+    need_root "ohne Root lässt sich der Gast nicht aktualisieren"
     src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
     script="$(cat "$RB_LIB_DIR/rootbridge-guest-update.sh" 2>&1)" || die "$script"
     list="$(cat "$RB_LIB_DIR/guest-sync.list" 2>&1)" || die "$list"

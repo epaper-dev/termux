@@ -182,6 +182,23 @@ check "voice grant: Exit 0 und Meldung"                   "0 1" "$RC $(count "$T
 check "voice grant: lädt die Quelle und setzt 200 %"      "1 1" "$(calls '^pactl load-module module-sles-source$') $(calls '^pactl set-source-volume OpenSL_ES_source 131072$')"
 rb bash "$T/bin/rootbridge" voice status
 check "voice status danach: PulseAudio läuft, Mikrofon ok" "1 1" "$(count "$T/out.txt" 'PulseAudio: *läuft') $(count "$T/out.txt" 'Mikrofon: *ok')"
+
+# the same with Android's own question (Termux:API) and the order of the installer: PulseAudio runs already, without the source
+reset_pa; mkdir -p "$T/apistubs"
+cat > "$T/apistubs/termux-microphone-record" <<'EOF'
+#!/bin/bash
+[ ! -e "$STUB_STATE/perm" ] || { echo '{"isRecording": false}'; exit 0; }
+echo '{"error": "Please grant the following permission to use this command: android.permission.RECORD_AUDIO"}'
+touch "$STUB_STATE/perm"   # the user allows it
+EOF
+chmod +x "$T/apistubs/termux-microphone-record"
+rb bash "$T/bin/rootbridge" voice start
+check "Frage von Android: vorher läuft PulseAudio ohne Quelle" 1 "$(count "$T/out.txt" 'Mikrofon: *FEHLT')"
+rb env PATH="$T/apistubs:$T/stubs:$T/vstubs:$PATH" ROOTBRIDGE_FORCE_INTERACTIVE=1 bash "$T/bin/rootbridge" voice grant <<< ""
+check "Frage von Android: der laufende Server bekommt die Quelle, ohne Neustart und ohne su" "0 1 0 0" \
+    "$RC $(calls '^pactl load-module module-sles-source$') $(calls '^pulseaudio --start') $(calls '^su ')"
+rb bash "$T/bin/rootbridge" voice status
+check "Frage von Android: danach ist das Mikrofon ok"     1 "$(count "$T/out.txt" 'Mikrofon: *ok')"
 rb bash "$T/bin/rootbridge" voice start
 check "voice start mit Quelle: lädt nichts nach"          0 "$(calls '^pactl load-module')"
 printf 'VOICE=off\nSPEAK=on\n' > "$RBC"
@@ -290,8 +307,8 @@ rb env "STUB_ASSISTANT=com.google.android.googlequicksearchbox/com.google.androi
 check "voice assistant status: ein anderer Assistent"     1 "$(count "$T/out.txt" 'Assistent: *com.google.android.googlequicksearchbox - rootbridge')"
 rb env STUB_SU_FAIL=1 bash "$T/bin/rootbridge" voice assistant on
 check "voice assistant on: su verweigert, Fehler"         "1 1" "$RC $(count "$T/out.txt" 'ließ sich nicht setzen')"
-rb env RB_SU="$T/gibt-es-nicht" bash "$T/bin/rootbridge" voice assistant on
-check "voice assistant ohne su: Fehler"                   1 "$RC"
+rb env RB_SU="$T/gibt-es-nicht" RB_AM_CMD=true bash "$T/bin/rootbridge" voice assistant on
+check "voice assistant ohne Root: verweist auf die Einstellungen" "0 1" "$RC $(count "$T/out.txt" 'Standard-Apps')"
 # Android's phantom process killer (root)
 : > "$STUB_LOG"
 rb bash "$T/bin/rootbridge" phantom-killer off
@@ -327,8 +344,8 @@ check "phantom-killer off: su verweigert, Fehler; die Marke bleibt für den Rüc
 rm -f "$(dirname "$RBC")/phantom-killer-off"; : > "$T/kein-ordner"
 rb env ROOTBRIDGE_CONFIG="$T/kein-ordner/config" bash "$T/bin/rootbridge" phantom-killer off
 check "phantom-killer off: ohne Marke nichts geändert"    "1 0" "$RC $(calls 'phantom')"
-rb env RB_SU="$T/gibt-es-nicht" bash "$T/bin/rootbridge" phantom-killer off
-check "phantom-killer ohne su: Hinweis auf die Entwickleroption" "1 1" "$RC $(count "$T/out.txt" 'untergeordnete Prozesse')"
+rb env RB_SU="$T/gibt-es-nicht" RB_AM_CMD=true bash "$T/bin/rootbridge" phantom-killer off
+check "phantom-killer ohne Root: Hinweis auf die Entwickleroption" "0 1" "$RC $(count "$T/out.txt" 'untergeordnete Prozesse')"
 rb bash "$T/bin/rootbridge" voice assistant nope
 check "voice assistant: unbekannter Befehl"               "1 1" "$RC $(count "$T/out.txt" 'voice assistant: on')"
 rb bash "$T/bin/rootbridge" voice nope

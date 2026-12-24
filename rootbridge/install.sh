@@ -14,7 +14,10 @@
 #                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
 #                   [--device ID|none] [--distro ubuntu|debian] [--separation | --no-separation]
+#                   [--root | --no-root]
 #
+# --root / --no-root: whether the phone has root (PHONE_ROOT in the config). Without the option the installer looks for su itself. Without root
+# everything works but the root commands, the side key and headset key, and the separation of the agents.
 # --separation: the agents run under their own Android user numbers (root): the installer puts the three small apps of
 # agents-apk/prebuilt on the phone (the ones that are missing), copies the guest and protects the hooks. --no-separation brings it
 # all back (rootbridge separation off). The uninstaller does that too, and asks about the apps.
@@ -188,6 +191,7 @@ USE_BYPASS=yes; USE_BYPASS_SET=0   # Codex without its own sandbox
 USE_GUIDE=yes; USE_GUIDE_SET=0     # code quality guidelines in CLAUDE.md / AGENTS.md
 USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=0   # switch Android's phantom process killer off (root)
 USE_SEPARATION=no; USE_SEPARATION_SET=0; SEPARATION_OFF_OPT=0   # the agents under their own Android user numbers (root; --no-separation takes it back)
+USE_ROOT=""                        # on | off: --root / --no-root; empty: as stored, else looked for
 DEVICE=""; DEVICE_SET=0            # the device file in devices/ (its id) or none
 DISTRO=""; DISTRO_SET=0            # the guest: ubuntu | debian
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
@@ -260,6 +264,8 @@ while [ $# -gt 0 ]; do
         --home-key) USE_HOMEKEY=yes; USE_HOMEKEY_SET=1 ;;
         --no-home-key) USE_HOMEKEY=no; USE_HOMEKEY_SET=1; HOMEKEY_OFF_OPT=1 ;;
         --headset) USE_HEADSET=yes; USE_HEADSET_SET=1 ;;
+        --root) USE_ROOT=on ;;
+        --no-root) USE_ROOT=off ;;
         --separation) USE_SEPARATION=yes; USE_SEPARATION_SET=1 ;;
         --no-separation) USE_SEPARATION=no; USE_SEPARATION_SET=1; SEPARATION_OFF_OPT=1 ;;
         --phantom-killer-off) USE_PHANTOM_OFF=yes; USE_PHANTOM_OFF_SET=1 ;;
@@ -432,6 +438,7 @@ AUTOSTART_DELAY=3
 # SIDEKEY=off           # on | off: side key of the Hisense A9 as push to talk; set with install.sh --sidekey / --no-sidekey
 # HOMEKEY=off           # on | off: long press on Home as push to talk (Termux is the assistant); install.sh --home-key / --no-home-key
 # HEADSET=off           # on | off: long press on the key of a wired headset as push to talk; install.sh --headset / --no-headset
+# PHONE_ROOT=auto       # auto | on | off: does the phone have root? auto looks for su; on for a root manager that hides it; install.sh --root / --no-root
 # PHANTOM_KILLER=off    # off: Android's phantom process killer switched off (root, on every install); install.sh --phantom-killer-off / -on
 # DEVICE=none           # the device file in devices/ (its id) or none; installed as device.conf next to this file; install.sh --device
 # FOCUS_HOLD=2          # seconds the music stays down after the last text read aloud or recording (0-60; between two texts it does not swell)
@@ -660,6 +667,20 @@ if [ "$USE_CLAUDE" = yes ]; then
 fi
 # stored at the end, once the chosen tools are installed: the launchers (rootbridge attach) go by it, and a run that fails
 # half way must not switch them to a tool that is not there yet (the question then comes again)
+# root: what needs it is only asked for and set up when the phone has it (rb_have_root in rootbridge-lib.sh; su is not started here)
+if [ "$USE_ROOT" = off ] && [ -s "$(dirname "$CFG")/separation" ]; then
+    die "Die Agenten laufen getrennt, das braucht Root: erst bash install.sh --no-separation, dann --no-root"
+fi
+[ -z "$USE_ROOT" ] || cfg_set PHONE_ROOT "$USE_ROOT" "Root: $USE_ROOT"
+if ( export ROOTBRIDGE_CONFIG="$CFG"; . "$REPO/termux/lib/rootbridge-lib.sh" && rb_load_config && rb_have_root ); then
+    HAVE_ROOT=yes
+else
+    HAVE_ROOT=no
+    say "  Root: keins gefunden. Es entfallen Root-Befehle, Seiten- und Headset-Taste und die Trennung der Agenten; alles andere läuft."
+    say "        Android beendet viele Prozesse im Hintergrund? Einmal  rootbridge phantom-killer off  (öffnet die Entwickleroptionen)"
+    say "        Das Telefon ist doch gerootet:  bash install.sh --root"
+    if [ "$USE_SEPARATION" = yes ]; then die "--separation braucht Root"; fi
+fi
 # Android's phantom process killer (switched later, as root): a stored choice counts, else asked once. restore: it was off
 # and is to go on again, which has not worked yet (no terminal, root refused): tried again on the next run.
 OLD_PHANTOM="$(cfg_get PHANTOM_KILLER)"   # off or restore before this run: switching it on gives Android's defaults back
@@ -669,7 +690,7 @@ if [ -e "$PHANTOM_MARKER" ] && [ "$OLD_PHANTOM" != restore ]; then OLD_PHANTOM=o
 if [ "$USE_PHANTOM_OFF_SET" != 1 ]; then
     case "$OLD_PHANTOM" in off) USE_PHANTOM_OFF=yes ;; restore) USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=1 ;; esac
 fi
-ask_key USE_PHANTOM_OFF USE_PHANTOM_OFF_SET PHANTOM_KILLER yes \
+[ "$HAVE_ROOT" = no ] || ask_key USE_PHANTOM_OFF USE_PHANTOM_OFF_SET PHANTOM_KILLER yes \
     "Den Phantom Process Killer von Android abschalten? Er beendet sonst tmux, Claude Code und Codex, wenn viele Prozesse laufen. Solange er aus ist, lädt Android auch keine Systemeinstellungen mehr aus der Ferne nach (device_config; zurück mit rootbridge phantom-killer on). Braucht Root"
 if [ "$USE_PHANTOM_OFF_SET" = 1 ]; then
     if [ "$USE_PHANTOM_OFF" = yes ]; then v=off; elif [ "$OLD_PHANTOM" = off ] || [ "$OLD_PHANTOM" = restore ]; then v=restore
@@ -791,7 +812,9 @@ fi
 OLD_HOMEKEY="$(cfg_get HOMEKEY)"   # on before this run: --no-home-key takes the assistant role back
 # the keys for push to talk work only with voice dictation; a key the device file does not describe is not asked for
 if [ "$USE_VOICE" = yes ] && [ "$USE_CLAUDE" = yes ]; then
-    if [ -z "$DEV_SRC" ]; then
+    if [ "$HAVE_ROOT" = no ]; then
+        :   # the readers of both keys run as root
+    elif [ -z "$DEV_SRC" ]; then
         ask_key USE_SIDEKEY USE_SIDEKEY_SET SIDEKEY no \
             "Seitentaste als Push to Talk (halten = sprechen; nur Hisense A9, braucht Root)?"
     elif dev_key SIDEKEY; then
@@ -802,11 +825,13 @@ if [ "$USE_VOICE" = yes ] && [ "$USE_CLAUDE" = yes ]; then
     fi
     if dev_home; then
         ask_key USE_HOMEKEY USE_HOMEKEY_SET HOMEKEY yes \
-            "Langer Druck auf Home startet und stoppt die Spracheingabe (Termux wird digitaler Assistent, braucht Root)?"
+            "Langer Druck auf Home startet und stoppt die Spracheingabe (Termux wird digitaler Assistent)?"
     else
         say "  Home-Taste: bei $DEV_LABEL kommt ein langer Druck nicht beim Assistenten an (Gerätedatei)"
     fi
-    if dev_key HEADSET; then
+    if [ "$HAVE_ROOT" = no ]; then
+        :
+    elif dev_key HEADSET; then
         ask_key USE_HEADSET USE_HEADSET_SET HEADSET yes \
             "Langer Druck auf die Taste eines Kabel-Headsets startet und stoppt die Spracheingabe (braucht Root)?"
     else
@@ -899,7 +924,6 @@ if [ "$DEPS" = 1 ]; then
         say "Installieren mit: pkg install tmux proot-distro coreutils util-linux"
         exit 1
     fi
-    command -v su >/dev/null 2>&1 || say "Hinweis: kein 'su' gefunden - Root-Befehle werden mit Code 127 beantwortet."
     command -v termux-dialog >/dev/null 2>&1 \
         || say "Hinweis: pkg install termux-api und die App Termux:API (für die Rückfrage bei Root-Anfragen, Browser-Öffnen und Zwischenablage). Ohne den Dialog lehnt der Daemon jede Root-Anfrage ab."
 fi
@@ -909,7 +933,9 @@ command -v python3 >/dev/null 2>&1 || die "python3 fehlt (pkg install python)"
 # the separation of the agents, the last question (it is the one that takes long; default off; a choice that was made stays: the installer then carries it on when it was cut off)
 SEP_FLAG="$(dirname "${ROOTBRIDGE_CONFIG:-$CFG}")/separation"
 if [ "$USE_SEPARATION_SET" != 1 ] && [ "$(cfg_get SEPARATION)" = on ]; then USE_SEPARATION=yes; fi
-if [ "$DO_GUEST" = 1 ]; then
+if [ "$HAVE_ROOT" = no ]; then
+    USE_SEPARATION=no   # also one that a restored config asks for; the stored choice stays
+elif [ "$DO_GUEST" = 1 ]; then
     ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no \
         "Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (nur das Recht Internet), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
 fi
@@ -1277,12 +1303,12 @@ if [ "$VOICE_ON" = yes ]; then
         if "$PREFIX/bin/rootbridge" voice status 2>/dev/null | grep -q 'Mikrofon:  *ok'; then
             say "  Mikrofon: ok (die Berechtigung für Termux ist da)"
         else
-            say "  Mikrofon-Berechtigung für Termux erteilen (Root; der Root-Manager fragt):"
+            say "  Mikrofon-Berechtigung für Termux erteilen:"
             "$PREFIX/bin/rootbridge" voice grant \
                 || say "  Hinweis: ohne Berechtigung kein Mikrofon. Später:  rootbridge voice grant"
         fi
     else
-        say "  Mikrofon-Berechtigung: einmal von Hand   rootbridge voice grant   (braucht Root; PulseAudio startet mit der Sitzung)"
+        say "  Mikrofon-Berechtigung: einmal von Hand   rootbridge voice grant   (PulseAudio startet mit der Sitzung)"
     fi
 fi
 # Home key: Termux as the digital assistant (root), on every run: "Force stop" in the app info takes the role away. Taken back
@@ -1296,13 +1322,15 @@ elif [ "$USE_HOMEKEY" = no ] && { [ "$OLD_HOMEKEY" = on ] || [ "$HOMEKEY_OFF_OPT
 elif [ "$USE_HOMEKEY" = yes ] && [ "$OLD_VOICE" != off ] && [ "$VOICE_ON" = no ]; then
     role=off
 fi
+# without root the settings page opens instead: to set the role only when the key was chosen in this run, not on every one
+if [ "$HAVE_ROOT" = no ] && [ "$role" = on ] && [ "$USE_HOMEKEY_SET" != 1 ]; then role=""; fi
 if [ -n "$role" ]; then
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
-        say "  Home-Taste: Assistenten-Rolle $role (Root; der Root-Manager fragt):"
+        say "  Home-Taste: Assistenten-Rolle $role:"
         "$PREFIX/bin/rootbridge" voice assistant "$role" \
             || say "  Hinweis: Assistenten-Rolle nicht geändert. Später:  rootbridge voice assistant $role"
     else
-        say "  Home-Taste: einmal von Hand   rootbridge voice assistant $role   (braucht Root)"
+        say "  Home-Taste: einmal von Hand   rootbridge voice assistant $role"
     fi
 fi
 # key_reader <reader> <yes|no> <label>: a key reader (sidekey-ptt: side key of the Hisense A9, headset-ptt: key of a wired
@@ -1336,7 +1364,8 @@ key_reader() {
         say "  $label: ohne die Sprachsteuerung nicht eingerichtet"
     fi
 }
-# a key the device file does not describe gets no reader (one of an earlier install goes)
+# a key the device file does not describe gets no reader (one of an earlier install goes), and without root there is none at all
+if [ "$HAVE_ROOT" = no ]; then USE_SIDEKEY=no; USE_HEADSET=no; fi
 if dev_key SIDEKEY; then key_reader sidekey-ptt "$USE_SIDEKEY" Seitentaste; else key_reader sidekey-ptt no Seitentaste; fi
 if dev_key HEADSET; then key_reader headset-ptt "$USE_HEADSET" Headset-Taste; else key_reader headset-ptt no Headset-Taste; fi
 
@@ -1345,7 +1374,7 @@ if dev_key HEADSET; then key_reader headset-ptt "$USE_HEADSET" Headset-Taste; el
 # Switching it on is done once it worked: until then PHANTOM_KILLER=restore keeps it pending.
 phantom=""
 if [ "$USE_PHANTOM_OFF" = yes ]; then phantom=off; elif [ "$(cfg_get PHANTOM_KILLER)" = restore ]; then phantom=on; fi
-if [ -n "$phantom" ]; then
+if [ -n "$phantom" ] && [ "$HAVE_ROOT" = yes ]; then
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
         say "  Phantom Process Killer $phantom (Root; der Root-Manager fragt):"
         if "$PREFIX/bin/rootbridge" phantom-killer "$phantom"; then

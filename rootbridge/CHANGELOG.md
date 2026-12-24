@@ -12,6 +12,12 @@ a push-to-talk stop; Termux without clang.
 * More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
+* **A phone without root is a variant of its own.** Termux always brings a `su`, a script that only looks for the real one, so every phone
+  counted as rooted: the installer asked for keys and the separation, and commands failed late. Now the real `su` is looked for (never
+  started), `--root` / `--no-root` (`PHONE_ROOT=auto|on|off`) decide it by hand, and without root the installer leaves out what cannot work,
+  `voice assistant` and `phantom-killer` open the page of Android's settings, a root request is answered with 127 at once, and
+  `rootbridge status` has a line about it. `voice grant` first lets Android itself ask for the microphone (Termux:API), also with root.
+  A "no" there stands; `voice grant --root` sets the permission with root.
 * **The separation in one go with the normal installer.** `bash install.sh` asks once (on a terminal, default no; stored as `SEPARATION`)
   whether the agents should run under their own user numbers, or `--separation` says yes. Then the installer puts the apps that are missing
   on the phone (the three small files of `agents-apk/prebuilt`, kept as Base64 text and decoded by the installer, from one run of the workflow `rootbridge_agents_apk`; `SHA256SUMS` is

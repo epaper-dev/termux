@@ -70,7 +70,7 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
 ## Voraussetzungen
 
 * Android mit Termux (F-Droid/GitHub-Build), `proot-distro` mit Ubuntu-Gast, Claude Code im Gast installiert (`install.sh` richtet fehlende Teile davon und die Pakete unten selbst ein)
-* funktionierendes `su` (Magisk, KernelSU ...) – ohne `su` gehen nur die Login-Funktionen
+* Root (Magisk, KernelSU, ...) ist nicht nötig, siehe die Tabelle unten
 * Onyx Boox: in der App-Übersicht unter App-Management → App-Freeze die Schalter für **Termux** und **Termux:API** auf Off
   stellen (auch Termux:Boot und Termux:Widget, falls benutzt). Eine eingefrorene Termux:API zeigt keine Root-Rückfrage, jede
   Anfrage wird dann abgelehnt; nach einer Neuinstallation einer dieser Apps erneut prüfen. Der Schalter ist unabhängig von
@@ -81,6 +81,21 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
 * Codex (standardmäßig an, `--no-codex` lässt es weg): `install.sh` installiert es mit dem offiziellen Installer; das
   Claude-Code-Plugin braucht außerdem `git` und `nodejs` (≥ 18.18) im Gast (die Pre-Commit-Review nur `git`), Codex braucht
   `bubblewrap` (`bwrap`). Der Installer richtet diese Pakete per `apt` ein.
+
+### Mit und ohne Root
+
+Ein Installer für beides: Er sucht Root selbst und fragt nur nach dem, was das Telefon kann. `--no-root` / `--root` legen es von Hand fest (für
+einen Root-Manager, der `su` versteckt), gespeichert als `PHONE_ROOT=auto|on|off`. `rootbridge status` sagt, was gefunden wurde.
+
+| | ohne Root | mit Root |
+|---|---|---|
+| Claude Code, Codex, OpenCode, Login-Links, Widgets, Sicherung | ja | ja |
+| Diktat, Push-to-Talk (Widget, Tastenleiste), Vorlesen | ja, Android fragt nach dem Mikrofon | ja |
+| Langer Druck auf Home | du wählst Termux in den Einstellungen als Assistenten | setzt der Installer |
+| Android beendet Hintergrundprozesse | ein Schalter in den Entwickleroptionen | setzt der Installer |
+| Seitentaste, Headset-Taste | nein | ja |
+| Root-Befehle mit deiner Bestätigung und ihre Sicherung | nein, sofort Code 127 | ja |
+| Agenten unter eigenen Benutzernummern, geschützte Hooks | nein | ja |
 
 ## Installation
 
