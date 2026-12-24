@@ -1109,6 +1109,20 @@ def opencode_answer(events):
     return (texts[-1] if texts else ""), failed
 
 
+def opencode_home():
+    """Where OpenCode finds its login and settings while it reviews. After a separation of the agents, or a restored backup of one,
+    the ones it used in Claude's home lie in folders of their own, so that they never mix with those of the user's OpenCode. All
+    three folders or none: a login belongs to the settings and the model beside it."""
+    home = os.path.expanduser("~")
+    folders = {"XDG_CONFIG_HOME": os.path.join(home, ".config/claude-reviewer"),
+               "XDG_DATA_HOME": os.path.join(home, ".local/share/claude-reviewer"),
+               "XDG_STATE_HOME": os.path.join(home, ".local/state/claude-reviewer")}
+    own = (os.path.join(folders["XDG_DATA_HOME"], "opencode/auth.json"),
+           os.path.join(folders["XDG_CONFIG_HOME"], "opencode/opencode.json"),
+           os.path.join(folders["XDG_CONFIG_HOME"], "opencode/opencode.jsonc"))
+    return folders if any(map(os.path.isfile, own)) else {}
+
+
 def review_opencode(prompt, root, deadline, diffs, untracked, model=OPENCODE_MODEL):
     """OpenCode with the agent OPENCODE_AGENT in a snapshot of the change (the diffs and the changed files, see snapshot).
     The answer is the last text of its JSON events (text it writes before a tool call comes earlier): (answer, None) or
@@ -1144,7 +1158,7 @@ def review_opencode(prompt, root, deadline, diffs, untracked, model=OPENCODE_MOD
             # PWD: OpenCode 2 takes its directory from it before the working directory
             env = dict(os.environ, OPENCODE_CONFIG_CONTENT=OPENCODE_CONFIG[major], PWD=work,
                        OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_PURE="1", OPENCODE_DISABLE_AUTOUPDATE="1",
-                       OPENCODE_DISABLE_CLAUDE_CODE="1")
+                       OPENCODE_DISABLE_CLAUDE_CODE="1", **opencode_home())
             if major == 1:
                 args = [binary, "run", "--format", "json", "--agent", OPENCODE_AGENT, "--dir", work]
             else:   # a private server: the shared background service would use its own config, not ours

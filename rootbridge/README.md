@@ -158,7 +158,7 @@ new installation reads it first, so everything it names comes back) (`settings|s
 termux|guest PATH`, `exclude termux|guest PATH`). `rootbridge restore` checks the checksums and the seal with your password
 (other apps can write to the shared storage; a missing, empty or unreadable seal is refused, an older backup without
 one only with `--legacy` and after you typed "ja"; `exclude` lines hold for restore too), shows what goes where,
-asks, then copies, never through a link; nothing from the folder runs. On a new installation with a backup the installer asks with the other questions whether to restore it at
+asks, then copies, never through a link; nothing from the folder runs. With separated agents each one hands over and gets back its own files under its own user number (for a restore all sessions must be closed), and a backup fits both ways, with and without the separation. On a new installation with a backup the installer asks with the other questions whether to restore it at
 the end.
 
 **What comes back** is yours to choose: `rootbridge restore` numbers what it would restore, asks whether to take the

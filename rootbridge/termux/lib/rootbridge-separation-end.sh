@@ -245,12 +245,50 @@ MERGE
             fi | xargs -r -0 -n 200 sh "$helper" "$from" "$to" "$rto" "$owner" "$bak" "$new" "$saved" || failed=1
         }
         # the homes: no caches and no programs (the old guest has its own, they are big, and what an agent put there would run in the old guest), no shell startup files (setup made them from
-        # /etc/skel, the old guest's own carry the aliases and settings of the user); the Claude work folder is the work folder
+        # /etc/skel, the old guest's own carry the aliases and settings of the user; a changed .bashrc goes beside it); the Claude work folder is the work folder
         # of the old guest that the agent took over, so it goes back to its place
         for h in "$top"/home/*; do
             name=${h##*/}
             case $name in ''|*[!a-z]*) continue ;; esac
-            merge "$h" "$src/root" .cache .npm .codex/packages .local/share/claude .opencode/bin .local/bin .bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .claude/paste-cache .claude/shell-snapshots .claude/telemetry .claude/downloads .claude/cache .claude/session-env
+            # its SSH keys and settings of git (Claude: the OpenCode that reviews its commits) stay its own: not over the ones of /root,
+            # but beside them with its name (Claude's in folders of their own, where the review hook of the old guest looks first)
+            alone=".ssh .gitconfig .config/git"
+            [ "$name" != claude ] || alone=".config/opencode .local/share/opencode .local/state/opencode"
+            own=$(mktemp -d "$top/.back-own.XXXXXX") || { finish_bak; die "Der Zwischenordner ließ sich nicht anlegen: nichts getan"; }
+            rh=$(readlink -f "$h")
+            for x in $alone; do
+                [ -e "$h/$x" ] || [ -L "$h/$x" ] || continue
+                # $x itself and the folders on the way to it are no links
+                [ "$(readlink -f "$h/$x")" = "$rh/$x" ] || { echo "übersprungen (Link im Weg), bleibt im Home von $name: $x" >&2; continue; }
+                find "$h/$x" -type s -delete   # of sessions that are over (ssh); cp cannot copy them
+                to="$own/$x-$name"; [ "$name" != claude ] || to="$own/${x%/*}/claude-reviewer/${x##*/}"
+                mkdir -p "${to%/*}" && cp -a "$h/$x" "$to" || { echo "$x von $name ließ sich nicht kopieren" >&2; failed=1; }
+                # a private key that is the same in Claude's .ssh is a copy from when every home was filled with those keys: it stays out
+                [ "$x" = .ssh ] || continue
+                find "$to" -type f | while IFS= read -r f; do
+                    c="$top/home/claude/.ssh/${f#"$to"/}"
+                    if [ -f "$c" ] && grep -q 'PRIVATE KEY' "$f" && cmp -s "$f" "$c"; then rm -f "$f"; fi
+                done
+            done
+            # its shell file too, when it is not the one that the first start made (the template of the system and the PATH line)
+            x="$h/.bashrc"; to="$own/.bashrc-$name"
+            if [ -f "$x" ] && [ ! -L "$x" ]; then
+                cp -p "$x" "$to" && sed '/^export PATH="\$HOME\/\.local\/bin:\$HOME\/\.opencode\/bin:\$PATH"$/d' "$x" > "$to" && touch -r "$x" "$to" \
+                    || { echo ".bashrc von $name ließ sich nicht kopieren" >&2; failed=1; }
+                if cmp -s "$to" "$top/guest/etc/skel/.bashrc"; then rm -f "$to"; fi
+            fi
+            x="$own/.config/git-$name/credentials"   # the login is shared: the newest one counts, at its usual place
+            if [ -f "$x" ] && [ ! -L "$x" ]; then mkdir "$own/.config/git" && mv "$x" "$own/.config/git/credentials" || failed=1; fi
+            if [ "$name" != claude ]; then   # of gh only the login, not its settings (as at the first start)
+                x=.config/gh/hosts.yml
+                if [ -f "$h/$x" ] && [ "$(readlink -f "$h/$x")" = "$rh/$x" ]; then mkdir -p "$own/.config/gh" && cp -p "$h/$x" "$own/$x" || failed=1; fi
+                alone="$alone .config/gh"
+            fi
+            merge "$own" "$src/root"
+            rm -rf "$own"
+            # the names that end in -<agent>, and claude-reviewer, are only filled from the home of that agent (above): one that lies in a home would hand
+            # its settings to another agent. What a restore replaced (old keys and logins) stays in the home
+            merge "$h" "$src/root" $alone ".ssh-*" ".gitconfig-*" ".bashrc-*" ".config/git-*" .config/claude-reviewer .local/share/claude-reviewer .local/state/claude-reviewer ".rootbridge-vor-wiederherstellung" ".rootbridge-restore-*" .cache .npm .codex/packages .local/share/claude .opencode/bin .local/bin .bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .claude/paste-cache .claude/shell-snapshots .claude/telemetry .claude/downloads .claude/cache .claude/session-env
         done
         # a home that did not come over stops it before the work folder is touched (a retry then sees the same state)
         [ "$failed" = 0 ] || { finish_bak; die "Nicht alles ließ sich zurückbringen (die Zeilen oben): nichts ist verloren, die Agenten bleiben getrennt. Noch einmal versuchen"; }

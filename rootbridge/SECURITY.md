@@ -45,6 +45,9 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 
 ### Known limits
 
+* **The separation does not separate all logins.** Every separated agent has a copy of your GitHub login and can use it, and Claude has your
+  SSH keys (Codex and OpenCode get none): it can log in wherever a key without a password opens a server. A home that was filled before
+  this rule still has its copy of the keys.
 * **Without root the hooks are not protected.** The separation of the agents and `rootbridge protect` need root. On a phone without it an
   agent can change its own hooks and settings in the guest, and the pre-commit review with them. The isolation from Termux works the same.
 * **The dialog protects `androidsu`, the isolation protects the rest.** Without the isolation (`GUEST_ISOLATE=off`, or a

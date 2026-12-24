@@ -46,8 +46,13 @@ printf 'opencode-model' > "$R/.local/state/opencode/model.json"
 printf 'opencode-recent' > "$R/.local/state/opencode/kv.json"
 printf 'opencode-settings' > "$R/.config/opencode/opencode.json"
 printf 'opencode-binary' > "$R/.opencode/bin/opencode"
-printf 'github-login' > "$R/.config/gh/hosts.yml"
+printf 'github-login\n    git_protocol: ssh\n' > "$R/.config/gh/hosts.yml"; printf 'export OWN=codex' > "$R/.bashrc-codex"; touch -d '4 days ago' "$R/.config/gh/hosts.yml"
 printf 'ssh-key' > "$R/.ssh/id_ed25519"
+printf '[core]\n\thooksPath = /root/evil\n[user]\n\tname = "Erika Muster" ; ich\n[alias]\n\tname = !evil\n' > "$R/.gitconfig"
+printf 'aliases' > "$R/.config/gh/config.yml"; mkdir -p "$R/.config/git"; printf '[user]\n\tname = other\n\temail = e@example.org # privat\n[core]\n\tpager = evil\n' > "$R/.config/git/config"; printf 'new-login' > "$R/.config/git/credentials"
+printf 'git-of-codex' > "$R/.gitconfig-codex"; mkdir -p "$R/.config/git-codex"; printf 'ignore-of-codex' > "$R/.config/git-codex/ignore"; printf 'old-login' > "$R/.config/git-codex/credentials"
+mkdir -p "$R/.config/git-opencode"; printf '[user]\n\temail = first@example.org\n[user]\n\temail = own@example.org # privat\n[core]\n\temail = x\n' > "$R/.config/git-opencode/config"
+mkdir -p "$R/.ssh-codex"; printf 'PRIVATE KEY 1' | tee "$R/.ssh/id_same" > "$R/.ssh-codex/id_same"; printf 'Host a' | tee "$R/.ssh/config" > "$R/.ssh-codex/config"; printf 'key-of-codex' > "$R/.ssh-codex/id_codex"   # from a restored backup
 mkdir -p "$R/.local/share/rootbridge"; printf 'my-voice' > "$R/.local/share/rootbridge/voice.wav"
 printf 'export ANTHROPIC_API_KEY=sk-private' > "$R/.bashrc"; printf 'export TOKEN=profile-secret' > "$R/.profile"
 mkdir -p "$DEST/guest/usr/bin"; printf 'tool' > "$DEST/guest/usr/bin/tool"; mkdir -p "$DEST/guest/tmp"; ln "$DEST/guest/usr/bin/tool" "$DEST/guest/tmp/hardlink"
@@ -198,7 +203,7 @@ check "Home claude: die Programme sind verlinkt" "/root/.local/share/claude/vers
 check "Home claude: nicht die Logins der Prüfer (ein erneuerter Schlüssel in einem Home würde den anderen ungültig machen) und nicht ihre Gespräche" "nein nein nein nein nein nein" \
     "$(exists "$DEST/home/claude/.local/share/opencode/auth.json") $(exists "$DEST/home/claude/.local/share/opencode/mcp-auth.json") $(exists "$DEST/home/claude/.codex/auth.json") $(exists "$DEST/home/claude/.codex/sessions") $(exists "$DEST/home/claude/.local/share/opencode/storage") $(exists "$DEST/home/claude/.local/state/opencode/kv.json")"
 check "Home: GitHub-Login und SSH-Schlüssel für alle" "github-login ssh-key" \
-    "$(cd "$DEST/home/claude" && for f in .config/gh/hosts.yml .ssh/id_ed25519; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
+    "$(cd "$DEST/home/claude" && for f in .config/gh/hosts.yml .ssh/id_ed25519; do printf '%s ' "$(head -n 1 "$f")"; done | sed 's/ $//')"
 check "Home: die Shell-Dateien sind die Vorlage des Systems mit der PATH-Zeile, nicht die aus /root (dort kann ein Schlüssel stehen)" "skel-bashrc skel-profile 1 nein" \
     "$(cd "$DEST/home/claude" && printf '%s %s %s %s' "$(head -n 1 .bashrc)" "$(cat .profile)" "$(grep -c '^export PATH=.*\.opencode/bin' .bashrc)" "$(grep -rl 'sk-private\|profile-secret' "$DEST/home" 2>/dev/null | head -n 1 | grep -q . && echo ja || echo nein)")"
 check "Home claude: nicht die Einstellungen von OpenCode und Codex (ein Anbieter oder Header kann einen Schlüssel darin haben)" "nein nein" "$(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.codex/config.toml")"
@@ -238,7 +243,13 @@ check "Codex: nichts von Claude und OpenCode" "nein nein nein nein nein nein" \
     "$(exists "$DEST/home/codex/.claude") $(exists "$DEST/home/codex/.claude.json") $(exists "$DEST/home/codex/.local/share/claude") $(exists "$DEST/home/codex/.config/opencode") $(exists "$DEST/home/codex/.local/share/opencode") $(exists "$DEST/home/codex/.opencode")"
 check "Codex: sein Programm ist verlinkt, das von Claude nicht da" "/root/.codex/packages/standalone/current/bin/codex nein nein" \
     "$(readlink "$DEST/home/codex/.local/bin/codex") $(exists "$DEST/home/codex/.local/bin/claude") $(exists "$DEST/home/codex/.config/gcloud")"
-check "Codex: GitHub-Login und SSH-Schlüssel sind da" "github-login ssh-key" "$(cat "$DEST/home/codex/.config/gh/hosts.yml") $(cat "$DEST/home/codex/.ssh/id_ed25519")"
+check "Codex: der GitHub-Login ist da" "github-login" "$(head -n 1 "$DEST/home/codex/.config/gh/hosts.yml")"
+check "Codex: nur seine eigenen SSH-Schlüssel, keine Kopie der von Claude, seine Konfiguration bleibt" "config id_codex key-of-codex" "$(ls "$DEST/home/codex/.ssh" | tr '\n' ' ')$(cat "$DEST/home/codex/.ssh/id_codex")"
+check "Codex: seine eigenen Git-Einstellungen" "git-of-codex ignore-of-codex new-login" "$(head -n 1 "$DEST/home/codex/.gitconfig") $(cat "$DEST/home/codex/.config/git/ignore") $(cat "$DEST/home/codex/.config/git/credentials")"
+check "Codex, ohne privaten Schlüssel: Git findet den Login, den seine eigene .gitconfig nicht nennt" 2 "$(grep -c '^.helper = ' "$DEST/home/codex/.gitconfig")"
+check "Codex: keine Einstellungen von Git und gh aus dem Gast" "nein nein" "$(exists "$DEST/home/codex/.config/git/config") $(exists "$DEST/home/codex/.config/gh/config.yml")"
+check "Claude: die Git-Einstellungen sind da" 1 "$(grep -c 'pager = evil' "$DEST/home/claude/.config/git/config")"
+check "Claude: die Schlüssel von Codex sind nicht da" nein "$(exists "$DEST/home/claude/.ssh-codex")"
 
 # --- OpenCode, once its app is there: its own login, nothing of Claude and Codex. In the template .local/state is a link out of
 # it (the guest was root's to play with): nothing is copied through it, and nothing is touched on the other side
@@ -246,6 +257,19 @@ mkdir -p "$T/outside/claude"; printf 'phone' > "$T/outside/claude/x"; printf 'ph
 mv "$R/.local/state" "$T/state-moved"; ln -s "$T/outside" "$R/.local/state"
 mkdir "$DEST/home/opencode"; printf 'claude 10209\ncodex 10210\nopencode 10211\n' > "$DEST/agents"; printf 'claude\ncodex\nopencode\n' > "$CFG/separation"
 run agent-run opencode /usr/local/bin/rootbridge-opencode
+check "gh ohne SSH-Schlüssel über https (OpenCode), mit Schlüssel wie bisher (Claude)" "1 1" \
+    "$(grep -c 'git_protocol: https$' "$DEST/home/opencode/.config/gh/hosts.yml") $(grep -c 'git_protocol: ssh$' "$DEST/home/claude/.config/gh/hosts.yml")"
+check "Codex: seine eigene .bashrc aus der Sicherung, mit der PATH-Zeile" "1 1" \
+    "$(grep -cx 'export OWN=codex' "$DEST/home/codex/.bashrc") $(grep -c '^export PATH=.*opencode/bin' "$DEST/home/codex/.bashrc")"
+check "gh über https: der Login behält sein Datum" "$(stat -c %Y "$R/.config/gh/hosts.yml")" "$(stat -c %Y "$DEST/home/opencode/.config/gh/hosts.yml")"
+G="$DEST/home/opencode/.gitconfig"
+check "OpenCode: ohne eigene .gitconfig nur Name, E-Mail (die eigene aus .config/git geht vor) und der Login" "Erika Muster own@example.org 4" \
+    "$(git config -f "$G" user.name) $(git config -f "$G" user.email) $(git config -f "$G" --list | wc -l)"
+gitcred() { env HOME="$T/githome" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git credential "$1" 2>/dev/null; }
+mkdir -p "$T/githome"; cp "$G" "$T/githome/.gitconfig"; echo 'https://u:geheim@example.org' > "$T/githome/.git-credentials"
+printf 'protocol=https\nhost=other.org\nusername=u\npassword=neu\n\n' | gitcred approve
+check "OpenCode: Git liest den kopierten Login und speichert keinen neuen" "1 0" \
+    "$(printf 'protocol=https\nhost=example.org\n\n' | gitcred fill | grep -c '^password=geheim$') $(grep -c other.org "$T/githome/.git-credentials")"
 check "OpenCode: eigene Nummer" 1 "$(has "$(agent_call)" 'su-agent -g 10211 -G 3003 -G 5700 10211 -c ')"
 check "OpenCode: die eigenen Daten, mit Anmeldung" "opencode-token opencode-talk opencode-settings" \
     "$(cd "$DEST/home/opencode" && for f in .local/share/opencode/auth.json .local/share/opencode/storage/s1 .config/opencode/opencode.json; do printf '%s ' "$(cat "$f")"; done | sed 's/ $//')"
@@ -262,7 +286,19 @@ newhome() { rm -rf "$DEST/home/claude" "$DEST/home/.filled-claude"; mkdir "$DEST
 echo 'REVIEWERS=codex' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
 check "REVIEWERS=codex: nichts von OpenCode in Claudes Home, Codex ist da" "0 nein nein nein ja" \
     "$RC $(exists "$DEST/home/claude/.local/share/opencode") $(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.opencode") $(exists "$DEST/home/claude/.codex/packages")"
-echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
+echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+mkdir -p "$R/.local/share/claude-reviewer/opencode" "$R/.local/state/claude-reviewer/opencode"
+printf 'reviewer-login' > "$R/.local/share/claude-reviewer/opencode/auth.json"; printf 'reviewer-model' > "$R/.local/state/claude-reviewer/opencode/model.json"; newhome
+check "Claude: die eigene Anmeldung und das Modell seines Prüfers OpenCode aus der Sicherung, nichts von OpenCode" "reviewer-login reviewer-model nein nein nein" \
+    "$(cat "$DEST/home/claude/.local/share/opencode/auth.json") $(cat "$DEST/home/claude/.local/state/opencode/model.json") $(exists "$DEST/home/claude/.local/share/claude-reviewer") $(exists "$DEST/home/claude/.local/state/claude-reviewer") $(exists "$DEST/home/claude/.local/share/opencode/storage")"
+rm -rf "$DEST/home/opencode" "$DEST/home/.filled-opencode" "$DEST/workdirs/opencode"; mkdir "$DEST/home/opencode"
+printf 'claude 10209\ncodex 10210\nopencode 10211\n' > "$DEST/agents"; printf 'claude\ncodex\nopencode\n' > "$CFG/separation"
+run agent-run opencode /usr/local/bin/rootbridge-opencode
+check "OpenCode: die eigene Anmeldung, nichts von Claudes Prüfer" "0 opencode-token nein" \
+    "$RC $(cat "$DEST/home/opencode/.local/share/opencode/auth.json") $(exists "$DEST/home/opencode/.local/share/claude-reviewer")"
+rm -rf "$R/.local/share/claude-reviewer" "$R/.local/state/claude-reviewer"
+printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"; printf 'claude\ncodex\n' > "$CFG/separation"
+rm -rf "$DEST/home/opencode" "$DEST/home/.filled-opencode" "$DEST/bridge/opencode" "$DEST/tmp/opencode" "$DEST/workdirs/opencode" "$DEST/state/opencode"
 check "REVIEWERS=opencode: nichts von Codex in Claudes Home, OpenCode ist da" "0 nein ja" \
     "$RC $(exists "$DEST/home/claude/.codex") $(exists "$DEST/home/claude/.opencode")"
 echo 'FOO=bar' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
@@ -527,8 +563,8 @@ run voice speak toggle
 check "Vorlesen toggle: und wieder aus" "Vorlesen: aus ja ja" "$(cat "$T/out.txt") $(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
 run voice speak on
 
-# --- backup and restore do not know the homes of the agents: they refuse
-for c in backup restore guard-off guard-on review-off review-on codex-off codex-on; do
+# --- these commands do not know the homes of the agents: they refuse (backup and restore do: test_backup.py)
+for c in guard-off guard-on review-off review-on codex-off codex-on; do
     run "$c"
     check "$c im getrennten Gast: Fehler" 1 "$RC"
     check "$c im getrennten Gast: der Grund steht in der Ausgabe" 1 "$(grep -c 'kennt das getrennte Gast-System noch nicht' "$T/out.txt")"
