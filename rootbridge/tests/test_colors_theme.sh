@@ -268,6 +268,14 @@ check "In tmux (TMUX gesetzt): weder Reload noch Start"     "" "$(run_bashrc "$H
 : > "$RB_LOG"
 env -u TMUX HOME="$H" PATH="$T/stubs:$PATH" bash -c 'true' > /dev/null 2>&1
 check "Nicht interaktiv: nichts"                            "" "$(tr '\n' '|' < "$RB_LOG")"
+# the $ of the Termux prompt is bright white (0;97): the block turns it into the colour of the text, nothing else changes
+prompt_after() {  # prompt_after <home> <PS1>: PS1 after the .bashrc block ran
+    env -u TMUX HOME="$1" PATH="$T/stubs:$PATH" bash -c 'PS1="$1"; . "$HOME/.bashrc"; printf %s "$PS1"' _ "$2" 2> /dev/null
+}
+TERMUX_PS1='\[\e[0;32m\]\w\[\e[0m\] \[\e[0;97m\]\$\[\e[0m\] '
+check "Prompt: das \$ ist nicht mehr hellweiß, der Rest bleibt" '\[\e[0;32m\]\w\[\e[0m\] \[\e[0m\]\$\[\e[0m\] ' "$(prompt_after "$H" "$TERMUX_PS1")"
+check "Prompt: ein eigener Prompt bleibt, wie er ist"          '\u@\h:\w\$ '                                  "$(prompt_after "$H" '\u@\h:\w\$ ')"
+check "Prompt: ohne PS1 (Skript) wird keiner gesetzt"          "unset"                                        "$(env -u PS1 -u TMUX HOME="$H" PATH="$T/stubs:$PATH" bash -c '. "$HOME/.bashrc"; echo "${PS1-unset}"' 2> /dev/null)"
 run_shortcut() {  # run_shortcut <home> <command>: execute a shortcut from the installed .bashrc
     local home="$1" cmd="$2"
     : > "$RB_LOG"
