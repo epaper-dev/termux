@@ -1032,6 +1032,9 @@ alias debian='rootbridge shell'
 alias claude='rootbridge attach claude'
 alias codex='rootbridge attach codex'
 alias opencode='rootbridge attach opencode'
+# Termux paints the $ of its prompt bright white (97): white on white on the light E-Paper scheme, and only an outline
+# with Android's high-contrast text. Take the colour of the text instead.
+if [ -n "${PS1:-}" ]; then termux_white='\e[0;97m'; PS1=${PS1//"$termux_white"/'\e[0m'}; unset termux_white; fi
 if [[ $- == *i* ]] && [ -z "${TMUX:-}" ]; then
     # reload the Termux settings in every new Termux shell (Claude Code is NOT started here:
     # use the widgets, `claude`, `codex`, `opencode` or `rootbridge attach`)
