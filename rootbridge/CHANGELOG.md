@@ -195,6 +195,10 @@ a push-to-talk stop; Termux without clang.
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **Claude's notes between tool calls are read when they appear, not after the tool.** Claude Code writes a note into the transcript only when
+  its PreToolUse hooks have ended, and the hook that reads it waited for exactly that, 2 s before every tool call, and gave up: a note
+  before a root request came after the request had run out. The hook now ends at once and waits in the background; tool calls start sooner, too.
+  And the player gets the word that it may play about half a second sooner: Termux asks Android once instead of twice.
 * **Claude Code and Codex start in the guest of the separation.** There `/proc/self` was a folder with only `fd` in it
   (proot, because the bindings of `/proc/self/fd` came before `/proc`), so `/proc/self/cwd` and `/proc/self/exe` did not exist:
   Claude Code stopped with "Path /root/work does not exist", Codex could not find its own program. `/proc` now comes first. The
