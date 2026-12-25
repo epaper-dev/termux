@@ -62,6 +62,7 @@ Python >= 3.8, standard library only.
 """
 import base64
 import contextlib
+import datetime
 import fcntl
 import json
 import math
@@ -1304,27 +1305,54 @@ def go_on_in_background():
     return True
 
 
-def transcript_tail(path, tool_use_id, seconds):
-    """The end of the transcript up to the tool call tool_use_id (what comes after it is not the note before it), once
-    it is there. None when it does not come within the seconds, or when the transcript cannot be read."""
-    begun = time.time()
+def is_prompt(entry):
+    """A user entry of the transcript that only carries tool results is not a prompt."""
+    content = (entry.get("message") or {}).get("content")
+    results = isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    return entry.get("type") == "user" and not results
+
+
+def up_to_call(tail, tool_use_id, since):
+    """The transcript tail up to the entry of Claude with the tool call (what comes after it is not the note before it);
+    b"" when it is not there but a prompt of the user after since is: the note is out of date then, or the call never comes
+    (Claude Code has calls of its own that it does not write down). None: not there yet. A line that only names the call
+    ("call-started") comes before the note and does not count."""
+    lines = tail.split(b"\n")
+    over = False
+    for i, line in enumerate(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") == "assistant" and tool_use_id.encode() in line:
+            return b"\n".join(lines[:i + 1])
+        over = over or is_prompt(entry) and str(entry.get("timestamp") or "")[:23] > since
+    return b"" if over else None
+
+
+def transcript_tail(path, tool_use_id, begun, seconds):
+    """The end of the transcript up to the tool call tool_use_id, once it is there. None when it does not come, or not
+    within the seconds after begun (the start of the hook), or when the transcript cannot be read."""
+    since = datetime.datetime.fromtimestamp(begun, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23]
     size = None
     while True:
+        found = None
         try:
             with open(path, "rb") as fh:
                 before, size = size, fh.seek(0, os.SEEK_END)
                 if size != before:
                     fh.seek(max(0, size - TAIL_BYTES))
-                    tail = fh.read()
-                    call = tail.find(tool_use_id.encode())
-                    if call >= 0:
-                        return tail[:call] + tail[call:].split(b"\n", 1)[0]
+                    found = up_to_call(fh.read(), tool_use_id, since)
         except OSError as e:
             log("Zwischenstand: Sitzungsprotokoll nicht lesbar, %s" % e)
             return None
+        if found:
+            return found
         waited = time.time() - begun
-        if waited >= seconds:
-            log("Zwischenstand: der Aufruf %s stand nach %d s noch nicht im Sitzungsprotokoll" % (tool_use_id[-6:], seconds))
+        if found is not None or waited >= seconds:
+            log("Zwischenstand: der Aufruf %s steht nach %d s nicht im Sitzungsprotokoll" % (tool_use_id[-6:], waited))
             return None
         time.sleep(0.1 if waited < 10 else 1)
 
@@ -1353,9 +1381,7 @@ def newest_note(tail):
             continue
         blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
         blocks = [b for b in blocks if isinstance(b, dict)]
-        if entry.get("type") == "user":
-            if any(b.get("type") == "tool_result" for b in blocks):
-                continue
+        if is_prompt(entry):
             return None
         if entry.get("type") == "assistant":
             text = "\n".join(b["text"] if b.get("type") == "text" else b["thinking"] for b in blocks
@@ -1383,7 +1409,7 @@ def progress():
     path, tool_use_id = data.get("transcript_path"), data.get("tool_use_id")
     is_plan = data.get("tool_name") == "ExitPlanMode"
     tail = isinstance(path, str) and isinstance(tool_use_id, str) and transcript_tail(
-        path, tool_use_id, PLAN_WAIT_SECONDS if is_plan else WAIT_SECONDS)
+        path, tool_use_id, begun, PLAN_WAIT_SECONDS if is_plan else WAIT_SECONDS)
     note = tail and newest_note(tail)
     if note:
         read_note(note, begun, data.get("session_id"))
