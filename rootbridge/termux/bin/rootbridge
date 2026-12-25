@@ -249,6 +249,8 @@ agent_run() {
     for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
     # from /: the number of the agent may not enter the folder this runs in (the home of Termux), and proot would stop at it
     cd / || die "In den Ordner / ließ sich nicht wechseln"
+    # the su of Magisk (27.0) loses the output of a pipe when the errors go to a terminal (rootbridge backup): then they take a pipe too
+    if [ ! -t 1 ] && [ -t 2 ]; then exec 2> >(cat >&2); fi
     exec "$RB_SU" -g "$RB_UID" -G 3003 -G "$RB_AGENT_GROUP" "$RB_UID" -c "$cmd"
 }
 
