@@ -5,6 +5,8 @@
   rootbridge-backup.py restore [DIR] [--yes] [--no-device]  back from DIR: checks it, shows what goes where, asks what
                                               of it, then copies (--no-device: without the device configuration)
   rootbridge-backup.py restore [DIR] --legacy a backup of the earlier backup script (it has no seal)
+  --chats, --work: backup saves the conversations of the agents and their work folders too, each into a file of its own (rootbridge_stream.py);
+                                              restore brings only these back (without them it asks for those that it finds)
   (DIR: default /sdcard/backup/termux)
 
 DIR holds a.tgz (settings), k.enc (secrets: a tar.gz encrypted by openssl with your password, aes-256-cbc, pbkdf2,
@@ -39,7 +41,8 @@ own user number (agent_of says whose a path is). So a backup of either variant c
 
 Environment: ROOTBRIDGE_CONFIG (the config; the private files next to it), RB_GUEST_ROOT (the root of the guest; else
 found under $PREFIX/var/lib/proot-distro like the installer), RB_SEPARATED and RB_SELF
-(above), BKPW (the password; the tests), HOME, PREFIX.
+(above), RB_SESSIONS (1: sessions run in the guest, so no conversations and work folders come
+back), RB_BIG (later: leave them out; install.sh, whose guest is not ready yet, names the way at its end), BKPW (the password; the tests), HOME, PREFIX.
 """
 import getpass
 import hashlib
@@ -1021,6 +1024,7 @@ def backup(folder):
     os.makedirs(PRIVATE, exist_ok=True)
     write_synced(TRUSTED, sums.encode())
     say("Gesichert in %s (a.tgz, k.enc, h, m; die vorige in previous/). Wiederherstellen:  rootbridge restore" % folder)
+    return pw
 
 
 def arc_name(side, parts):
@@ -1541,22 +1545,76 @@ def restore(folder, yes, legacy=False, no_device=False):
         return
     if protected and AGENTS:
         say("Die Liste deiner geschützten Dateien hat neue Einträge. Schützen:  rootbridge protect on")
-    say("Wiederhergestellt. Nicht gesichert: deine Arbeitsordner (aus Git neu holen), Verläufe.")
+    say("Wiederhergestellt.")
+    return pw
+
+
+def big_files(folder, pw):
+    """The conversations and work folders of the backup in folder: rootbridge_stream.py."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, HERE)
+    import rootbridge_stream
+    rules = {"home": GUEST_HOME_REL, "exclude": [p for kind, side, p in read_lists() if kind == "exclude" and side == "guest"]}
+
+    def ask(prompt):
+        try:
+            return "" if os.environ.get("BKPW") else ask_password(prompt)
+        except EOFError:
+            return ""
+    return rootbridge_stream.Store(folder, pw, [os.environ.get("RB_SELF", "rootbridge"), "guest-run"], AGENTS, rules, OPENSSL, say, ask)
+
+
+def restore_big(folder, pw, kinds, wanted, yes):
+    """The kinds that are in the folder; asks for each. wanted: they were asked for by name, so none at all is an error."""
+    store = big_files(folder, pw)
+    if not store.there(kinds):
+        text = "nicht in dieser Sicherung: Gespräche und Arbeitsordner (rootbridge backup --chats --work)"
+        if wanted:
+            die(text)
+        say(text)
+        return True
+    if not guest_root():
+        die("der Gast fehlt noch: erst bash install.sh, dann  rootbridge restore --chats --work")
+
+    def ask(question, default):
+        try:
+            answer = "" if yes else input("%s [%s] " % (question, "J/n" if default else "j/N")).strip().lower()
+        except EOFError:
+            return False
+        accepted = default if not answer else answer in ("j", "ja", "y", "yes")
+        if accepted and os.environ.get("RB_SESSIONS"):
+            die("es laufen noch Sitzungen im Gast, deshalb kommen Gespräche und Arbeitsordner nicht zurück: rootbridge stop, alle Fenster "
+                "schließen, dann  rootbridge restore --chats --work")
+        return accepted
+    return store.load(kinds, wanted, ask)
 
 
 def main(argv):
     yes, legacy, no_device = "--yes" in argv, "--legacy" in argv, "--no-device" in argv
-    argv = [a for a in argv if a not in ("--yes", "--legacy", "--no-device")]
-    if not argv or argv[0] not in ("backup", "restore") or len(argv) > 2:
-        die("rootbridge backup [ORDNER] | rootbridge restore [ORDNER] [--legacy] [--yes] [--no-device]")
+    kinds = [kind for kind in ("chats", "work") if "--" + kind in argv]
+    argv = [a for a in argv if a not in ("--yes", "--legacy", "--no-device", "--chats", "--work")]
+    if not argv or argv[0] not in ("backup", "restore") or len(argv) > 2 or any(a.startswith("-") for a in argv):
+        die("rootbridge backup [ORDNER] [--chats] [--work] | rootbridge restore [ORDNER] [--chats] [--work] [--legacy] [--yes] [--no-device]")
     folder = argv[1] if len(argv) == 2 else DEFAULT_DIR
     for s in (signal.SIGHUP, signal.SIGTERM):   # a closed window ends it like Ctrl-C: the staged files do not stay
         signal.signal(s, lambda *_: sys.exit(1))
     if argv[0] == "backup":
-        backup(folder)
-    else:
-        restore(folder, yes, legacy, no_device)
-    return 0
+        pw = backup(folder)
+        if not kinds:
+            say("Ohne Gespräche und Arbeitsordner; mit ihnen:  rootbridge backup --chats --work")
+            return 0
+        lock = take_lock()   # noqa: F841
+        try:
+            big_files(folder, pw).save(kinds)
+        except Exception as e:   # the rest of the backup is there
+            die(str(e))
+        say("Gesichert: auch %s." % " und ".join({"chats": "die Gespräche", "work": "die Arbeitsordner"}[kind] for kind in kinds))
+        return 0
+    pw = password(False) if kinds else restore(folder, yes, legacy, no_device)
+    if pw is None or os.environ.get("RB_BIG") == "later":
+        return 0
+    lock = take_lock()   # noqa: F841
+    return 0 if restore_big(folder, pw, kinds or ["chats", "work"], bool(kinds), yes) else 1
 
 
 if __name__ == "__main__":

@@ -160,6 +160,15 @@ schreiben; ein fehlendes, leeres oder unlesbares Siegel wird abgewiesen, eine ä
 zurück, nie durch einen Link hindurch; aus dem Ordner wird nichts ausgeführt. Laufen die Agenten getrennt, gibt jeder seine eigenen Dateien unter seiner eigenen Benutzernummer heraus und bekommt sie so zurück (zum Wiederherstellen müssen alle Sitzungen geschlossen sein); eine Sicherung passt in beide Richtungen, mit und ohne Trennung. Bei einer neuen Installation mit Sicherung fragt der Installer mit den anderen Fragen, ob er sie am Ende
 wiederherstellen soll.
 
+**Gespräche und Arbeitsordner** sind nur auf Wunsch dabei, weil sie groß sind: `rootbridge backup --chats` sichert die Gespräche von
+Claude Code, Codex und OpenCode, `--work` die Arbeitsordner, mit und ohne Root. Jeder Agent bekommt dafür eine eigene, mit deinem Passwort
+verschlüsselte Datei (`chats-claude.enc`, `work-claude.enc` …) neben den anderen; eine spätere Sicherung ohne die Schalter lässt sie
+unverändert, auch mit ihrem Passwort (`restore` fragt danach, wenn das neue nicht passt). Alle Sitzungen müssen geschlossen sein. `rootbridge restore` fragt nach beidem einzeln, `rootbridge restore --chats --work` holt nur
+sie zurück. Überschrieben wird nichts: Ein Projekt, das es im Arbeitsordner schon gibt, kommt daneben nach `aus-sicherung-<Zeit>/`; ein
+Gespräch, das es schon gibt, bleibt (fehlende kommen auch in die Datenbanken von Codex und OpenCode dazu, bei gleicher Version), oder du lässt es ersetzen, dann liegt das bisherige in `~/.rootbridge-vor-wiederherstellung`.
+Der gemeinsame Arbeitsordner einer Installation ohne Trennung geht mit Trennung an Claude; läuft Claude dort nicht, an einen anderen
+Agenten (`restore` fragt, wenn es mehrere sind). Bei einer Neuinstallation nennt der Installer am Ende den Befehl dafür; vorher ist der Gast noch nicht so weit.
+
 **Was zurückkommt,** wählst du selbst: `rootbridge restore` nummeriert, was es zurückspielen würde, fragt, ob die
 Gerätekonfiguration mitkommt (Gerätedatei, Termux-Tastenleiste und in der Konfig das Gerät, seine Tasten, der Phantom
 Process Killer und der Name in Remote Control; auf einem anderen Gerät Nein sagen: dann kommen die Zugangsdaten, das

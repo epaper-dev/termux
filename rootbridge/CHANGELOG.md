@@ -9,6 +9,12 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **Conversations and work folders in the backup, when you ask for them**: `rootbridge backup --chats --work`, with and without root and from
+  one variant to the other. Each agent gets files of its own (`chats-<agent>.enc`, `work-<agent>.enc`), encrypted with your password and written
+  and read in one stream, so their size does not matter; each part is checked before it is used. No session may run meanwhile. `restore`
+  asks for each kind (or brings only them back, with the same options) and overwrites nothing: a project that is in the work
+  folder already goes beside it into `aus-sicherung-<time>/`; a conversation that is here stays, or it is kept in
+  `~/.rootbridge-vor-wiederherstellung` when you let it be replaced. The backup without the options is as small as before.
 * **`rootbridge backup` and `rootbridge restore` work with separated agents**, and a backup of either variant can be restored on the other.
   Each agent hands over its own files, and gets them back, under its own user number (`rootbridge-agent-files.py` in the guest); root
   touches no path of an agent. The git and GitHub logins come from Claude's home and go to every agent, its settings of git to

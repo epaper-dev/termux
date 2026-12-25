@@ -161,6 +161,15 @@ one only with `--legacy` and after you typed "ja"; `exclude` lines hold for rest
 asks, then copies, never through a link; nothing from the folder runs. With separated agents each one hands over and gets back its own files under its own user number (for a restore all sessions must be closed), and a backup fits both ways, with and without the separation. On a new installation with a backup the installer asks with the other questions whether to restore it at
 the end.
 
+**Conversations and work folders** come along only when you ask for them, because they are big: `rootbridge backup --chats` saves the
+conversations of Claude Code, Codex and OpenCode, `--work` the work folders, with and without root. Each agent gets a file of its own for
+them, encrypted with your password (`chats-claude.enc`, `work-claude.enc` …), beside the others; a later backup without the switches leaves
+them as they are, with their password too (`restore` asks for it when the new one does not fit). All sessions must be closed. `rootbridge restore` asks for each of the two, `rootbridge restore --chats --work` brings only
+them back. Nothing is overwritten: a project that is in the work folder already goes beside it into `aus-sicherung-<time>/`; a conversation
+that is here already stays (missing ones are also added to the databases of Codex and OpenCode, when their versions match), or you let it be replaced, and the old one is kept in `~/.rootbridge-vor-wiederherstellung`.
+The common work folder of an installation without the separation goes to Claude where the agents are separated; when Claude does not run
+there, to another agent (`restore` asks when there are several). On a fresh installation the installer names the command for them at its end; the guest is not ready for them before.
+
 **What comes back** is yours to choose: `rootbridge restore` numbers what it would restore, asks whether to take the
 device configuration (device file, Termux keys row, and in the config the device, its keys, the phantom process killer
 and the Remote Control name; on another device say no: you get the logins, the device keeps its own), and which numbers

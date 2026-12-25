@@ -554,6 +554,7 @@ PYTHON=/usr/bin/python3
 
 put "$SRC/lib/rootbridge-guest-lib.sh" "$LIBDIR/rootbridge-guest-lib.sh" 644   # sourced by the scripts below
 put "$SRC/lib/rootbridge-agent-files.py" "$LIBDIR/rootbridge-agent-files.py"   # rootbridge backup / restore with separated agents
+put "$SRC/lib/rootbridge-big-files.py" "$LIBDIR/rootbridge-big-files.py"       # rootbridge backup --chats --work
 put "$SRC/bin/androidsu"         "$BINDIR/androidsu"
 put "$SRC/bin/rootbridge-open"   "$BINDIR/rootbridge-open"
 put "$SRC/bin/rootbridge-apt"    "$BINDIR/rootbridge-apt"
