@@ -103,6 +103,11 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
             contentTypeToUse = contentTypeExtra;
         }
 
+        if (ApkInstaller.MIME_TYPE.equals(contentTypeToUse) && !Intent.ACTION_SEND.equals(intentAction) && !useChooser) {
+            new Thread(() -> ApkInstaller.install(context.getApplicationContext(), fileToShare)).start();
+            return;
+        }
+
         // Do not create Uri with Uri.parse() and use Uri.Builder().path(), check UriUtils.getUriFilePath().
         Uri uriToShare = UriUtils.getContentUri(TermuxConstants.TERMUX_FILE_SHARE_URI_AUTHORITY, fileToShare.getAbsolutePath());
 
