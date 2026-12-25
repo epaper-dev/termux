@@ -1346,8 +1346,26 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(self.run_speak(["--progress"], data).returncode, 0)
         time.sleep(0.5)
         self.assertIsNone(self.out_file("piper.in"))
+        with open(json.loads(data)["transcript_path"], "a") as fh:   # a line that names the call comes before the note
+            fh.write('{"type": "call-started", "toolUseId": "toolu_1"}\n')
+        time.sleep(0.5)
         self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Spät."}]), self.CALL)
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Spät."))
+
+    def test_progress_waits_for_its_call_until_the_next_prompt(self):
+        # another call can be written first while a slow hook holds this one; Claude Code never writes some calls of its own
+        data = self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Alt."}]))
+        self.run_speak(["--progress"], data)
+        later = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_2", "name": "Read"}]}},
+                 {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_2"}]}},
+                 {"type": "user", "message": {"content": "Neue Frage"}}]
+        for entry in later:
+            self.assertFalse(self.logged("nicht im Sitzungsprotokoll"))
+            with open(json.loads(data)["transcript_path"], "a") as fh:
+                fh.write(json.dumps(dict(entry, timestamp="2999-01-01T00:00:00.000Z")) + "\n")
+            time.sleep(0.5)
+        self.assertTrue(self.wait_for(lambda: self.logged("nicht im Sitzungsprotokoll")))
+        self.assertIsNone(self.out_file("piper.in"))
 
     def test_progress_reads_nothing_that_comes_after_its_call(self):
         self.transcript(("a1", "assistant", [{"type": "text", "text": "Vorher."}]))
