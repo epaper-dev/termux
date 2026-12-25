@@ -45,11 +45,13 @@ found under $PREFIX/var/lib/proot-distro like the installer), RB_SEPARATED and R
 back), RB_BIG (later: leave them out; install.sh, whose guest is not ready yet, names the way at its end), BKPW (the password; the tests), HOME, PREFIX.
 """
 import getpass
+import glob
 import hashlib
 import hmac
 import errno
 import fcntl
 import io
+import json
 import os
 import re
 import shutil
@@ -149,6 +151,11 @@ AGENT_PATHS = {agent: paths + tuple(OWN_NAMES[agent].values()) for agent, paths 
 # Claude follow too (as rootbridge-agent-start.sh fills it)
 SHARED_PATHS = (".git-credentials", ".config/git/credentials", ".config/gh/hosts.yml")
 REVIEW_PATHS = (".codex/AGENTS.md",)
+# what else a home of an agent has (as rootbridge-agent-start.sh fills it). The rest of /root stays in the old guest when the agents are
+# separated: keys that only your own list names, the ones of adb
+HOME_PATHS = (".claude", ".claude.json", ".local/share/claude", ".local/state/claude", ".local/bin/claude", ".config/gh", ".local/share/rootbridge",
+              ".profile", ".bash_logout", "work", "share") + OWN_PATHS + SHARED_PATHS + tuple(OWN_NAMES["claude"].values())
+OLD_GUEST = None   # with separated agents: the files (relative to /root) that this backup took from the old guest
 # your voice for Articulino: the agents hear the one of the guest (root hands each a copy at the start), which comes from the old guest;
 # one that was recorded in a session of Claude counts only while the guest has none
 VOICE_FILE = "root/.local/share/rootbridge/voice.wav"
@@ -170,6 +177,16 @@ def renamed(agent, rel, home=False):
 def agent_of(rel):
     """The agent whose home holds rel (relative to /root)."""
     return next((agent for agent, paths in AGENT_PATHS.items() if below(rel, paths)), "claude")
+
+
+def in_a_home(rel):
+    return agent_of(rel) != "claude" or below(rel, HOME_PATHS)
+
+
+def goes_to_old_guest(rel, from_old):
+    """True when a restore for separated agents puts rel (relative to /) into the old guest (from_old: old_guest_of)."""
+    home, _, name = rel.partition("/")
+    return home != "root" or not in_a_home(name) and (from_old is None or name in from_old)
 
 
 def ask_agent(agent, action, data=b""):
@@ -253,10 +270,52 @@ def collect_agents(entries, stage):
         except (tarfile.TarError, IndexError):
             agent_failed(agent, "lesen; keine Sicherung gemacht")
     old = guest_root()
+    collect_old_guest(old, wanted, entries, stage)
     voice = os.path.join(old, VOICE_FILE) if old else ""
     if os.path.isfile(voice) and os.path.realpath(voice) == os.path.join(os.path.realpath(old), VOICE_FILE):   # no link on the way
         os.makedirs(os.path.dirname(os.path.join(stage, VOICE_FILE)), exist_ok=True)
         shutil.copy2(voice, os.path.join(stage, VOICE_FILE))
+
+
+def file_behind(root, rel):
+    """The regular file rel below root, or None: no link, on the way neither. But proot's link for a hard link is the file that it names."""
+    real, path = os.path.realpath(root), os.path.realpath(os.path.join(root, rel))
+    hard_link = os.path.islink(os.path.join(root, rel)) and os.path.dirname(path) == os.path.join(real, ".l2s")
+    return path if os.path.isfile(path) and (hard_link or path == os.path.join(real, rel)) else None
+
+
+def collect_old_guest(old, wanted, entries, stage):
+    """The files that no home of an agent is meant to have, and none has, from the old guest into stage; OLD_GUEST names them."""
+    global OLD_GUEST
+    OLD_GUEST = []
+    if not old:
+        return
+
+    def unreadable(e):   # a backup without it would be wrong
+        die("%s nicht lesbar (%s); keine Sicherung gemacht" % (e.filename, e.strerror))
+
+    excluded = [pattern.split("/") for kind, side, pattern in entries if kind == "exclude" and side == "guest"]
+    for path in sorted({path for pattern in wanted for path in expand(old, pattern)}):
+        folder = os.path.isdir(path) and not os.path.islink(path)
+        for source in [os.path.join(d, n) for d, _dirs, names in os.walk(path, onerror=unreadable) for n in names] if folder else [path]:
+            rel = os.path.relpath(source, old)
+            target = os.path.join(stage, rel)
+            parts = rel.split("/")
+            if (in_a_home(rel[len("root/"):]) or os.path.lexists(target)
+                    or any(len(parts) >= len(p) and all(map(fnmatch.fnmatchcase, parts, p)) for p in excluded)):
+                continue
+            content = file_behind(old, rel)
+            if not content:
+                say("  übersprungen (Link oder Sonderdatei): %s" % source)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            try:
+                shutil.copy2(content, target, follow_symlinks=False)
+            except OSError as e:
+                unreadable(e)
+            OLD_GUEST.append(rel[len("root/"):])
+    if OLD_GUEST:
+        say("  aus dem alten Gast, weil sie in keinem Home der Agenten liegen: %d Dateien" % len(OLD_GUEST))
 
 
 def give_agents(home, no_user):
@@ -553,6 +612,19 @@ def merge_protect_list(plain):
 GUEST_HOME_ARC = "t/.rootbridge-guest-home"   # the guest home of the backup's guest, in k.enc
 
 
+OLD_GUEST_ARC = "t/.rootbridge-old-guest"   # OLD_GUEST as JSON, in k.enc (null: a backup without separation)
+
+
+def old_guest_of(secrets):
+    """The files that a backup of separated agents took from the old guest; None for one without separation. An earlier backup does not say
+    it: one with separated agents took none, and it never has a .bashrc under that name."""
+    with tarfile.open(fileobj=io.BytesIO(secrets), mode="r:gz") as tar:
+        names = tar.getnames()
+        if OLD_GUEST_ARC in names:
+            return json.loads(tar.extractfile(OLD_GUEST_ARC).read())
+        return None if "g/root/.bashrc" in names else []
+
+
 def home_rel_of(secrets):
     """The guest home the backup was made from (member GUEST_HOME_ARC of k.enc), as a relative path, or None."""
     try:
@@ -735,6 +807,8 @@ def pack(entries, kind, roots):
                 found = [CONFIG] if inside else []
             else:
                 found = expand(root, pattern)
+            if AGENTS and pattern == "root/.bashrc" and expand(root, pattern + "-claude"):
+                continue   # it is there, under that name
             if not found and pattern != CONFIG_TOKEN:
                 say("  fehlt, übersprungen: %s" % pattern)
             for path in found:
@@ -758,6 +832,10 @@ def pack(entries, kind, roots):
             info = tarfile.TarInfo(GUEST_HOME_ARC)
             info.size, info.mode = len(GUEST_HOME_REL.encode()), 0o600
             tar.addfile(info, io.BytesIO(GUEST_HOME_REL.encode()))
+            names = json.dumps(OLD_GUEST).encode()
+            info = tarfile.TarInfo(OLD_GUEST_ARC)
+            info.size, info.mode = len(names), 0o600
+            tar.addfile(info, io.BytesIO(names))
             content = OWN_TEXT.encode() if OWN_TEXT else None   # read once, with the lists
             if content:
                 info = tarfile.TarInfo(OWN_LIST_ARC)
@@ -935,7 +1013,9 @@ def backup(folder):
     if AGENTS:
         with tempfile.TemporaryDirectory(dir=stage_dir(), prefix=".stage-") as stage:
             collect_agents(entries, stage)
-            settings, secrets = pack_both(entries, stage)
+            # what comes from the old guest goes into k.enc, also when a settings line names it: keys may be among it
+            old_guest = [("secret", "guest", "root/" + glob.escape(rel)) for rel in OLD_GUEST]
+            settings, secrets = pack_both(entries + old_guest, stage)
     else:
         settings, secrets = pack_both(entries, guest_root())
     pw = password(True)
@@ -1089,19 +1169,25 @@ def extract(data, entries, tmp, kinds=("settings", "secret")):
     return [i.name for i in chosen if not i.isdir()]
 
 
-def summary(names, roots, items):
-    """What goes where: each file, a deeper one by its folder at the third level (g/root/.claude/projects), once each,
-    numbered after those already in items (a list of (side, short) it extends: what can be left out by its number)."""
-    shown = []
+def summary(names, roots, places, from_old):
+    """What goes where: each file, a deeper one by its folder at the third level (g/root/.claude/projects), once for each destination,
+    numbered by places ({(side, short): destinations}, which it extends: what can be left out by its number)."""
+    new = {}
     for name in names:
         side, _, rest = name.partition("/")
         parts = rest.split("/")
         short = "/".join(parts[:3]) if len(parts) > 3 else rest
-        if rest and (side, short) not in items:
-            items.append((side, short))
-            shown.append("  %2d  %s -> %s" % (len(items), short, os.path.join(
-                roots["termux" if side == "t" else "guest"] or "(Gast fehlt)", short)))
-    return shown
+        if not rest:
+            continue
+        root = roots["termux" if side == "t" else "guest"] or "(Gast fehlt)"
+        if AGENTS and side == "g" and not goes_to_old_guest(rest, from_old):
+            root = "(Agenten)"
+        place = os.path.join(root, short)
+        if place not in places.setdefault((side, short), []):
+            places[side, short].append(place)
+            new.setdefault((side, short), []).append(place)
+    numbers = {key: n for n, key in enumerate(places, 1)}
+    return ["  %2d  %s -> %s" % (numbers[key], key[1], " und ".join(where)) for key, where in new.items()]
 
 
 # the device configuration: the files of the device and, in the Termux config, the keys that belong to the device
@@ -1386,8 +1472,9 @@ def copy_ops(trees, roots, distro, keep_keys):
     return ops
 
 
-def restore_separated(trees, roots, distro, keep, stage, no_user):
-    """copy_all with separated agents: the guest part goes into a staged guest first, from there to the agents and the old guest."""
+def restore_separated(trees, roots, distro, keep, stage, no_user, from_old):
+    """copy_all with separated agents: the guest part goes into a staged guest first, from there to the agents and the old guest
+    (from_old: old_guest_of)."""
     old = roots["guest"]
     for agent in AGENTS:   # before anything is written
         if AGENT_DONE.encode() not in ask_agent(agent, "check"):
@@ -1406,9 +1493,23 @@ def restore_separated(trees, roots, distro, keep, stage, no_user):
         home = os.path.join(homes, "root")
         if os.path.isdir(os.path.join(guest, "root")):
             os.rename(os.path.join(guest, "root"), home)
+        kept = os.path.join("root/.rootbridge-vor-wiederherstellung", "%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), os.getpid()))   # as in the homes
+        for rel in [os.path.relpath(os.path.join(d, n), home) for d, _dirs, files in os.walk(home) for n in files]:
+            if not goes_to_old_guest("root/" + rel, from_old):
+                continue
+            if not old:
+                say("  kein alter Gast, bleibt in der Sicherung: root/%s" % rel)
+            os.makedirs(os.path.dirname(os.path.join(guest, "root", rel)), exist_ok=True)
+            os.rename(os.path.join(home, rel), os.path.join(guest, "root", rel))
+            replaced = file_behind(old, "root/" + rel) if old else None
+            if replaced:
+                os.makedirs(os.path.dirname(os.path.join(guest, kept, "root", rel)), exist_ok=True)
+                shutil.copy2(replaced, os.path.join(guest, kept, "root", rel), follow_symlinks=False)
+        if os.path.isdir(os.path.join(guest, kept)):
+            say("  im alten Gast ersetzt; was dort vorher war, liegt in %s" % os.path.join(old, kept))
         voice = os.path.join(homes, VOICE_FILE)
         if os.path.isfile(voice):   # also into the old guest: rootbridge update guest brings it from there to all agents
-            os.makedirs(os.path.dirname(os.path.join(guest, VOICE_FILE)))
+            os.makedirs(os.path.dirname(os.path.join(guest, VOICE_FILE)), exist_ok=True)
             shutil.copy2(voice, os.path.join(guest, VOICE_FILE))
         # Termux, the old guest and the agents: all of it or nothing
         apply_ops(live + (plan_copy(guest, old) if old else []), lambda: give_agents(home, no_user))
@@ -1495,10 +1596,10 @@ def restore(folder, yes, legacy=False, no_device=False):
     # TMPDIR or beside the config, which can lie on shared storage)
     stage = stage_dir()
     distro = config_value("DISTRO")
-    shown = dict(roots, guest="(Agenten)") if AGENTS else roots
+    from_old = old_guest_of(secrets)
     with tempfile.TemporaryDirectory(dir=stage, prefix=".stage-") as plain, \
             tempfile.TemporaryDirectory(dir=stage, prefix=".stage-") as secret:
-        items = []   # what comes back, numbered: (side, short)
+        places = {}   # what comes back, numbered: (side, short), and where it goes
         if data["m"] is None:
             # a backup without a seal: its a.tgz (plain text, no password in it) proves nothing, so nothing from it
             # comes back (SSH keys, hooks); k.enc was opened with your password and counts
@@ -1507,13 +1608,13 @@ def restore(folder, yes, legacy=False, no_device=False):
         else:
             say("Einstellungen, die zurückkommen:")
             # a.tgz comes from our own backup (sealed) and holds settings only: a secret line cannot reach it
-            for line in summary(extract(data["a.tgz"], entries, plain, ("settings",)), shown, items):
+            for line in summary(extract(data["a.tgz"], entries, plain, ("settings",)), roots, places, from_old):
                 say(line)
         say("Geheimnisse, die zurückkommen%s:" % ("" if roots["guest"] else " (die des Gasts erst, wenn er da ist)"))
         restored_secrets = extract(secrets, entries, secret)
-        for line in summary(restored_secrets, shown, items):
+        for line in summary(restored_secrets, roots, places, from_old):
             say(line)
-        left_out, without_device = choose(items, yes, no_device)
+        left_out, without_device = choose(list(places), yes, no_device)
         leave_out((plain, secret), left_out)
         if not confirm("Wiederherstellen?", yes):
             die("abgebrochen")
@@ -1533,7 +1634,7 @@ def restore(folder, yes, legacy=False, no_device=False):
             # the agents run separated here, whatever the backup says, the separation knows only its own work folder, and Claude's home has
             # the programs of the reviewers that were chosen here when it was filled
             keep = sorted({*keep, "SEPARATION", "WORKDIR", "REVIEWERS"})
-            restore_separated((plain, secret), roots, distro, keep, stage, git_left_out(entries, left_out))
+            restore_separated((plain, secret), roots, distro, keep, stage, git_left_out(entries, left_out), from_old)
         else:
             if roots["guest"]:
                 seed_git((plain, secret), roots["guest"], entries, left_out)
