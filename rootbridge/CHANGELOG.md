@@ -9,6 +9,8 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
+  Termux hands the APK to the package installer itself, so `allow-external-apps` can stay off. A message names the result.
 * **A probe app for the separation without root** (`probe-apk/`): it starts a small guest of its own under its own user number and reports
   what an ordinary phone allows: storage, microphone, sound, a window in Termux, running on while the screen is dark, and whether the agent can
   change a hook that lies in the APK. Only a test; nothing of Rootbridge uses it.

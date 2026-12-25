@@ -18,8 +18,8 @@ Six questions, answered by the button "Bericht":
     bash build.sh <folder>                      # on a computer with the Android SDK, a JDK, python3 and curl
     cp rootbridge-probe.apk /sdcard/Download/   # on the phone, in Termux; then tap the file in the file manager
 
-`termux-open` ends in "There was a problem parsing the package" unless `allow-external-apps` is on in Termux: it hands no file to another
-app otherwise. Leave that setting off.
+With a Termux from this repository that has `ApkInstaller`, `termux-open rootbridge-probe.apk` does the same without the copy. Any other Termux
+ends in "There was a problem parsing the package" unless `allow-external-apps` is on. Leave that setting off.
 
 In the app the buttons 1 to 4 from the top. A window of the guest in Termux: `python3 window.py`, then tap "Öffnen" in the app. The report also
 lies in `Download/rootbridge-probe.txt`. To remove everything: uninstall the app (its guest goes with it).
