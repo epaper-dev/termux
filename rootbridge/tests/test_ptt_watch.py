@@ -76,6 +76,21 @@ class Recorders(unittest.TestCase):
     def test_a_missing_proc_is_no_recorder(self):
         self.assertEqual(ptt_watch.recorders("/nonexistent-proc"), set())
 
+    def test_a_known_process_is_not_read_again(self):
+        p = FakeProc(self)
+        p.add(10, *REC)
+        p.add(13, "bash")
+        seen = {}
+        for _ in range(ptt_watch.LOOKS):
+            self.assertEqual(ptt_watch.recorders(p.dir, seen), {10})
+        for pid in (10, 13):
+            os.remove(os.path.join(p.dir, str(pid), "cmdline"))   # reading it would fail now
+        self.assertEqual(ptt_watch.recorders(p.dir, seen), {10})
+        self.assertEqual(seen, {"10": True, "13": ptt_watch.LOOKS})
+        p.remove(10)
+        self.assertEqual(ptt_watch.recorders(p.dir, seen), set())
+        self.assertNotIn("10", seen)
+
 
 class Watch(unittest.TestCase):
     def run_watch(self, p, rounds, beep=True):
@@ -127,6 +142,26 @@ class Watch(unittest.TestCase):
         p.steps = [lambda: p.add(50, *REC), lambda: None, lambda: p.remove(50), lambda: None,
                    lambda: p.add(51, *REC), lambda: None, lambda: p.remove(51)]
         self.run_watch(p, 6)
+        self.assertEqual(p.played, ["high", "low", "high", "low"])
+
+    def test_a_process_that_turns_into_the_recorder_later_is_found(self):
+        p = FakeProc(self)
+        p.steps = ([lambda: p.add(70, "bash")] + [lambda: None] * (ptt_watch.LOOKS - 2) + [lambda: p.add(70, *REC)]
+                   + [lambda: None] * 3 + [lambda: p.remove(70)])
+        self.run_watch(p, ptt_watch.LOOKS + 5)
+        self.assertEqual(p.played, ["high", "low"])
+
+    def test_a_pid_that_came_again_during_a_recording_is_found(self):
+        p = FakeProc(self)
+        p.add(81, "bash")
+
+        def next_recorder():
+            p.remove(80)
+            p.add(81, *REC)
+
+        p.steps = ([lambda: None] * ptt_watch.LOOKS + [lambda: p.add(80, *REC), lambda: None, lambda: None, next_recorder]
+                   + [lambda: None] * 5 + [lambda: p.remove(81)])
+        self.run_watch(p, ptt_watch.LOOKS + 8)
         self.assertEqual(p.played, ["high", "low", "high", "low"])
 
 
