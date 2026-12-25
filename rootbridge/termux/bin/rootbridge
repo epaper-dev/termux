@@ -32,8 +32,10 @@
 #                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
 #                        session may run
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
-#   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
-#                        and back (asks what of it comes back; --no-device: without the device configuration)
+#   rootbridge backup|restore [DIR] [--chats] [--work] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
+#                        and back (asks what of it comes back; --no-device: without the device configuration). backup --chats --work also
+#                        saves the conversations of the agents and their work folders (no session may run); restore asks for them, or
+#                        brings only them back with these options
 #   rootbridge voice speak [on|off|toggle|stop|first|all|status]   reading Claude's answers aloud (off also ends what is being
 #                        read; first = a short version: the first paragraph, at most 3 sentences, and the last
 #                        question, all = the whole answer)
@@ -1460,30 +1462,37 @@ cmd_update() {
     fi
 }
 
-# cmd_backup <backup|restore> [args]: rootbridge-backup.py; with separated agents it reaches their homes through agent-run (root)
+# cmd_backup <backup|restore> [args]: rootbridge-backup.py; with separated agents it reaches their homes through agent-run (root). No
+# session may run, and none may start, while files go into the guest and while conversations and work folders are read
 cmd_backup() {
-    local script out
+    local script out arg big=0
     local -a su_args
+    for arg; do case $arg in --chats|--work) big=1 ;; esac; done
+    export RB_SELF="$self"
     if separated; then
         need_root "die Homes der getrennten Agenten sind ohne Root nicht erreichbar"
         RB_SEPARATED="$(tr '\n' ' ' < "$RB_SEPARATION_FLAG")"
-        export RB_SEPARATED RB_SELF="$self"
-        if [ "$1" = restore ]; then
-            # no session may run (root sees those of the agents, Termux does not), and none may start until the files are back
-            guest_free
-            mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
-            # shellcheck disable=SC2064  # the path is fixed now on purpose
-            trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+        export RB_SEPARATED
+    fi
+    if [ "$1" = restore ] || [ "$big" = 1 ]; then
+        guest_free
+        mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+        # shellcheck disable=SC2064  # the path is fixed now on purpose
+        trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+        if separated; then   # root sees the sessions of the agents, Termux does not
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             read -r -a su_args <<< "$SU_ARGS"
             out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
             # what it says counts, not the exit status: su may report an error after a success
             [[ "$out" == *"check: keine Sitzung läuft"* ]] || die "$out"
-            export RB_RESTORE_PID="$$"
-            trap : HUP TERM   # a closed window: the lock stays until python is done with the agents
-            python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
-            return
+        elif grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null; then
+            [ "$big" = 0 ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+            export RB_SESSIONS=1   # settings and logins come back all the same
         fi
+        export RB_RESTORE_PID="$$"
+        trap : HUP TERM   # a closed window: the lock stays until python is done with the agents
+        python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
+        return
     fi
     exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
 }
@@ -1521,6 +1530,7 @@ case "${1:-}" in
     protect)      shift; cmd_protect "$@" ;;
     update)       shift; cmd_update "$@" ;;
     agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
+    guest-run)    shift; guest_login "$@" ;;   # internal: rootbridge_stream.py, a program in the guest (of the agent, when separated)
     perf)         cmd_perf ;;
     backup|restore) cmd_backup "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;

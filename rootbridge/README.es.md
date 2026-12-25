@@ -154,6 +154,15 @@ con tu contraseña (otras apps pueden escribir en el almacenamiento compartido; 
 "ja"; un sello ausente, vacío o ilegible se rechaza; una copia antigua sin sello solo con `--legacy`), muestra qué va dónde, pregunta y luego copia, nunca a través de un enlace; no se ejecuta nada de la carpeta. Con los agentes separados, cada uno entrega y recibe sus propios archivos con su propio número de usuario (para restaurar, todas las sesiones deben estar cerradas), y una copia sirve en ambos sentidos, con y sin separación. En una instalación nueva con copia, el instalador pregunta junto
 con las demás preguntas si debe restaurarla al final.
 
+**Las conversaciones y las carpetas de trabajo** solo se incluyen si lo pides, porque son grandes: `rootbridge backup --chats` guarda las
+conversaciones de Claude Code, Codex y OpenCode, `--work` las carpetas de trabajo, con y sin root. Cada agente recibe para ello un archivo
+propio, cifrado con tu contraseña (`chats-claude.enc`, `work-claude.enc` …), junto a los demás; una copia posterior sin estas opciones no los
+toca, y conservan su contraseña (`restore` la pide si la nueva no sirve). Todas las sesiones deben estar cerradas. `rootbridge restore` pregunta por cada una, `rootbridge restore --chats --work` trae solo eso.
+No se sobrescribe nada: un proyecto que ya está en la carpeta de trabajo va al lado, a `aus-sicherung-<hora>/`; una conversación que ya
+existe se queda (las que faltan se añaden también a las bases de datos de Codex y OpenCode, si la versión coincide), o dejas que se sustituya, y la anterior queda en `~/.rootbridge-vor-wiederherstellung`.
+La carpeta de trabajo común de una instalación sin separación pasa a Claude cuando los agentes están separados; si Claude no está allí, a
+otro agente (`restore` pregunta si hay varios). En una instalación nueva el instalador indica al final la orden para ello; antes el invitado aún no está listo.
+
 **Qué vuelve** lo eliges tú: `rootbridge restore` numera lo que restauraría, pregunta si se lleva la configuración del
 dispositivo (archivo del dispositivo, fila de teclas de Termux y, en la configuración, el dispositivo, sus teclas, el
 phantom process killer y el nombre en Remote Control; en otro dispositivo di que no: vuelven los accesos y el dispositivo

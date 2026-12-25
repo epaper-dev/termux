@@ -93,19 +93,24 @@ os.kill(os.getppid(), 1)   # the window is closed: rootbridge waits, and the loc
 time.sleep(0.5)
 print("Fenster zu: " + ("gesperrt" if os.path.exists(os.environ["HOME"] + "/.cache/rootbridge-separation-running") else "frei"))
 STUB
-restore() {
+restore() {   # restore, or the words after it
+    [ $# -gt 0 ] || set -- restore
     env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" \
-        timeout 60 bash "$T/bin/rootbridge" restore > "$T/out.txt" 2>&1
+        timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1
     RC=$?
 }
 restore
 check "restore, ein proot läuft: Fehler, nichts zurückgespielt" "1 1 0" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $(grep -c '^restore für' "$T/out.txt")"
+restore backup --work
+check "backup --work, ein proot läuft: Fehler, nichts gesichert" "1 1 0" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $(grep -c '^restore für' "$T/out.txt")"
 rm -f "$T/proc/100/comm"
 restore
 check "restore, keine Sitzung: läuft, mit den Agenten"   "0 1" "$RC $(grep -c '^restore für claude codex' "$T/out.txt")"
 check "restore: so lange startet keine Sitzung, nur der eigene Helfer" "1 1" "$(grep -c '^fremd: gesperrt' "$T/out.txt") $(grep -c '^eigen: frei' "$T/out.txt")"
 check "restore: ein geschlossenes Fenster nimmt die Sperre nicht weg" 1 "$(grep -c '^Fenster zu: gesperrt' "$T/out.txt")"
 check "restore: die Sperre ist danach weg"               nein "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+restore backup --chats
+check "backup --chats: auch so lange startet keine Sitzung" "1 1" "$(grep -c '^fremd: gesperrt' "$T/out.txt") $(grep -c '^eigen: frei' "$T/out.txt")"
 
 run n off
 check "off, Antwort nein: nichts geändert" "0 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"

@@ -951,6 +951,8 @@ inst "$REPO/termux/bin/ptt"               "$PREFIX/bin/ptt"
 inst "$REPO/termux/lib/rootbridge-lib.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-lib.sh"
 inst "$REPO/termux/lib/keyreader.py"      "$PREFIX/lib/termux-rootbridge/keyreader.py"
 inst "$REPO/termux/lib/rootbridge-backup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-backup.py" python3
+put_data "$REPO/termux/lib/rootbridge_stream.py" "$PREFIX/lib/termux-rootbridge/rootbridge_stream.py" 644 \
+    || [ $? = 1 ] || die "rootbridge_stream.py ließ sich nicht schreiben"
 inst "$REPO/termux/lib/rootbridge-rootbackup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.py" python3
 # without it every root command that changes files is refused (1: already there, unchanged)
 put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.sh" 644 \
@@ -1560,7 +1562,7 @@ if [ "$DO_GUEST" = 1 ]; then
         THIS_RUN="$STAGE_DIR/config.this-run.$$"
         cp "$CFG" "$THIS_RUN"
         # into this run's guest (DISTRO is stored only at the end of this step, after a switch it still names the old one)
-        if ! RB_GUEST_ROOT="$GROOT" ROOTBRIDGE_CONFIG="$CFG" "$PREFIX/bin/rootbridge" restore "$RESTORE_DIR"; then
+        if ! RB_BIG=later RB_GUEST_ROOT="$GROOT" ROOTBRIDGE_CONFIG="$CFG" "$PREFIX/bin/rootbridge" restore "$RESTORE_DIR"; then
             # a switch goes on only with what was to come along: the launchers stay on the old guest
             [ -z "$SWITCH_FROM" ] || die "Die Wiederherstellung in den $DISTRO-Gast ist nicht durchgelaufen; der Gast bleibt $SWITCH_FROM. Erneut: bash install.sh --distro $DISTRO"
             say "Hinweis: die Wiederherstellung ist nicht durchgelaufen. Später:  rootbridge restore $RESTORE_DIR  (eine ältere Sicherung ohne Siegel: mit --legacy)"
@@ -1859,6 +1861,11 @@ if [ "$DO_EXTRAKEYS" = 1 ]; then
 fi
 if [ "$DO_COLORS" = 1 ]; then
     say "Farben: der E-Paper-Termux bringt das helle und das dunkle Schema selbst mit und folgt dem Telefon (eigene Dateien: ~/.termux/colors-light.properties, colors-dark.properties, colors.properties). Claude Code nutzt das Theme '$CLAUDE_THEME' (Auto epaper: ANSI-Farben des Termux-Schemas, wechselt mit dem Telefon live zwischen hell und dunkel)."
+fi
+# their helper came into the guest only after the restore, and with separated agents their homes too
+if [ "$DO_GUEST" = 1 ] && [ "$DO_RESTORE" = yes ] \
+        && { compgen -G "$RESTORE_DIR/chats-*.enc" || compgen -G "$RESTORE_DIR/work-*.enc"; } > /dev/null; then
+    say "Sicherung: Gespräche oder Arbeitsordner liegen dort auch. Zurückholen, bevor du eine Sitzung öffnest:  rootbridge restore $RESTORE_DIR --chats --work"
 fi
 # last, so that it is not lost among the other notes: no root request can be shown while Termux:API is frozen
 if [ -n "$DEV_SRC" ] && [ "$(cfg_get APP_FREEZE "$DEV_SRC")" = boox ]; then

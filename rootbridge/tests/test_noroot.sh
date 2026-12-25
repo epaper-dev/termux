@@ -111,6 +111,31 @@ GRANT_ARG=--root grant env STUB_DENY=1
 check "voice grant --root: ohne Frage über Root"         "0 1" "$(called '^mic') $([ "$(called '^su')" -gt 0 ] && echo 1)"
 rm -f "$T/real/su"
 
+# --- conversations and work folders in the backup: through proot-distro, and not while a session runs
+G="$P/var/lib/proot-distro/installed-rootfs/ubuntu"; mkdir -p "$G/root/.claude" "$G/root/work/app" "$T/proc/7"
+printf 'prompts' > "$G/root/.claude/history.jsonl"; printf 'code' > "$G/root/work/app/main"; echo proot > "$T/proc/7/comm"
+cat > "$T/stubs/proot-distro" <<'EOF2'
+#!/bin/bash
+echo "proot-distro $1 $2" >> "$STUB_LOG"
+while [ "$1" != -- ]; do shift; done
+RB_FILES_ROOT="$STUB_GUEST" exec python3 -I "$STUB_HELPER" "${@:5}"
+EOF2
+chmod +x "$T/stubs/proot-distro"
+backup() { : > "$LOG"; "${envs[@]}" RB_PROC_DIR="$T/proc" BKPW=test STUB_GUEST="$G" STUB_HELPER="$ROOT/guest/lib/rootbridge-big-files.py" \
+               bash "$ROOT/termux/bin/rootbridge" "$1" "$T/big" "${@:2}" > "$T/out" 2>&1 < /dev/null; RC=$?; }
+backup backup --chats --work
+check "backup --chats --work, eine Sitzung läuft: Fehler, nichts gesichert" "1 1 nein" "$RC $(said 'laufen noch Sitzungen') $([ -e "$T/big" ] && echo ja || echo nein)"
+backup backup
+check "backup ohne die Schalter: geht auch dann"         "0 ja nein" "$RC $([ -e "$T/big/k.enc" ] && echo ja) $([ -e "$T/big/work-claude.enc" ] && echo ja || echo nein)"
+rm "$T/proc/7/comm"
+backup backup --chats --work
+check "backup --chats --work ohne Root: Gespräche und Arbeitsordner sind dabei, kein su" "0 ja ja 0" \
+    "$RC $([ -e "$T/big/chats-claude.enc" ] && echo ja) $([ -e "$T/big/work-claude.enc" ] && echo ja) $(called '^su')"
+rm -rf "$G/root/work" "$G/root/.claude/history.jsonl"
+backup restore --yes
+check "restore ohne Root: beides ist wieder da"          "0 prompts code" "$RC $(cat "$G/root/.claude/history.jsonl") $(cat "$G/root/work/app/main")"
+check "restore: die Sperre ist danach weg"               nein "$([ -e "$H/.cache/rootbridge-separation-running" ] && echo ja || echo nein)"
+
 # --- a root request of an agent: answered at once, without a dialog
 mkdir -p "$H/.rootbridge" "$T/tmp"; : > "$LOG"
 "${envs[@]}" POLL_INTERVAL=0.1 TMPDIR="$T/tmp" bash "$ROOT/termux/bin/rootbridge-daemon" > "$T/daemon.out" 2>&1 & DPID=$!
