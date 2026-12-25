@@ -9,6 +9,9 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **A probe app for the separation without root** (`probe-apk/`): it starts a small guest of its own under its own user number and reports
+  what an ordinary phone allows: storage, microphone, sound, a window in Termux, running on while the screen is dark, and whether the agent can
+  change a hook that lies in the APK. Only a test; nothing of Rootbridge uses it.
 * **Conversations and work folders in the backup, when you ask for them**: `rootbridge backup --chats --work`, with and without root and from
   one variant to the other. Each agent gets files of its own (`chats-<agent>.enc`, `work-<agent>.enc`), encrypted with your password and written
   and read in one stream, so their size does not matter; each part is checked before it is used. No session may run meanwhile. `restore`
