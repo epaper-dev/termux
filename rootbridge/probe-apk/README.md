@@ -15,11 +15,27 @@ Six questions, answered by the button "Bericht":
 
 ## Use
 
-    bash build.sh <folder>               # on a computer with the Android SDK, a JDK, python3 and curl
-    termux-open rootbridge-probe.apk     # on the phone: the window of Android asks
+    bash build.sh <folder>                      # on a computer with the Android SDK, a JDK, python3 and curl
+    cp rootbridge-probe.apk /sdcard/Download/   # on the phone, in Termux; then tap the file in the file manager
+
+`termux-open` ends in "There was a problem parsing the package" unless `allow-external-apps` is on in Termux: it hands no file to another
+app otherwise. Leave that setting off.
 
 In the app the buttons 1 to 4 from the top. A window of the guest in Termux: `python3 window.py`, then tap "Öffnen" in the app. The report also
 lies in `Download/rootbridge-probe.txt`. To remove everything: uninstall the app (its guest goes with it).
+
+## Result on a Hisense A9 (Android 14)
+
+| Question | Result |
+| --- | --- |
+| 1. Installation | Through the ordinary window; the app has a user number of its own, and Termux opens it. |
+| 2. Permissions | Storage, battery exception and microphone, all through ordinary windows. |
+| 3. Guest | Network, storage and a window in Termux work. |
+| 4. Dark screen | 116 signs of life in 59 minutes, longest gap 139 seconds, always online. A whole night is not measured. |
+| 5. Sound | The recording has sound, also while the app is in the background, and the playback was heard. |
+| 6. Hook | Unchanged after the attacks from the guest and without proot; the APK is not writable. The other programs of the guest can be replaced. |
+
+In the window `id` says root: proot only pretends that. The real number is the one in the report.
 
 ## What it does not show
 
