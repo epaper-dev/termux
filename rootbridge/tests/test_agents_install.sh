@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 make_tmp
 mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home" "$T/prefix/bin" "$T/apks" "$T/stage"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$T/lib/termux-rootbridge/rootbridge-lib.sh"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$T/lib/termux-rootbridge/"
 cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 # su -c <script>: runs the script (no root here); STUB_SWAP names a file that is swapped before it runs
@@ -31,6 +31,7 @@ case "$1" in
     list) [ -z "${STUB_NO_UID:-}" ] || exit 1; echo "package:${*: -1} uid:10${#STUB_LOG}" ;;
     path) case " ${STUB_INSTALLED:-} " in *" ${*: -1} "*) echo "package:/data/app/x/base.apk" ;; *) exit 1 ;; esac ;;
     uninstall) echo Success ;;
+    grant) [ -z "${STUB_NO_GRANT:-}" ] ;;
 esac
 STUB
 cat > "$T/stubs/cmd" <<'STUB'
@@ -42,7 +43,10 @@ STUB
 chmod +x "$T/bin/rootbridge" "$T/stubs/su" "$T/stubs/pm" "$T/stubs/cmd"
 export STUB_LOG="$T/stub.log" BRIDGE_DIR="$T/bridge"
 : > "$STUB_LOG"
-for n in claude codex; do printf 'apk-%s' "$n" > "$T/apks/rootbridge-agent-$n.apk"; done
+RB_AGENT_CERT="$(printf own-key | sha256sum | cut -d' ' -f1)"; export RB_AGENT_CERT
+app() { python3 -I "$ROOT/tests/fake_apk.py" "$T/apks/rootbridge-agent-$1.apk" "$2" "${3:-own-key}"; }
+for n in claude codex; do app "$n" "apk-$n"; done
+size_claude="$(stat -c %s "$T/apks/rootbridge-agent-claude.apk")" size_codex="$(stat -c %s "$T/apks/rootbridge-agent-codex.apk")"
 
 rb() {   # rb <answer> <args...>: run the copied rootbridge, the answer goes to its question; exit code in $RC
     local answer="$1"; shift
@@ -79,7 +83,16 @@ check "getauschte Datei: Fehler" 1 "$RC"
 check "getauschte Datei: Grund steht in der Ausgabe" 1 "$(grep -c 'seit der Rückfrage geändert' "$T/out.txt")"
 check "getauschte Datei: nichts installiert" 0 "$(calls '^pm install')"
 check "getauschte Datei: der Zwischenordner ist leer geräumt" 0 "$(find "$T/stage" -mindepth 1 | wc -l)"
-printf 'apk-claude' > "$T/apks/rootbridge-agent-claude.apk"
+app claude apk-claude
+
+# --- an app with another certificate, or without a signature, is refused before root is asked
+app codex apk-codex other-key
+rbi j "$T/apks"
+check "fremder Schlüssel: Fehler, Grund, nichts installiert" "1 1 0" "$RC $(grep -c 'rootbridge-agent-codex.apk ist nicht mit dem Schlüssel' "$T/out.txt") $(calls '^pm ')"
+printf 'no app' > "$T/apks/rootbridge-agent-codex.apk"
+rbi j "$T/apks"
+check "ohne Signatur: Fehler, Grund, nichts installiert" "1 1 0" "$RC $(grep -c 'Die Signatur ließ sich nicht lesen' "$T/out.txt") $(calls '^pm ')"
+app codex apk-codex
 
 check "Ordner im Temp-Ordner: keine Warnung vor dem gemeinsamen Speicher" 0 "$(grep -c 'gemeinsamen Speicher' "$T/out.txt")"
 
@@ -92,9 +105,10 @@ check "Antwort nein: sagt es" 1 "$(grep -c 'Nichts geändert' "$T/out.txt")"
 # --- yes: both apps, each with the battery exception, and the user number is shown
 rbi j "$T/apks"
 check "Antwort ja: Exit 0" 0 "$RC"
-check "Installation von claude (Größe 10 Byte)" 1 "$(calls "^pm install -r -S 10\$")"
-check "Installation von codex (Größe 9 Byte)" 1 "$(calls "^pm install -r -S 9\$")"
-check "pm bekam beide Dateien über die Standardeingabe" "10 9" "$(grep -E '^(10|9)$' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+check "Installation von claude (Größe der Datei)" 1 "$(calls "^pm install -r --pkg dev.epaper.rootbridge.agent.claude -S $size_claude\$")"
+check "Installation von codex (Größe der Datei)" 1 "$(calls "^pm install -r --pkg dev.epaper.rootbridge.agent.codex -S $size_codex\$")"
+check "pm bekam beide Dateien über die Standardeingabe" "$size_claude $size_codex" "$(grep -E '^[0-9]+$' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+check "Speicher für beide erlaubt (lesen und schreiben), kein Mikrofon" "2 2 0" "$(calls '^pm grant .* android.permission.READ_EXTERNAL_STORAGE$') $(calls '^pm grant .* android.permission.WRITE_EXTERNAL_STORAGE$') $(calls RECORD_AUDIO)"
 check "Akku-Ausnahme für claude" 1 "$(calls '^cmd deviceidle whitelist +dev.epaper.rootbridge.agent.claude$')"
 check "Akku-Ausnahme für codex" 1 "$(calls '^cmd deviceidle whitelist +dev.epaper.rootbridge.agent.codex$')"
 check "Benutzernummer wird gezeigt" 2 "$(grep -c 'installiert, Benutzernummer 10' "$T/out.txt")"
@@ -106,6 +120,8 @@ check "Audit-Zeilen" 2 "$(grep -c 'AGENTS-INSTALL.0' "$BRIDGE_DIR/audit.log")"
 rb j env STUB_NO_ADDED=1 bash "$T/bin/rootbridge" agents-install "$T/apks"
 check "ohne bestätigte Ausnahme: Exit 0" 0 "$RC"
 check "ohne bestätigte Ausnahme: Hinweis" 2 "$(grep -c ACHTUNG "$T/out.txt")"
+rb j env STUB_NO_GRANT=1 bash "$T/bin/rootbridge" agents-install "$T/apks"
+check "Speicher nicht erlaubt: installiert, mit Hinweis" "0 2" "$RC $(grep -c 'ACHTUNG: der Zugriff auf den gemeinsamen Speicher' "$T/out.txt")"
 
 # --- pm refuses (e.g. another signature): stop, say why, no exception for an app that is not there
 rb j env STUB_PM_INSTALL="Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]" bash "$T/bin/rootbridge" agents-install "$T/apks"
@@ -117,7 +133,7 @@ check "pm lehnt ab: Audit mit Fehlercode" 1 "$(grep -c 'AGENTS-INSTALL.1' "$BRID
 # --- an app that is there already stays (no install, no exception); the other one is installed; --yes asks nothing
 rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
 check "--yes, claude da: Exit 0, keine Rückfrage" "0 0" "$RC $(grep -c 'Jetzt installieren' "$T/out.txt")"
-check "--yes, claude da: nur codex installiert (Größe 9 Byte)" "1 1" "$(calls '^pm install') $(calls "^pm install -r -S 9\$")"
+check "--yes, claude da: nur codex installiert, claude behält seine Rechte" "1 1 0" "$(calls '^pm install') $(calls "^pm install -r --pkg dev.epaper.rootbridge.agent.codex -S $size_codex\$") $(calls '^pm grant .*claude')"
 check "--yes, claude da: sagt es, die Akku-Ausnahme für beide (auch für die schon vorhandene App)" "1 2 0" "$(grep -c 'claude: bereits installiert' "$T/out.txt") $(calls '^cmd deviceidle') $(grep -c ACHTUNG "$T/out.txt")"
 rb "" env STUB_INSTALLED="dev.epaper.rootbridge.agent.claude" STUB_NO_ADDED=1 bash "$T/bin/rootbridge" agents-install --yes "$T/apks"
 check "--yes, claude da, Ausnahme nicht bestätigt: Hinweis für beide Apps" 2 "$(grep -c ACHTUNG "$T/out.txt")"

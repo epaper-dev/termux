@@ -138,14 +138,20 @@ is never followed. The work of an agent is not trusted: look at it before you us
 
 ### The apps of the agents
 
-The separation rests on three small apps (`dev.epaper.rootbridge.agent.claude`, `.codex`, `.opencode`: only the right to use the network,
-no code): an agent runs under the user number of its app. `rootbridge agents-install` installs the missing ones as Android root (the
-installer, after your yes). An app that is **there already is trusted by its package name**: it is not replaced and its signing
-certificate is not compared with anything, because the apps carry the throwaway key of the run that built them (every build has another one;
-see `agents-apk/prebuilt/README.md`). Code in an app of that name would run under the number that the agent gets, and see what the agent
-sees. Installing such an app needs your yes in Android's installer or root, so look at what is installed under that name before you
-separate (`rootbridge agents-install` says which ones it found). A fixed certificate to compare with comes with the apps signed by the key
-of the release set (a later step).
+The separation rests on three small apps (`dev.epaper.rootbridge.agent.claude`, `.codex`, `.opencode`, no code): an agent runs under the
+user number of its app and has what the app may do: the network and the shared storage (`/sdcard`), for Claude also the microphone (the app
+declares it, nothing grants it yet: the sound goes through PulseAudio, above). `rootbridge agents-install` installs the missing ones as Android
+root (the installer, after your yes), and only files that carry the certificate of the release set (`RB_AGENT_CERT` in `rootbridge-lib.sh`;
+`rootbridge-apkcert.py` reads it, and Android checks that the signature fits and that the file holds the app its name says). An app that is **there already is trusted by its package
+name**: it is not replaced, and its certificate is not compared. Code in an app of that name would run under the number that the agent gets,
+and see what the agent sees. Installing such an app needs your yes in Android's installer or root, so look at what is installed under that
+name before you separate (`rootbridge agents-install` says which ones it found).
+
+**The shared storage is open to all three agents**, to read, change and delete: photos, documents, downloads, and the backup in
+`/sdcard/backup/termux` (its secrets are encrypted, but an agent can delete it: keep a second copy elsewhere). Keep nothing there that an agent
+must not see, such as SSH keys. The folders of other apps in it (`Android/data`) stay closed since Android 11; on Android 10 and older
+every app with this permission, so the agents too, can read them. To take the storage away from an agent: Android's
+settings, app "Rootbridge <name>", permissions; its next session starts without the folder.
 
 ### Emergency switch
 

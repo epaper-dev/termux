@@ -9,6 +9,12 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **The separated agents get the shared storage (`/sdcard`)**, all three, to read and write. Their apps (`agents-apk`, version 2) ask for it, and
+  `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
+  before, without the storage. The app of Claude also declares the microphone (not granted, nothing uses it yet). `SECURITY.md` says what the
+  agents can see and delete there. Without root nothing changes: the agents have the storage already.
+* **The apps of the agents carry the key of the release set**, no longer a throwaway key: a later version can be installed over them, and
+  `agents-install` refuses an app with another certificate.
 * **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
   Termux hands the APK to the package installer itself, so `allow-external-apps` can stay off. A message names the result.
 * **A probe app for the separation without root** (`probe-apk/`): it starts a small guest of its own under its own user number and reports
@@ -50,10 +56,7 @@ a push-to-talk stop; Termux without clang.
   --no-separation` is the way back (`rootbridge separation off`). `rootbridge agents-uninstall NAME|--all` takes the apps off the phone
   (asks, root; refused for an agent that still runs separated); `bash uninstall.sh` takes the separation back (as before) and asks about the
   apps too (without a terminal it prints the command).
-  The checksums of `agents-apk/prebuilt/SHA256SUMS` guard against damaged files only (the list lies in the same repository): the workflow
-  `rootbridge_agents_apk` now prints the SHA-256 of the apps it builds (log and run summary), and `rootbridge agents-install` says to compare
-  with that run. The bundled apps carry the throwaway key of one run (not the key of the release set): later updates over other builds are
-  not possible. `separation off` and `separation on` store the choice (`SEPARATION`), so a plain installer run after the way back does not
+  `separation off` and `separation on` store the choice (`SEPARATION`), so a plain installer run after the way back does not
   set the separation up again; `separation off --yes` skips the question (what `--no-separation` uses); the installer ends with an error
   status when the separation or its way back could not be done.
 
