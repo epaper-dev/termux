@@ -25,6 +25,7 @@ a push-to-talk stop; Termux without clang.
   OpenCode: in a guest without separation they lie in `claude-reviewer` below `~/.config`, `~/.local/share` and `~/.local/state`, and the review
   hook uses them when they are there (delete the three folders, and it uses OpenCode's own login again). The list of your own protected files is saved too, and `SEPARATION` counts as the device's
   configuration. With separated agents `REVIEWERS` stays as it is on this phone: Claude's home has the programs of those reviewers.
+  The su of Magisk loses the output of a pipe while the errors go to a terminal, and the backup stopped; the errors take a pipe now, too.
 * More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.

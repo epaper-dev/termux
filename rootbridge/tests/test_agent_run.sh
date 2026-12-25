@@ -73,6 +73,11 @@ cat > "$T/stubs/su" <<'STUB'
 if [ "$1" = -c ]; then shift; echo "su-root" >> "$STUB_LOG"; exec sh -c "$1"; fi
 echo "su-agent $*" >> "$STUB_LOG"
 echo "$PWD" >> "$STUB_LOG.folder"
+if [ -n "${STUB_MAGISK:-}" ]; then   # Magisk 27.0 on the A9: a pipe for the output and a terminal for the errors, and the output is lost
+    if [ ! -t 1 ] && [ -t 2 ]; then echo lost; exit 1; fi
+    if [ -t 1 ] && [ -t 2 ]; then echo "both on the terminal"; else echo "no terminal"; fi
+    echo "an error of the agent" >&2
+fi
 [ -z "${STUB_READ_STDIN:-}" ] || echo "stdin of ${*:2:1}: $(cat)" >> "$STUB_LOG"
 STUB
 cat > "$T/stubs/chown" <<'STUB'
@@ -639,6 +644,27 @@ check "Prüfung: das Programm läuft im Gast unter der Nummer von claude, als Be
 check "Prüfung: und unter der Nummer von codex" 1 "$(grep -c "^su-agent -g 10210 .*base64" "$STUB_LOG")"
 check "Prüfung: die Liste kommt auf der Standardeingabe (beide Agenten)" 2 "$(grep -c "^stdin of 102[01][09]: .*/etc/claude-code/managed-settings.json" "$STUB_LOG")"
 check "Prüfung: nichts im Austausch-Ordner" "nein nein" "$(exists "$DEST/bridge/claude/protect-check.sh") $(exists "$DEST/bridge/claude/protect.list")"
+
+# --- a backup reads the files of an agent through a pipe while the errors go to the terminal
+# on_terminal <1|0>: agent-run with its errors on a terminal, and with 1 its output too; prints the output, then what the terminal showed
+on_terminal() {
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" STUB_MAGISK=1 \
+        RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 TERM=xterm timeout 60 python3 -I - "$1" bash "$T/bin/rootbridge" agent-run claude /bin/true <<'PY'
+import os, pty, select, subprocess, sys
+master, slave = pty.openpty()
+r = subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=slave if sys.argv[1] == "1" else subprocess.PIPE, stderr=slave)
+shown = b""
+while b"an error of the agent" not in shown and select.select([master], [], [], 5)[0]:
+    shown += os.read(master, 4096)
+print("out:", (r.stdout or b"").decode().strip())
+print("terminal:", shown.decode().replace("\r", ""))
+PY
+}
+on_terminal 0 > "$T/terminal.txt"
+check "Pipe: die Ausgabe des Agenten kommt an, obwohl die Fehler am Terminal stehen" 1 "$(grep -c '^out: no terminal$' "$T/terminal.txt")"
+check "Pipe: die Fehler des Agenten stehen im Terminal" 1 "$(grep -c 'an error of the agent' "$T/terminal.txt")"
+on_terminal 1 > "$T/terminal.txt"
+check "Sitzung: Ausgabe und Fehler bleiben ein Terminal" 1 "$(grep -c 'both on the terminal' "$T/terminal.txt")"
 
 # an agent whose start cannot be prepared (no app, so no number) is not tested, and that is a failure, not a success
 STUB_APPS="claude:10209" run protect check
