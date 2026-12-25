@@ -13,6 +13,10 @@ a push-to-talk stop; Termux without clang.
   `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
   before, without the storage. The app of Claude also declares the microphone (not granted, nothing uses it yet). `SECURITY.md` says what the
   agents can see and delete there. Without root nothing changes: the agents have the storage already.
+* **`rootbridge agents-renew NAME`** replaces the app of a separated agent by the current one and gives the files of the agent to its new user
+  number (another signing key means another number). It keeps the old app until all is done and puts it back when the new one cannot be
+  installed; a run that was cut off is carried on by the next one. `--check` names the apps that are out of date, and so does the installer.
+  Without root the command says that there is nothing to renew.
 * **The apps of the agents carry the key of the release set**, no longer a throwaway key: a later version can be installed over them, and
   `agents-install` refuses an app with another certificate.
 * **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:

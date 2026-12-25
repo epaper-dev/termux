@@ -71,7 +71,7 @@ for entry in $found; do
     [ -f "$top/agents" ] && [ ! -L "$top/agents" ] || continue
     old=$(sed -n "s/^$name \([0-9][0-9]*\)$/\1/p" "$top/agents" | head -n 1)
     [ -z "$old" ] || [ "$old" = "$uid" ] \
-        || die "Die App $name hat jetzt die Nummer $uid, die Dateien des Agenten gehören der Nummer $old: nichts geändert. Die App mit der alten Nummer wieder einrichten oder die Dateien als Root übertragen (rootbridge agents-install)"
+        || die "Die App $name hat jetzt die Nummer $uid, die Dateien des Agenten gehören der Nummer $old: nichts geändert. Die Dateien übertragen: rootbridge agents-renew $name"
     # the same for a number that Android gave to another agent after the app of the first was removed: the records of agents
     # without an app stay in agents (below), so that the number of their files is not forgotten
     owner=$(sed -n "s/^\([a-z][a-z]*\) $uid$/\1/p" "$top/agents" | head -n 1)

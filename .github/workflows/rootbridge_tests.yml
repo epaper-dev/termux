@@ -54,6 +54,8 @@ jobs:
         run: bash tests/test_mods.sh
       - name: rootbridge agents-install (asks first, installs the agent apps as root, battery exception; stubbed su / pm / cmd)
         run: bash tests/test_agents_install.sh
+      - name: rootbridge agents-renew (new app, new user number, cut off at every step; stubbed su / pm / cmd / chown)
+        run: bash tests/test_agent_renew.sh
       - name: install.sh and uninstall.sh with the separation in one go (question, --separation, --no-separation, checksums; stubbed rootbridge)
         run: bash tests/test_install_separation.sh
       - name: Guest move for the user separation (stub su / pm / chown)

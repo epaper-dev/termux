@@ -97,6 +97,10 @@ check "phantom-killer off: öffnet die Entwickleroptionen, schreibt keinen Merke
       "$RC $(called '^am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS') $([ -e "${CONF%/*}/phantom-killer-off" ] && echo ja || echo nein)"
 rb root-restore
 check "root-restore: Meldung"                            "1 1" "$RC $(said 'kein Root auf diesem Telefon')"
+rb agents-renew codex
+check "agents-renew: hier ist nichts getrennt"           "1 1" "$RC $(said 'gibt es nichts zu erneuern')"
+echo codex > "${CONF%/*}/separation"; rb agents-renew codex; rm -f "${CONF%/*}/separation"
+check "agents-renew, getrennt, Root ist weg: Meldung"    "1 1" "$RC $(said 'kein Root auf diesem Telefon')"
 
 # --- the microphone: Android's own question
 grant() { : > "$LOG"; printf '\n' | "${envs[@]}" "$@" bash "$ROOT/termux/bin/rootbridge" voice grant ${GRANT_ARG:-} > "$T/out" 2>&1; }
