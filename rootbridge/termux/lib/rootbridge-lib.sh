@@ -680,6 +680,7 @@ rb_focus_idle=0          # rounds in a row without a player or recorder
 RB_FOCUS_HELD="${TMPDIR:-/tmp}/rootbridge-audio-focus"
 rb_focus_miss=0          # questions in a row without an answer
 rb_focus_skip=0          # rounds left before the next question
+rb_focus_answers=no      # yes: Termux:API knows AudioFocus (it answered last time)
 rb_focus_state() {   # rb_focus_state <""|held>
     RB_SPEAK_FOCUS="$1"
     if [ "$1" = held ]; then : > "$RB_FOCUS_HELD" 2>/dev/null; else rm -f "$RB_FOCUS_HELD" 2>/dev/null; fi
@@ -695,6 +696,7 @@ rb_focus_log() {   # rb_focus_log <text>: a line in daemon.log (stderr of the da
     echo "$(date '+%F %T') Audiofokus: $1" >&2
 }
 rb_focus_missed() {
+    rb_focus_answers=no
     rb_focus_miss=$((rb_focus_miss + 1))
     rb_focus_skip=$((1 << (rb_focus_miss < 7 ? rb_focus_miss : 7)))
 }
@@ -712,7 +714,9 @@ rb_speak_focus() {
         why="Vorleser $pid"; [ -n "$pid" ] || why="Aufnahme ${REC_PIDS[*]}"
         if [ "$rb_focus_skip" -gt 0 ]; then answer=off
         else
-            answer="$(rb_audio_focus status)"
+            # not held: the request alone, it knows a call too; each question takes about half a second, and the player waits
+            if [ "$RB_SPEAK_FOCUS" != held ] && [ "$rb_focus_answers" = yes ]; then answer=none
+            else answer="$(rb_audio_focus status)"; fi
             case "$answer" in
                 none|lost) rb_focus_state held   # until a release is confirmed: Android may hold an earlier request
                            answer="$(rb_audio_focus request)" ;;
@@ -723,7 +727,7 @@ rb_speak_focus() {
                 denied) ;;                      # someone else holds it: read anyway, the next round asks again
                 *) rb_focus_missed; answer=off ;;
             esac
-            [ "$answer" = off ] || rb_focus_miss=0
+            [ "$answer" = off ] || { rb_focus_miss=0; rb_focus_answers=yes; }
         fi
         case "$answer" in
             off) rb_focus_log "für $why: Termux:API antwortet nicht auf AudioFocus (die Musik bleibt laut)" ;;

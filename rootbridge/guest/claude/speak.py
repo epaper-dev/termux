@@ -9,7 +9,8 @@ the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
   speak.py --progress PreToolUse hook: reads the newest text of Claude in this turn from transcript_path, once; before
-                      ExitPlanMode also the whole plan (tool_input.plan), also with speak-first
+                      ExitPlanMode also the whole plan (tool_input.plan), also with speak-first. Claude Code writes that
+                      text only when its hooks have ended, so this one ends at once and waits in the background
   speak.py --stop     end what is being read and what waits (rootbridge-speak --stop)
   speak.py --command  UserPromptSubmit hook: a prompt that is one of our sentences does not go to Claude: a stop
                       sentence ("Beende die Sprachausgabe", "Hör auf zu reden", "Stop reading aloud", ...; STOP_PHRASES)
@@ -159,7 +160,10 @@ CHUNK = 4096              # the audio goes to play in pieces of this size, throu
 LOOKAHEAD = 4             # sentences computed ahead of the one that is heard: a busy phone (music, a test run) can fall behind for a while
 PULSE_LATENCY_MS = 200    # what PulseAudio buffers for play: it runs out while Claude Code starts its recorder after ptt's key
 TAIL_BYTES = 512 * 1024   # the newest note stands near the end of the transcript; the hook runs before every tool call
-WAIT_SECONDS = 2          # how long --progress waits for its tool call (and the note before it) to reach the transcript
+# How long --progress waits for its tool call (and the note before it) to reach the transcript. Claude Code writes them
+# only when all PreToolUse hooks of the call have ended, and the review before a commit takes minutes.
+WAIT_SECONDS = 1800
+PLAN_WAIT_SECONDS = 3     # a plan is read in any case, and the user is waiting for it
 PIPER_PYTHON = os.environ.get("RB_SPEAK_PIPER_PYTHON", "/opt/piper/bin/python3")   # the venv of Piper: --piper-worker
 PLAY = os.environ.get("RB_SPEAK_PLAY", "play")
 LANGUAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "language")   # install-guest.sh: de or en
@@ -1288,25 +1292,41 @@ def hook():
         speak_answer(message, data.get("session_id"))   # kept also when off: "Lies mir alles vor" reads the newest one
 
 
-def transcript_tail(path, tool_use_id):
-    """The end of the transcript once it holds the tool call tool_use_id (Claude Code may run the hook before it writes
-    the call and the note before it), at most WAIT_SECONDS; then as it is. None when it cannot be read."""
-    end = time.time() + WAIT_SECONDS
+def go_on_in_background():
+    """True in a process of its own that goes on with the work, False in the hook, which ends: Claude Code waits for the
+    hook, and for the end of its output."""
+    if os.fork():
+        return False
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    return True
+
+
+def transcript_tail(path, tool_use_id, seconds):
+    """The end of the transcript up to the tool call tool_use_id (what comes after it is not the note before it), once
+    it is there. None when it does not come within the seconds, or when the transcript cannot be read."""
+    begun = time.time()
+    size = None
     while True:
         try:
             with open(path, "rb") as fh:
-                fh.seek(0, os.SEEK_END)
-                fh.seek(max(0, fh.tell() - TAIL_BYTES))
-                tail = fh.read()
+                before, size = size, fh.seek(0, os.SEEK_END)
+                if size != before:
+                    fh.seek(max(0, size - TAIL_BYTES))
+                    tail = fh.read()
+                    call = tail.find(tool_use_id.encode())
+                    if call >= 0:
+                        return tail[:call] + tail[call:].split(b"\n", 1)[0]
         except OSError as e:
             log("Zwischenstand: Sitzungsprotokoll nicht lesbar, %s" % e)
             return None
-        if not tool_use_id or tool_use_id.encode() in tail:
-            return tail
-        if time.time() >= end:
-            log("Zwischenstand: der Aufruf %s stand nach %d s noch nicht im Sitzungsprotokoll" % (tool_use_id[-6:], WAIT_SECONDS))
-            return tail
-        time.sleep(0.1)
+        waited = time.time() - begun
+        if waited >= seconds:
+            log("Zwischenstand: der Aufruf %s stand nach %d s noch nicht im Sitzungsprotokoll" % (tool_use_id[-6:], seconds))
+            return None
+        time.sleep(0.1 if waited < 10 else 1)
 
 
 def narration(block):
@@ -1357,14 +1377,18 @@ def open_progress():
 def progress():
     begun = time.time()
     data = hook_input()
-    path = data and data.get("transcript_path")
-    tool_use_id = data and data.get("tool_use_id")
-    tail = isinstance(path, str) and transcript_tail(path, tool_use_id if isinstance(tool_use_id, str) else None)
+    # a subagent has a transcript of its own, its calls never reach the one of transcript_path
+    if not data or data.get("agent_id") or not go_on_in_background():
+        return
+    path, tool_use_id = data.get("transcript_path"), data.get("tool_use_id")
+    is_plan = data.get("tool_name") == "ExitPlanMode"
+    tail = isinstance(path, str) and isinstance(tool_use_id, str) and transcript_tail(
+        path, tool_use_id, PLAN_WAIT_SECONDS if is_plan else WAIT_SECONDS)
     note = tail and newest_note(tail)
     if note:
         read_note(note, begun, data.get("session_id"))
     # a plan (ExitPlanMode) is read whole after the note, also with speak-first: the user decides on all of it
-    plan = data and data.get("tool_name") == "ExitPlanMode" and (data.get("tool_input") or {}).get("plan")
+    plan = is_plan and (data.get("tool_input") or {}).get("plan")
     if isinstance(plan, str) and not os.path.exists(OFF) and not stopped_since(begun):
         start(speakable(plan))
         if os.path.exists(OFF) or stopped_since(begun):

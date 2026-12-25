@@ -1277,13 +1277,20 @@ class TestPlayer(unittest.TestCase):
         other.kill()
         other.wait()
 
-    def transcript(self, *entries):
+    CALL = ("c1", "assistant", [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}])
+
+    def write_transcript(self, *entries, mode="a"):
         path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write('{"kaputt\n')
+        with open(path, mode) as fh:
             for uuid, kind, content in entries:
                 fh.write(json.dumps({"type": kind, "uuid": uuid, "message": {"content": content}}) + "\n")
-        return json.dumps({"transcript_path": path})
+        return json.dumps({"transcript_path": path, "tool_use_id": "toolu_1"})
+
+    def transcript(self, *entries):
+        """The input of the hook for the call after the entries, which is in the transcript already."""
+        with open(os.path.join(self.tmp.name, "session.jsonl"), "w") as fh:
+            fh.write('{"kaputt\n')
+        return self.write_transcript(*entries, self.CALL)
 
     def test_progress_reads_the_newest_note_once(self):
         data = self.transcript(("u1", "user", "Mach mal"),
@@ -1333,32 +1340,34 @@ class TestPlayer(unittest.TestCase):
         self.assertIsNone(self.out_file("piper.in"))
         self.assertIn("Zwischenstand nicht vorgelesen", self.read_log())
 
-    def test_progress_waits_for_its_tool_call(self):
-        path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write(json.dumps({"type": "user", "uuid": "u1", "message": {"content": "Mach mal"}}) + "\n")
-        proc = subprocess.Popen([sys.executable, "-I", SPEAK, "--progress"], stdin=subprocess.PIPE, env=self.env())
-        proc.stdin.write(json.dumps({"transcript_path": path, "tool_use_id": "toolu_9"}).encode())
-        proc.stdin.close()
-        time.sleep(0.5)   # Claude Code writes the note and the call after the hook started
-        with open(path, "a") as fh:
-            fh.write(json.dumps({"type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "Spät."}]}}) + "\n")
-            fh.write(json.dumps({"type": "assistant", "uuid": "a2", "message": {"content": [
-                {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {}}]}}) + "\n")
-        proc.wait(timeout=20)
+    def test_progress_ends_before_its_tool_call_is_written(self):
+        # Claude Code writes the note and the call only when the hook and its output have ended (run_speak waits for both)
+        data = self.write_transcript(("u1", "user", "Mach mal"))
+        self.assertEqual(self.run_speak(["--progress"], data).returncode, 0)
+        time.sleep(0.5)
+        self.assertIsNone(self.out_file("piper.in"))
+        self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Spät."}]), self.CALL)
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Spät."))
 
+    def test_progress_reads_nothing_that_comes_after_its_call(self):
+        self.transcript(("a1", "assistant", [{"type": "text", "text": "Vorher."}]))
+        data = self.write_transcript(("t1", "user", [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+                                     ("a2", "assistant", [{"type": "text", "text": "Die Antwort."}]))   # the Stop hook reads it
+        self.run_speak(["--progress"], data)
+        self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Vorher."))
+
+    def test_progress_in_a_subagent_reads_nothing(self):
+        data = json.loads(self.transcript(("a1", "assistant", [{"type": "text", "text": "Schon gelesen."}])))
+        self.run_speak(["--progress"], json.dumps(dict(data, agent_id="agent-1")))
+        time.sleep(0.5)
+        self.assertIsNone(self.out_file("piper.in"))
+
     def test_a_stop_while_progress_waits_cancels_it(self):
-        path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write(json.dumps({"type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "Zu spät."}]}}) + "\n")
-        proc = subprocess.Popen([sys.executable, "-I", SPEAK, "--progress"], stdin=subprocess.PIPE, env=self.env())
-        proc.stdin.write(json.dumps({"transcript_path": path, "tool_use_id": "toolu_kommt_nie"}).encode())
-        proc.stdin.close()
-        time.sleep(0.5)
-        self.run_speak(["--stop"])   # push to talk or the widget "Stopp" while the hook waits
-        proc.wait(timeout=20)
-        time.sleep(0.5)
+        data = self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Zu spät."}]))
+        self.run_speak(["--progress"], data)
+        self.run_speak(["--stop"])   # push to talk or the widget "Stopp" while it waits
+        self.write_transcript(self.CALL)
+        self.assertTrue(self.wait_for(lambda: self.logged("nicht gelesen, gestoppt")))
         self.assertIsNone(self.out_file("piper.in"))
         with open(os.path.join(self.bridge, "speak-progress")) as fh:
             self.assertEqual(fh.read(), "a1\n")
@@ -1412,6 +1421,8 @@ class TestPlayer(unittest.TestCase):
         piper = self.piper_stub("piper-all", 'printf "%s\\n" "$line" >> "$OUT/piper.all"')
         self.run_speak(["--progress"], self.transcript(("a1", "assistant", [{"type": "text", "text": "Erst."}])),
                        RB_SPEAK_PIPER_PYTHON=piper, **env)
+        queue = os.path.join(self.bridge, "speak-queue")
+        self.assertTrue(self.wait_for(lambda: os.path.isdir(queue) and os.listdir(queue)))   # it works in the background
         self.run_speak(["--hook"], json.dumps({"last_assistant_message": "Dann."}), RB_SPEAK_PIPER_PYTHON=piper, **env)
         time.sleep(0.5)
         self.assertIsNone(self.out_file("piper.all"))
@@ -1473,6 +1484,12 @@ class TestPlayer(unittest.TestCase):
                         self.out_file("piper.all"))
         self.assertEqual(self.out_file("piper.all"), "Der Plan steht.\nPlan\nErst dies.\nDann das.\nZuletzt prüfen.\n")
 
+    def test_a_plan_does_not_wait_long_for_its_call(self):
+        data = json.loads(self.write_transcript(("u1", "user", "Plane das")))
+        data.update(tool_name="ExitPlanMode", tool_input={"plan": "Erst dies."})
+        self.run_speak(["--progress"], json.dumps(data))
+        self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Erst dies."))
+
     def test_another_tool_reads_no_plan(self):
         data = json.loads(self.transcript(("u1", "user", "Frage")))
         data.update(tool_name="Bash", tool_input={"plan": "Kein Plan."})
@@ -1485,7 +1502,7 @@ class TestPlayer(unittest.TestCase):
                                ("u1", "user", "Neue Frage"),
                                ("a2", "assistant", [{"type": "tool_use", "name": "Bash", "input": {}}]))
         self.run_speak(["--progress"], data)
-        self.run_speak(["--progress"], json.dumps({"transcript_path": "/gibt/es/nicht"}))
+        self.run_speak(["--progress"], json.dumps({"transcript_path": "/gibt/es/nicht", "tool_use_id": "toolu_1"}))
         self.run_speak(["--progress"], "kein json")
         time.sleep(0.5)
         self.assertIsNone(self.out_file("piper.in"))

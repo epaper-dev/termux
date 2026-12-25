@@ -554,6 +554,15 @@ check "Fokus: zwischen zwei Texten bleibt er gehalten, danach frei" "held;held;h
     for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
     rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
 rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
+# the next text after a release: Termux:API is known to answer, so the request goes out without a status before it
+player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"
+# shellcheck disable=SC2034  # RB_ASK_CMD is read by rb_audio_focus in $LIB
+check "Fokus: beim nächsten Text gleich request" "leer;AudioFocus --es action request;held" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
+    rb_speak_focus; rm "$BRIDGE_DIR/speak-ready"; rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"
+    echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; : > "$T/af.log"; rb_speak_focus; printf '%s;%s' "$(paste -sd'|' "$T/af.log")" "$RB_SPEAK_FOCUS" ) )"
+kill "$PLAYER" 2>/dev/null
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
 # without RB_FOCUS_HOLD the hold is FOCUS_HOLD seconds (2 by default): four rounds of 0.5 s
 focus_value() { ( unset RB_FOCUS_HOLD; [ -z "$1" ] || printf 'FOCUS_HOLD=%s\n' "$1" > "$T/focus.cfg"; export ROOTBRIDGE_CONFIG="$T/focus.cfg"
     . "$LIB"; rb_load_config 2>/dev/null; echo "$FOCUS_HOLD" ); }
