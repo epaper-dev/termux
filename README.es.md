@@ -57,6 +57,7 @@ tema que sigue al móvil.
 | 🔤 **Fuente integrada** | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) NL Bold en lugar de la fina fuente monoespaciada del sistema. |
 | 📣 **DECSET 2031** | Los programas se enteran de los cambios entre claro y oscuro (`CSI ? 997 ; 1\|2 n`, consulta `CSI ? 996 n`). tmux 3.6+ y Claude Code los siguen en directo. |
 | 🪟 **Termux:Float** | Los mismos esquemas de color, la misma fuente y el mismo cambio entre claro y oscuro. |
+| 📦 **`termux-open app.apk`** | Entrega el APK al instalador de paquetes de Android, que pregunta antes de instalar. En el upstream hace falta `allow-external-apps`; aquí puede quedarse desactivado. |
 | 🔑 **Una sola clave** | Los siete APK llevan el mismo certificado (`sharedUserId` `com.termux`). |
 | 🤖 **Claude Code** | `rootbridge/`: instalador, puente root con confirmación, widgets y el tema **Auto epaper**, que cambia en directo con el móvil. |
 

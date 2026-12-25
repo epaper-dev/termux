@@ -56,6 +56,7 @@ das dem Telefon folgt.
 | 🔤 **Eingebaute Schrift** | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) NL Bold statt der dünnen Monospace-Systemschrift. |
 | 📣 **DECSET 2031** | Programme erfahren von Hell/Dunkel-Wechseln (`CSI ? 997 ; 1\|2 n`, Abfrage mit `CSI ? 996 n`). tmux ab 3.6 und Claude Code folgen live. |
 | 🪟 **Termux:Float** | Dieselben Farbschemata, dieselbe Schrift und derselbe Hell/Dunkel-Wechsel. |
+| 📦 **`termux-open app.apk`** | Übergibt die APK an den Paket-Installer von Android, der vor der Installation nachfragt. Im Upstream ist dafür `allow-external-apps` nötig, hier kann es aus bleiben. |
 | 🔑 **Ein Schlüssel** | Alle sieben APKs tragen dasselbe Zertifikat (`sharedUserId` `com.termux`). |
 | 🤖 **Claude Code** | `rootbridge/`: Installer, Root-Bridge mit Bestätigung, Widgets und das Theme **Auto epaper**, das live mit dem Telefon wechselt. |
 
