@@ -55,6 +55,7 @@ actions confirmed inside Claude Code, logins that work, widgets) and gives it a 
 | 🔤 **Built-in font** | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) NL Bold instead of the thin system monospace font. |
 | 📣 **DECSET 2031** | Programs learn about light/dark changes (`CSI ? 997 ; 1\|2 n`, query `CSI ? 996 n`). tmux 3.6+ and Claude Code follow live. |
 | 🪟 **Termux:Float** | Same colour schemes, font and light/dark switching. |
+| 📦 **`termux-open app.apk`** | Hands the APK to the package installer of Android, which asks before it installs. Upstream needs `allow-external-apps` for this; here it can stay off. |
 | 🔑 **One key** | All seven APKs carry the same certificate (`sharedUserId` `com.termux`). |
 | 🤖 **Claude Code** | `rootbridge/`: installer, root bridge with confirmation, widgets, and the theme **Auto epaper** that switches live with the phone. |
 

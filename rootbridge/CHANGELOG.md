@@ -57,6 +57,8 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
+  Termux hands the APK to the package installer itself, so `allow-external-apps` can stay off. A message names the result.
 * **Messages from your other sessions, if you want them** (`--cross-session`, off by default, asked once with Claude
   Code, stored as `CROSS_SESSION`): the guest's `~/.claude/settings.json` gets `crossSessionInbound: "accept"` and
   `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the
