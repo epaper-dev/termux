@@ -157,7 +157,7 @@ Installation liest sie zuerst ein, damit alles zurückkommt, was sie nennt) (`se
 `rootbridge restore` prüft die Prüfsummen und das Siegel mit deinem Passwort (andere Apps können in den Telefonspeicher
 schreiben; ein fehlendes, leeres oder unlesbares Siegel wird abgewiesen, eine ältere Sicherung ohne Siegel nur mit
 `--legacy` und einem getippten „ja“; `exclude`-Zeilen gelten auch beim Zurückspielen), zeigt, was wohin kommt, fragt nach und spielt dann
-zurück, nie durch einen Link hindurch; aus dem Ordner wird nichts ausgeführt. Laufen die Agenten getrennt, gibt jeder seine eigenen Dateien unter seiner eigenen Benutzernummer heraus und bekommt sie so zurück (zum Wiederherstellen müssen alle Sitzungen geschlossen sein); eine Sicherung passt in beide Richtungen, mit und ohne Trennung. Bei einer neuen Installation mit Sicherung fragt der Installer mit den anderen Fragen, ob er sie am Ende
+zurück, nie durch einen Link hindurch; aus dem Ordner wird nichts ausgeführt. Laufen die Agenten getrennt, gibt jeder seine eigenen Dateien unter seiner eigenen Benutzernummer heraus und bekommt sie so zurück; was nur deine eigene Liste nennt und kein Agent hat (etwa ein Signaturschlüssel in `/root`), kommt aus dem alten Gast und geht dorthin zurück (zum Wiederherstellen müssen alle Sitzungen geschlossen sein); eine Sicherung passt in beide Richtungen, mit und ohne Trennung. Bei einer neuen Installation mit Sicherung fragt der Installer mit den anderen Fragen, ob er sie am Ende
 wiederherstellen soll.
 
 **Gespräche und Arbeitsordner** sind nur auf Wunsch dabei, weil sie groß sind: `rootbridge backup --chats` sichert die Gespräche von

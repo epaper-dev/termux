@@ -5,6 +5,7 @@ A fake Termux home and guest root in a temp dir; BKPW is the password, RB_GUEST_
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1257,8 +1258,116 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         agents = self.empty_agents()
         r = self.separated(["restore", self.out, "--yes"], agents=agents)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.text(agents, "claude/root/keys/a"), "k1")
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/keys")))   # it stays in the old guest, as in a separation
         self.assertEqual(self.text(agents, "codex/root/.codex/auth.json"), "secret")
+
+    def test_a_replaced_key_of_the_old_guest_is_kept(self):
+        self.separated_backup()
+        self.write(self.guest, "root/keys/a", "newer key")
+        self.write(self.guest, "root/keys/b", "b")
+        self.separated_backup()
+        self.write(self.guest, "root/keys/a", "newest key")
+        os.unlink(os.path.join(self.guest, "root/keys/b"))
+        os.symlink(os.path.join(self.home, "real-ssh-keys"), os.path.join(self.guest, "root/keys/b"))   # out of the guest
+        r = self.separated(["restore", self.out, "--yes"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.text(self.guest, "root/keys/a"), self.text(self.guest, "root/keys/b")), ("newer key", "b"))
+        self.assertEqual(self.text(self.home, "real-ssh-keys"), "ssh-ed25519 AAAA")
+        kept = os.path.join(self.guest, "root/.rootbridge-vor-wiederherstellung")
+        self.assertEqual(self.text(kept, os.listdir(kept)[0], "root/keys/a"), "newest key")
+        self.assertEqual(os.listdir(os.path.join(kept, os.listdir(kept)[0], "root/keys")), ["a"])   # nothing through a link
+        self.assertIn(kept, r.stdout)
+
+    def test_a_profile_goes_to_claude(self):
+        self.write(self.guest, "root/.profile", "mine")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("secret guest root/.profile\n")
+        self.backup()
+        agents = self.empty_agents()
+        self.assertEqual(self.separated(["restore", self.out, "--yes"], agents=agents).returncode, 0)
+        self.assertEqual(self.text(agents, "claude/root/.profile"), "mine")
+
+    def test_what_no_agent_has_comes_from_the_old_guest_and_goes_back_there(self):
+        self.write(self.guest, "root/.android/adbkey", "adb")
+        self.write(self.guest, ".l2s/.l2s.b0001.0002", "k3")   # a hard link under proot
+        os.symlink(os.path.join(self.guest, ".l2s/.l2s.b0001.0002"), os.path.join(self.guest, "root/keys/b"))
+        os.symlink("/etc/passwd", os.path.join(self.guest, "root/keys/link"))
+        self.write(self.guest, "root/tool/old", "of the old guest")
+        self.write(self.agents, "claude/root/tool/new", "of claude")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("secret guest root/tool\n")
+        r = self.separated_backup()
+        self.assertIn("aus dem alten Gast, weil sie in keinem Home der Agenten liegen: 4 Dateien", r.stdout)
+        for name in ("root/keys", "root/.android", "root/.bashrc"):
+            self.assertNotIn("fehlt, übersprungen: %s\n" % name, r.stdout)
+        home, guest = self.fresh()
+        os.makedirs(os.path.join(guest, "root"), exist_ok=True)
+        agents = self.empty_agents()
+        r = self.separated(["restore", self.out, "--yes"], home=home, guest=guest, agents=agents)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([self.text(guest, "root", n) for n in ("keys/a", "keys/b", ".android/adbkey", "tool/old")], ["k1", "k3", "adb", "of the old guest"])
+        self.assertEqual(os.listdir(os.path.join(guest, "root/tool")), ["old"])
+        for name, place in (("keys/a", guest), ("tool/old", guest), ("tool/new", "(Agenten)"), (".claude/settings.json", "(Agenten)")):   # the preview
+            self.assertIn("root/%s -> %s\n" % (name, os.path.join(place, "root", name)), r.stdout)
+        self.assertEqual(sorted(os.listdir(os.path.join(guest, "root/keys"))), ["a", "b"])   # not what is excluded, no link
+        self.assertEqual(self.text(agents, "claude/root/tool/new"), "of claude")
+        for name in ("keys", ".android", "tool/old"):
+            self.assertFalse(os.path.exists(os.path.join(agents, "claude/root", name)), name)
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.claude/settings.json")))   # what is an agent's goes to the agent only
+        home, guest = os.path.join(self.d, "home3"), os.path.join(self.d, "guest3")   # and to a phone without separation
+        self.make_home("home3")
+        os.makedirs(os.path.join(guest, "root"))
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual((self.text(guest, "root/keys/a"), self.text(guest, "root/tool/new")), ("k1", "of claude"))
+
+    def test_the_old_guest_never_gets_into_the_plain_archive(self):
+        self.write(self.guest, ".l2s/.l2s.b0001.0002", "a secret behind a hard link")
+        os.makedirs(os.path.join(self.guest, "root/.plain"))
+        os.symlink(os.path.join(self.guest, ".l2s/.l2s.b0001.0002"), os.path.join(self.guest, "root/.plain/b"))
+        self.write(self.guest, "root/.plain/a [1]*", "a key")
+        self.write(self.agents, "claude/root/.plain/c", "a setting of claude")
+        self.write(self.agents, "claude/root/.plain/deep/x/1", "of claude")
+        self.write(self.guest, "root/.plain/deep/x/2", "of the old guest")
+        with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
+            fh.write("settings guest root/.p*\n")
+        self.separated_backup()
+        with tarfile.open(os.path.join(self.out, "a.tgz")) as tar:
+            self.assertEqual([n for n in tar.getnames() if re.match("g/root/.plain/.*[c1]$", n)], ["g/root/.plain/c", "g/root/.plain/deep/x/1"])
+            self.assertFalse({"g/root/.plain/a [1]*", "g/root/.plain/b", "g/root/.plain/deep/x/2"} & set(tar.getnames()))
+        shown = self.separated(["restore", self.out], stdin="\n\nn\n").stdout   # both destinations of what has one number
+        self.assertRegex(shown, r"(?s) (\d+)  root/.plain/deep -> \(Agenten\)/root/.plain/deep\n.* \1  root/.plain/deep -> %s\n"
+                         % re.escape(os.path.join(self.guest, "root/.plain/deep")))
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertEqual([self.text(guest, "root/.plain", n) for n in ("a [1]*", "b", "c")],
+                         ["a key", "a secret behind a hard link", "a setting of claude"])
+
+    def test_where_an_earlier_backup_came_from(self):
+        code = ("import importlib.util, io, sys, tarfile; sys.dont_write_bytecode = True\n"
+                "spec = importlib.util.spec_from_file_location('b', sys.argv[1]); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)\n"
+                "for name in ('g/root/.bashrc', 'g/root/.bashrc-claude'):\n"
+                "    out = io.BytesIO()\n"
+                "    with tarfile.open(fileobj=out, mode='w:gz') as tar: tar.addfile(tarfile.TarInfo(name))\n"
+                "    print(b.old_guest_of(out.getvalue()))\n")
+        r = subprocess.run([sys.executable, "-I", "-c", code, TOOL], env=dict(os.environ, HOME=self.home), capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), ["None", "[]"], r.stderr)   # without separation; with it all of it is of the agents
+
+    def test_an_old_login_of_the_old_guest_stays_out(self):
+        self.write(self.guest, "root/.config/gh/hosts.yml", "old login")   # no agent has it any more
+        r = self.separated_backup()
+        self.assertIn("fehlt, übersprungen: root/.ssh-codex", r.stdout)
+        home, guest = self.fresh()
+        self.assertEqual(self.run_tool(["restore", self.out, "--yes"], home, guest).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(guest, "root/.config/gh/hosts.yml")))
+
+    def test_every_path_of_the_list_is_in_a_home_or_known_to_stay_out(self):
+        code = ("import importlib.util, sys; sys.dont_write_bytecode = True\n"
+                "spec = importlib.util.spec_from_file_location('b', sys.argv[1]); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)\n"
+                "for line in open(b.BASE_LIST):\n"
+                "    words = line.split('#')[0].split()\n"
+                "    if len(words) == 3 and words[1] == 'guest' and words[2].startswith('root/') and not b.in_a_home(words[2][5:]): print(words[2])\n")
+        r = subprocess.run([sys.executable, "-I", "-c", code, TOOL], env=dict(os.environ, HOME=self.home), capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), ["root/.android"], r.stderr)
 
     def test_the_work_folder_of_the_separation_stays(self):
         config = ".config/termux-rootbridge/config"

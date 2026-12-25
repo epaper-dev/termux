@@ -151,7 +151,7 @@ sello hecho con tu contraseña); la copia anterior queda en `previous/`. Qué se
 instalación nueva la lee primero, así vuelve todo lo que nombra)
 (`settings|secret termux|guest RUTA`, `exclude termux|guest RUTA`). `rootbridge restore` comprueba las sumas y el sello
 con tu contraseña (otras apps pueden escribir en el almacenamiento compartido; una copia sin sello solo tras escribir
-"ja"; un sello ausente, vacío o ilegible se rechaza; una copia antigua sin sello solo con `--legacy`), muestra qué va dónde, pregunta y luego copia, nunca a través de un enlace; no se ejecuta nada de la carpeta. Con los agentes separados, cada uno entrega y recibe sus propios archivos con su propio número de usuario (para restaurar, todas las sesiones deben estar cerradas), y una copia sirve en ambos sentidos, con y sin separación. En una instalación nueva con copia, el instalador pregunta junto
+"ja"; un sello ausente, vacío o ilegible se rechaza; una copia antigua sin sello solo con `--legacy`), muestra qué va dónde, pregunta y luego copia, nunca a través de un enlace; no se ejecuta nada de la carpeta. Con los agentes separados, cada uno entrega y recibe sus propios archivos con su propio número de usuario; lo que solo nombra tu propia lista y ningún agente tiene (por ejemplo una clave de firma en `/root`) sale del invitado antiguo y vuelve allí (para restaurar, todas las sesiones deben estar cerradas), y una copia sirve en ambos sentidos, con y sin separación. En una instalación nueva con copia, el instalador pregunta junto
 con las demás preguntas si debe restaurarla al final.
 
 **Las conversaciones y las carpetas de trabajo** solo se incluyen si lo pides, porque son grandes: `rootbridge backup --chats` guarda las
