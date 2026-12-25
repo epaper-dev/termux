@@ -937,7 +937,7 @@ if [ "$HAVE_ROOT" = no ]; then
     USE_SEPARATION=no   # also one that a restored config asks for; the stored choice stays
 elif [ "$DO_GUEST" = 1 ]; then
     ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no \
-        "Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (nur das Recht Internet), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+        "Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
 fi
 SEP_RC=0     # 1 when the separation was asked for (or its way back) and did not get done: the installer does the rest and ends with it
 # the way back is stored only when it has been made (below): a refusal (a session runs) leaves the choice as it was
@@ -954,6 +954,7 @@ inst "$REPO/termux/lib/rootbridge-backup.py" "$PREFIX/lib/termux-rootbridge/root
 put_data "$REPO/termux/lib/rootbridge_stream.py" "$PREFIX/lib/termux-rootbridge/rootbridge_stream.py" 644 \
     || [ $? = 1 ] || die "rootbridge_stream.py ließ sich nicht schreiben"
 inst "$REPO/termux/lib/rootbridge-rootbackup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.py" python3
+inst "$REPO/termux/lib/rootbridge-apkcert.py" "$PREFIX/lib/termux-rootbridge/rootbridge-apkcert.py" python3
 # without it every root command that changes files is refused (1: already there, unchanged)
 put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-rootbackup.sh ließ sich nicht schreiben"

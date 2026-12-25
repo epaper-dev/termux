@@ -3,7 +3,8 @@
 #
 # A process on Android gets network only if its user number belongs to an installed app that holds the INTERNET
 # permission: a bare number, even with the group inet, gets "Connection refused". So Claude Code, Codex and OpenCode
-# each get an app that only holds that permission (no code, no screen), and the agent runs under the number of its app.
+# each get an app without code and screen, and the agent runs under the number of its app. The app also holds the
+# permission for the shared storage, the one of Claude the microphone (AndroidManifest.xml.in).
 #
 # Needs the Android SDK (ANDROID_HOME: build-tools with aapt2, zipalign and apksigner, one platform with android.jar)
 # and keytool; all of it is on the GitHub runners.
@@ -44,15 +45,20 @@ export KS_PASS KEY_PASS
 
 for name in claude codex opencode; do
     apk="$out/rootbridge-agent-$name.apk"
-    sed "s/@NAME@/$name/g" "$here/AndroidManifest.xml.in" > "$work/AndroidManifest.xml"
+    permissions="INTERNET READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE"
+    drop='/RECORD_AUDIO/d'
+    if [ "$name" = claude ]; then permissions="INTERNET READ_EXTERNAL_STORAGE RECORD_AUDIO WRITE_EXTERNAL_STORAGE" drop=; fi
+    sed -e "s/@NAME@/$name/g" -e "$drop" "$here/AndroidManifest.xml.in" > "$work/AndroidManifest.xml"
     "$tools/aapt2" link --manifest "$work/AndroidManifest.xml" -I "$platform" \
-        --min-sdk-version 26 --target-sdk-version 34 -o "$work/$name.apk"
+        --min-sdk-version 26 --target-sdk-version 28 -o "$work/$name.apk"
     "$tools/zipalign" -f 4 "$work/$name.apk" "$work/$name-aligned.apk"
     "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$ks_alias" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
         --out "$apk" "$work/$name-aligned.apk"
     "$tools/apksigner" verify "$apk"
-    "$tools/aapt2" dump permissions "$apk" | grep -q 'android.permission.INTERNET' \
-        || { echo "$apk: INTERNET permission missing" >&2; exit 1; }
+    # exactly these permissions, none more
+    found=$("$tools/aapt2" dump permissions "$apk" | sed -n "s/^uses-permission: name='android\.permission\.\(.*\)'.*/\1/p" | sort | paste -sd' ')
+    [ "$found" = "$permissions" ] && [ "$("$tools/aapt2" dump permissions "$apk" | grep -c permission)" -eq "$(wc -w <<< "$permissions")" ] \
+        || { echo "$apk: unexpected permissions: $found" >&2; exit 1; }
     echo "$apk: $("$tools/aapt2" dump packagename "$apk")"
 done
 ( cd "$out" && sha256sum rootbridge-agent-*.apk | sed 's/^/APK SHA-256: /' )

@@ -113,6 +113,13 @@ for a in $STUB_APPS; do
 done
 exit 0
 STUB
+# dumpsys: the app that STUB_STORAGE names holds the permission for the shared storage
+cat > "$T/stubs/dumpsys" <<'STUB'
+#!/bin/bash
+case " ${STUB_STORAGE:-} " in *" ${2##*.} "*) g=true ;; *) g=false ;; esac
+echo "        android.permission.READ_EXTERNAL_STORAGE: granted=true, flags=[ USER_SET ]"
+echo "        android.permission.WRITE_EXTERNAL_STORAGE: granted=$g, flags=[ USER_SET ]"
+STUB
 # tmux: a session exists once new-session made it, unless STUB_TMUX_DIES says it ends at once
 cat > "$T/stubs/tmux" <<'STUB'
 #!/bin/bash
@@ -183,7 +190,7 @@ check "Start: der Austausch-Ordner liegt, wo der Gast die Brücke sucht" 1 "$(ha
 check "Start: der Zustand der Gast-Skripte liegt im Ordner des Agenten" 1 "$(has "$call" " -b $DEST/state/claude:/var/lib/termux-rootbridge ")"
 check "Zustand: dem Agenten übereignet, nur er kommt hinein" "1 700" "$(grep -c "^chown 10209:10209 $DEST/state/claude" "$STUB_LOG") $(stat -c %a "$DEST/state/claude")"
 check "Start: kein Cookie, kein PulseAudio im Gast (der Ton geht über rootbridge-speak-play)" 0 "$(has "$call" 'pulse')"
-check "Start: kein /sdcard (die Nummer der App hat kein Recht darauf)" 0 "$(has "$call" 'sdcard')"
+check "Start: kein /sdcard (die App hat kein Recht darauf)" 0 "$(has "$call" 'sdcard')"
 check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp RB_SPEAK_VOICE_SAMPLE=/usr/local/share/rootbridge-voice/voice.wav RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
 check "Start: kein Zugriff auf die Dateien von Termux (nur die gebundenen Ordner)" 0 "$(has "$call" " -b $T/home ")"
 check "Home: beim ersten Start aus der Vorlage gefüllt" login-of-claude "$(cat "$DEST/home/claude/.claude/credentials")"
@@ -230,6 +237,14 @@ printf 'changed' > "$DEST/home/claude/.claude/credentials"
 run agent-run claude /usr/local/bin/rootbridge-claude
 check "Zweiter Start: Erfolg" 0 "$RC"
 check "Zweiter Start: das Home bleibt, wie der Agent es hat" changed "$(cat "$DEST/home/claude/.claude/credentials")"
+export STUB_STORAGE="claude"
+run agent-run claude /usr/local/bin/rootbridge-claude
+call="$(agent_call)"
+check "Die App hat das Recht auf den Speicher: /sdcard ist da, mit der Gruppe 9997" "0 1 1" \
+    "$RC $(has "$call" 'su-agent -g 10209 -G 3003 -G 5700 -G 9997 10209 -c ') $(has "$call" ' -b /storage/emulated/0:/sdcard -b /storage/emulated/0 ')"
+run agent-run codex /bin/true
+check "Die App von Codex hat es nicht: kein /sdcard, keine Gruppe 9997" "0 0 0" "$RC $(has "$(agent_call)" sdcard) $(has "$(agent_call)" 9997)"
+unset STUB_STORAGE
 
 # --- an old work folder that a move of an earlier version left open to the group: the next start closes it (codex starts here)
 mkdir -p "$DEST/work/open"; printf 'x' > "$DEST/work/open/f"; chmod 2770 "$DEST/work/open"; chmod 660 "$DEST/work/open/f"

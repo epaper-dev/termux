@@ -353,6 +353,12 @@ fi
 case " $audio_out " in *" voice "*) ;; *) rm -f "$top/audio/voice-$name.wav" ;; esac
 case " $audio_out " in *" mic "*) ;; *) rm -f "$top/audio/cookie-$name" ;; esac
 
+# the shared storage: Android opens it to the number of an app that holds the permission. It can be taken away in the settings of
+# Android; an app of an earlier version does not ask for it. Without it the session starts without the folder.
+storage=0
+if dumpsys package "$apps.$name" </dev/null 2>/dev/null | grep -q 'android\.permission\.WRITE_EXTERNAL_STORAGE: granted=true'; then storage=1; fi
+
+echo "storage=$storage"
 echo "reviewers=$reviewers"
 echo "audio=${audio_out# }"
 echo "uid=$uid"

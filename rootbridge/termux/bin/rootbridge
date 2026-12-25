@@ -154,8 +154,8 @@ agent_for() {
 # this process). Root gets everything ready first (the home, the exchange folder: rootbridge-agent-start.sh), then su starts
 # proot under that number and the group of the shared folder (3003: the internet). The guest sees the home of the agent as /root,
 # its own work folder as /root/work, the folder all agents share as /root/share and its exchange folder where the bridge
-# directory lies in Termux. The shared storage
-# (/sdcard) is not bound in: the user numbers of the apps have no permission for it. Sound: for claude and codex
+# directory lies in Termux. The shared storage (/sdcard) is bound in when the app of the agent holds the permission for it; the
+# number needs the group 9997 (everybody) to get there. Sound: for claude and codex
 # a copy of the recorded voice that root makes at each start (rootbridge-agent-start.sh) and binds in, and rootbridge-speak-play,
 # which sends the sound to the playback-only inputs of PulseAudio (no cookie goes into the guest); the switches of reading aloud are
 # put into each exchange folder (rb_exchange_each).
@@ -181,6 +181,7 @@ agent_prepare() {
     exec 8>&-
     RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
     [ -n "$RB_UID" ] || die "Die Benutzernummer von $agent ließ sich nicht lesen: $out"
+    RB_STORAGE="$(printf '%s\n' "$out" | sed -n 's/^storage=//p' | tail -n 1)"
     RB_REVIEWERS="$(printf '%s\n' "$out" | sed -n 's/^reviewers=//p' | tail -n 1)"
     RB_AUDIO="$(printf '%s\n' "$out" | sed -n 's/^audio=//p' | tail -n 1)"
     # the program plays only while the inputs of PulseAudio (default.pa) are held by PulseAudio itself: another app that had taken
@@ -219,6 +220,7 @@ speak_seed() {
 
 agent_run() {
     local agent="$1" top="$RB_SEPARATION_DIR" term="${TERM:-}" cmd arg
+    local -a groups=(-G 3003 -G "$RB_AGENT_GROUP")
     shift
     agent_prepare "$agent"
     [[ "$term" =~ ^[A-Za-z0-9._-]+$ ]] || term=xterm-256color
@@ -229,6 +231,10 @@ agent_run() {
     # /proc comes before the bindings of /proc/self/fd: the other way round proot shows /proc/self as a folder with only fd in it,
     # and Claude Code and Codex find neither their folder nor their program (/proc/self/cwd, /proc/self/exe)
     cmd="$cmd -r $top/guest -b /dev -b /proc -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge -b $top/tmp/$agent/guest:/tmp"
+    if [ "$RB_STORAGE" = 1 ]; then
+        groups+=(-G 9997)
+        cmd="$cmd -b /storage/emulated/0:/sdcard -b /storage/emulated/0"
+    fi
     # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
     # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
@@ -251,7 +257,7 @@ agent_run() {
     cd / || die "In den Ordner / ließ sich nicht wechseln"
     # the su of Magisk (27.0) loses the output of a pipe when the errors go to a terminal (rootbridge backup): then they take a pipe too
     if [ ! -t 1 ] && [ -t 2 ]; then exec 2> >(cat >&2); fi
-    exec "$RB_SU" -g "$RB_UID" -G 3003 -G "$RB_AGENT_GROUP" "$RB_UID" -c "$cmd"
+    exec "$RB_SU" -g "$RB_UID" "${groups[@]}" "$RB_UID" -c "$cmd"
 }
 
 # guest_login <agent> <command...>: <command> in the guest on this terminal (as <agent> when the agents are separated)
@@ -1043,12 +1049,15 @@ cmd_root_restore() {
 }
 
 # agents-install DIR: installs the rootbridge-agent-<name>.apk files of DIR as Android root. On Android only an installed app
-# gives a user number network, so each agent gets an app that holds nothing but the INTERNET permission (rootbridge/agents-apk).
+# gives a user number network, so each agent gets an app without code (rootbridge/agents-apk). It holds the permissions for the network
+# and the shared storage, the one of Claude also the microphone (declared, not granted: nothing uses it yet). Only apps with the
+# certificate of the release set are installed (RB_AGENT_CERT). The same key signs the apps of Termux: --pkg makes Android refuse a file
+# that holds another app than its name says (since Android 9; an older one knows no --pkg and installs nothing).
 # An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
 # An app that is installed already is left as it is (an update with another signing key would fail anyway). --yes: no question
 # (the installer asked before, naming this); the checksums are shown and checked all the same.
 cmd_agents_install() {
-    local yes=0 dir apk name pkg out answer script
+    local yes=0 dir apk name pkg out answer script cert
     local -a apks=() su_args
     local -A sums=()
     [ "${1:-}" != --yes ] || { yes=1; shift; }
@@ -1062,9 +1071,11 @@ mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordne
 trap '"'"'rm -rf "$d"'"'"' EXIT
 cp "@APK@" "$d/app.apk" || { echo "Kopieren fehlgeschlagen"; exit 1; }
 echo "@SHA@  $d/app.apk" | sha256sum -c - >/dev/null 2>&1 || { echo "Die Datei hat sich seit der Rückfrage geändert"; exit 1; }
-out=$(cat "$d/app.apk" | pm install -r -S "$(stat -c %s "$d/app.apk")" 2>&1)
+out=$(cat "$d/app.apk" | pm install -r --pkg @PKG@ -S "$(stat -c %s "$d/app.apk")" 2>&1)
 case $out in *Success*) ;; *) echo "$out"; exit 1 ;; esac
 cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
+pm grant @PKG@ android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1 \
+    && pm grant @PKG@ android.permission.WRITE_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1 && echo "Speicher erlaubt"
 uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
 case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
     [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
@@ -1076,15 +1087,17 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
         # both end up in a script for su: only plain characters
         [[ "$name" =~ ^[a-z]+$ && "$apk" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "unerwarteter Name: $apk"
         apks+=("$apk")
-        sums[$apk]="$(sha256sum "$apk" | cut -d' ' -f1)"
+        # the sum and the certificate come from one reading of the file; root compares the sum once more
+        out="$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$apk" 2>&1)" || die "Die Signatur ließ sich nicht lesen: $out"
+        read -r "sums[$apk]" cert <<< "$out"
+        [ "$cert" = "$RB_AGENT_CERT" ] || die "${apk##*/} ist nicht mit dem Schlüssel der Rootbridge signiert (Zertifikat $cert): nichts installiert"
     done
     [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
-    echo "Diese Apps werden als Android-Root installiert. Nur ein Vergleich mit dem CI-Lauf sagt, dass es die Apps sind, die nichts als das"
-    echo "Recht INTERNET haben: die Prüfsummen stehen im Protokoll und in der Zusammenfassung des Workflows rootbridge_agents_apk (Artefakt"
-    echo "rootbridge-agent-apps; die Dateien in agents-apk/prebuilt sind aus dem Lauf 50403146725). Eine Liste im selben Repo beweist nichts:"
+    echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert und haben keinen Code. Sie geben den"
+    echo "Agenten Netz und den gemeinsamen Speicher (/sdcard); die App von Claude darf außerdem nach dem Mikrofon fragen. Prüfsummen:"
     for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
     case "$dir" in
-        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Vergleiche die Prüfsummen mit dem CI-Lauf und nimm besser einen Ordner in Termux." ;;
+        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Nimm besser einen Ordner in Termux." ;;
     esac
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt installieren? [j/N] " answer
@@ -1108,6 +1121,8 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
             else
                 echo "$name: installiert, $(sed -n 's/.*uid:\([0-9]*\).*/Benutzernummer \1/p' <<< "$out" | head -n 1)"
             fi
+            [[ "$out" == "bereits installiert"* ]] || grep -q '^Speicher erlaubt$' <<< "$out" \
+                || echo "  ACHTUNG: der Zugriff auf den gemeinsamen Speicher ließ sich nicht erlauben (Android-Einstellungen, App Rootbridge $name)"
             grep -q '^Added:' <<< "$out" || echo "  ACHTUNG: die Akku-Ausnahme ist nicht bestätigt, ohne sie bleibt das Netz der App gesperrt"
             # the note that apps are there: the uninstaller asks about them only then (Termux cannot list the apps)
             mkdir -p "${RB_AGENT_APPS_NOTE%/*}" && { grep -qxF "$name" "$RB_AGENT_APPS_NOTE" 2>/dev/null || echo "$name" >> "$RB_AGENT_APPS_NOTE"; }

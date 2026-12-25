@@ -56,6 +56,7 @@ RB_STORAGE_DIR="${RB_STORAGE_DIR:-/storage/self/primary}"
 # of the files that root commands change (RB_BACKUP_DIR is install.sh's folder for the settings): only root gets in
 RB_ROOTBACKUP_DIR="${RB_ROOTBACKUP_DIR:-/data/adb/rootbridge/backups}"
 RB_AGENT_PACKAGE="${RB_AGENT_PACKAGE:-dev.epaper.rootbridge.agent}"   # the apps of rootbridge/agents-apk: <this>.claude, .codex, .opencode
+RB_AGENT_CERT="${RB_AGENT_CERT:-4c689d55c5fc72eff11b211c28f650c0d2e332c39a0360935fb350565f924b62}"   # SHA-256 of their signing certificate, the one of the release set
 RB_AGENT_STAGE="${RB_AGENT_STAGE:-/data/adb/rootbridge}"              # where root copies an APK to check it (only root reaches it)
 RB_SEPARATION_DIR="${RB_SEPARATION_DIR:-/data/local/rootbridge}"      # the guest of the separation, the homes of the agents (rootbridge separation)
 RB_SEPARATION_LOCK="${RB_SEPARATION_LOCK:-${HOME:-/data/data/com.termux/files/home}/.cache/rootbridge-separation-running}"   # holds the pid of rootbridge separation setup while it copies
