@@ -12,6 +12,7 @@ at /proc,
    8 kHz (127.0.0.1:47080, termux/pulse/default.pa) or the app of the agent (RB_SOUND), like rootbridge-speak-play. Without them it says nothing.
 rootbridge-claude starts it in the background when RB_PTT_WATCH=on (the microphone is on) and ends it with the session."""
 import os
+import runpy
 import socket
 import sys
 import time
@@ -67,9 +68,9 @@ def recorders(proc=PROC, seen=None):
 def connect(host, port):
     if not SOUND:
         return socket.create_connection((host, port), timeout=2)
-    sys.path.insert(0, os.environ.get("ROOTBRIDGE_LIB_DIR", "/usr/local/lib/termux-rootbridge"))
-    import rbsound
-    return rbsound.connect("play 8000")
+    # not with import: in the app the folder does not name its files (Guest.java)
+    rbsound = runpy.run_path(os.path.join(os.environ.get("ROOTBRIDGE_LIB_DIR", "/usr/local/lib/termux-rootbridge"), "rbsound.py"))
+    return rbsound["connect"]("play 8000")
 
 
 def tone(data, host=HOST, port=PORT):
@@ -78,7 +79,7 @@ def tone(data, host=HOST, port=PORT):
         with connect(host, port) as s:
             s.sendall(data)
             time.sleep(len(data) / 16000 + 0.3)   # until it has been played (16-bit samples at 8 kHz), else the end would cut it off
-    except (ImportError, OSError):
+    except OSError:
         pass
 
 

@@ -5,11 +5,11 @@ one of SoX in the PATH of Claude Code (rootbridge-claude), which records with it
 SoX itself does the rest (formats, effects) and reads the sound of the app from its standard input. Its name still ends in rec, by which
 rootbridge-ptt-watch and speak.py know a recorder; as "rec" it would open PulseAudio."""
 import os
+import runpy
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rbsound
-
+# not with import: in the app the folder does not name its files (Guest.java)
+RBSOUND = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rbsound.py"))
 PULSE = ["-t", "pulseaudio", "default"]
 
 
@@ -24,7 +24,7 @@ def main(args):
             break
     rate = rate_of(args)
     try:
-        microphone = rbsound.connect("record %d" % rate)
+        microphone = RBSOUND["connect"]("record %d" % rate)
     except (KeyError, OSError) as e:
         sys.exit("rec: no microphone in the app of the agent: %s" % e)
     os.dup2(microphone.fileno(), 0)

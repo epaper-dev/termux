@@ -3,6 +3,7 @@ Without Android: a socket of the test stands for the app (agents-apk, Sound.java
 import importlib.machinery
 import importlib.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +22,13 @@ VOICE = ["-q", "--buffer", "1024", "-t", "raw", "-r", "16000", "-e", "signed", "
 
 class AppSound(unittest.TestCase):
     def setUp(self):
+        # as in the app (Guest.java): a folder whose files open by their path, but it does not name them
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.lib = os.path.join(folder.name, "lib")
+        shutil.copytree(os.path.join(GUEST, "lib"), self.lib)
+        os.chmod(self.lib, 0o311)
+        self.addCleanup(os.chmod, self.lib, 0o755)
         self.sound = os.urandom(32).hex()
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind("\0rootbridge.sound." + self.sound[:32])
@@ -50,7 +58,7 @@ class AppSound(unittest.TestCase):
 
     def run_guest(self, program, *args, data=b"", **env):
         return subprocess.run([sys.executable, "-I", os.path.join(GUEST, program), *args], input=data, capture_output=True, timeout=30,
-                              env=dict(os.environ, ROOTBRIDGE_LIB_DIR=os.path.join(GUEST, "lib"), **env))
+                              env=dict(os.environ, ROOTBRIDGE_LIB_DIR=self.lib, **env))
 
     def test_reading_aloud(self):
         app = self.app()
@@ -77,7 +85,7 @@ class AppSound(unittest.TestCase):
         watch = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(watch)
         watch.SOUND = self.sound
-        os.environ.update(RB_SOUND=self.sound, ROOTBRIDGE_LIB_DIR=os.path.join(GUEST, "lib"))
+        os.environ.update(RB_SOUND=self.sound, ROOTBRIDGE_LIB_DIR=self.lib)
         self.addCleanup(os.environ.pop, "RB_SOUND")
         self.addCleanup(os.environ.pop, "ROOTBRIDGE_LIB_DIR")
         app = self.app()
@@ -90,7 +98,7 @@ class AppSound(unittest.TestCase):
             with open(os.path.join(folder, "sox"), "w") as fh:
                 fh.write(SOX)
             os.chmod(fh.name, 0o755)
-            return self.run_guest("lib/rec", *args, PATH=folder + ":" + os.environ["PATH"], **env)
+            return self.run_guest(os.path.join(self.lib, "rec"), *args, PATH=folder + ":" + os.environ["PATH"], **env)
 
     def test_dictation(self):
         app = self.app(b"heard")
