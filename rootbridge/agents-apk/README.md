@@ -52,6 +52,8 @@ ones, build them under another name, `PACKAGE=dev.epaper.rootbridge.agenttest LA
 `rootbridge separation setup` pairs the apps and copies the old guest into each (`../termux/lib/rootbridge-apps.sh`): the system for all, the home as with
 root (`rootbridge-agent-home.sh`), the work folder for Claude. From then on the sessions run in the apps. `separation off` brings the homes and the work of
 Claude back, `work` copies the work folders, `on` goes into the apps again, `remove` deletes the guests in them.
+What comes back lies in Termux for a moment, so `off` and `work` ask the apps for the sizes first and stop when there is no room. `rootbridge backup` and
+`restore` need nothing of their own: their programs run in the apps like a session.
 
 Still missing: the installer does not offer it, the hooks do not lie in the app yet (the agent can change them), `rootbridge protect`, `update` and
 `agents-install` are for root only, and the guest gets no microphone and no recorded voice.

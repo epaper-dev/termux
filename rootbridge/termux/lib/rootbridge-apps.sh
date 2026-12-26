@@ -3,6 +3,11 @@
 # Read by rootbridge separation; app_ask, app_way and app_idle are in rootbridge itself. RB_SEPARATION_DIR is a folder of Termux here, with
 # the exchange folders and, for the time of the way back, a copy of the homes and the work.
 RB_APPS_RESERVE_KB=3000000      # that much stays free, as with root
+RB_APPS_BACK_RESERVE_KB=500000  # and that much on the way back, which must not fail for a copy that is gone right after
+# what of /root in the app does not come to Termux, for tar and du: folders of their own, and the caches and programs that
+# rootbridge-separation-end.sh (merge) would leave out anyway
+RB_APPS_NOT_IN_HOME=(--exclude='./work/*' --exclude='./share/*' --exclude=./.cache --exclude=./.npm --exclude=./.codex/packages
+    --exclude=./.local/share/claude --exclude=./.local/bin --exclude=./.opencode/bin)
 
 # app_paired: the agents whose app is paired with this Termux
 app_paired() {
@@ -67,6 +72,9 @@ app_copy() {
 # app_kb <path>: its size in KB. What Termux may not read is not counted (places for bindings of proot, app_copy leaves them out)
 app_kb() { [ -d "$1" ] || { echo 0; return; }; du -sk "$1" 2>/dev/null | cut -f1; }
 
+# app_free_kb: what is free for Termux and the apps (one storage)
+app_free_kb() { df -Pk "$HOME" | { read -r _; read -r _ _ _ free _; echo "$free"; }; }
+
 # app_home_kb <agent> <the old guest>: the size of what its home gets
 app_home_kb() (
     # shellcheck disable=SC2034  # for rootbridge-agent-home.sh
@@ -98,7 +106,7 @@ app_setup() {
         [ "$home" -le "$most" ] || most="$home"
     done
     need=$((need + most))      # a home is put together in /tmp of the old guest first
-    free="$(df -Pk "$HOME" | { read -r _; read -r _ _ _ free _; echo "$free"; })"
+    free="$(app_free_kb)"
     echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes (${NEW[*]}): zusammen rund $((need / 1024)) MB, frei sind $((free / 1024)) MB."
     echo "Claude übernimmt den Arbeitsordner, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
     [ "$free" -gt $((need + RB_APPS_RESERVE_KB)) ] || die "Zu wenig Platz (es müssen $((RB_APPS_RESERVE_KB / 1024)) MB frei bleiben)"
@@ -139,7 +147,7 @@ app_setup() {
 # looks for them. app_forget deletes them again.
 app_fetch() {
     local kind="$1" agent to path=/root
-    local -a without=(--exclude='./work/*' --exclude='./share/*' --exclude=./.cache)
+    local -a without=("${RB_APPS_NOT_IN_HOME[@]}")
     [ "$kind" = home ] || { path=/root/work; without=(); }
     shift
     for agent; do
@@ -152,10 +160,40 @@ app_fetch() {
 }
 app_forget() { ! app_way || rm -rf "${RB_SEPARATION_DIR:?}/home" "${RB_SEPARATION_DIR:?}/workdirs" "${RB_SEPARATION_DIR:?}/.claude-newest"; }
 
+# app_size <home|workdirs> <agent>: the size in KB of what app_fetch brings
+app_size() {
+    local size
+    local -a args=(/root/work)
+    [ "$1" != home ] || args=(/root "${RB_APPS_NOT_IN_HOME[@]}")
+    # shellcheck disable=SC2016  # for the shell in the guest
+    size="$(app_ask "$2" run PATH=/usr/bin:/bin -- sh -c 'cd "$1" && shift && du -sk "$@" . | cut -f1' sh "${args[@]}" < /dev/null)" \
+        && [[ "$size" =~ ^[0-9]+$ ]] && echo "$size"
+}
+
+# app_room <home|workdirs> <agent...>: ends the command when there is no room for what app_fetch brings and for the copy of it in the old guest
+# (the work of Claude at home is not copied again, it is moved there)
+app_room() {
+    local kind="$1" agent size need=0 free
+    shift
+    echo "Messe, wie viel Platz das braucht ..."
+    for agent; do
+        size="$(app_size "$kind" "$agent")" || die "Die Größe der Daten von $agent ließ sich nicht lesen: nichts geändert"
+        need=$((need + 2 * size))
+        [ "$kind $agent" = "home claude" ] || continue
+        size="$(app_size workdirs claude)" || die "Die Größe der Arbeit von claude ließ sich nicht lesen: nichts geändert"
+        need=$((need + size))
+    done
+    free="$(app_free_kb)"
+    [ "$free" -gt $((need + RB_APPS_BACK_RESERVE_KB)) ] \
+        || die "Zu wenig Platz für das Zurückholen: rund $((need / 1024)) MB und $((RB_APPS_BACK_RESERVE_KB / 1024)) MB Reserve, frei sind $((free / 1024)) MB. Nichts geändert"
+}
+
 # app_fetch_back: what separation off brings back: the homes, and the work of Claude with the time of its newest change (the copy here has
 # the time of the copying)
 app_fetch_back() {
     # shellcheck disable=SC2046  # names of agents
+    app_room home $(rb_separated_agents)
+    # shellcheck disable=SC2046
     app_fetch home $(rb_separated_agents) || return 1
     separated claude || return 0
     app_fetch workdirs claude || return 1
