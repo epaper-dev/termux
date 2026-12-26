@@ -18,8 +18,9 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first;
 #                                     one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
-#   rootbridge agents-renew NAME|--check   the current app of a separated agent in the place of the installed one, its files go to the new user
-#                                     number (root; asks first); --check only says which ones are out of date
+#   rootbridge agents-renew NAME|--check|--update   the current app of a separated agent in the place of the installed one, its files go to the new user
+#                                     number (root; asks first); --check only says which ones are out of date; --update
+#                                     renews those with the same signing key, whose number and files stay (the installer does it too)
 #   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (root; asks first)
 #   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the old guest again, with what they made (conversations, memory,
 #                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the old guest as it
@@ -427,14 +428,38 @@ cmd_shell() {
     exec proot-distro login "$DISTRO" $(rb_login_opts)
 }
 
+# agents_idle <check|wait>: no session of the separated agents runs (root sees them, Termux does not); else prints why, exit 1.
+# wait: gives sessions that are just ending some seconds
+agents_idle() {
+    local script out
+    local -a su_args
+    script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || { echo "$script"; return 1; }
+    read -r -a su_args <<< "$SU_ARGS"
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" "$1" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+    # what it says counts, not the exit status: su may report an error after a success
+    [[ "$out" == *"check: keine Sitzung läuft"* ]] || { echo "$out"; return 1; }
+}
+
 cmd_stop() {
-    local t
-    for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")"; done
+    local t out i=0 ended=0
+    for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")" && ended=1; done
     daemon_stop
     echo "Session und Daemon gestoppt."
     if tmux has-session -t "=$SESSION-apt" 2>/dev/null; then
         echo "Das Paket-Update läuft noch zu Ende (ansehen: tmux attach -t $SESSION-apt)."
+        return 0
     fi
+    # a tool needs some seconds to end after its window is gone; until then a backup or an update would refuse
+    [ "$ended" = 1 ] || return 0
+    if separated; then
+        out="$(agents_idle wait)" || echo "$out"
+        return 0
+    fi
+    while grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null; do
+        [ "$i" -lt 15 ] || { echo "Es läuft noch eine Sitzung im Gast: alle Fenster schließen."; break; }
+        sleep 1; i=$((i + 1))
+    done
+    return 0
 }
 
 # guest_has <path as seen from Termux>: a file of the guest. The tools in ~/.local/bin are links with an
@@ -1145,26 +1170,29 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
 # agents-renew NAME: the app that install.sh put beside this program (RB_LIB_DIR/agents-apk) takes the place of the installed one of a
 # separated agent, and the files of the agent go to its new user number (rootbridge-agent-renew.sh, as Android root). One agent at a
 # time: the number that gets free may be the one of the next app. --check: says which apps are out of date, changes nothing.
+# --update: the ones with the same signing key are updated in place (number and files stay, so no question), the others are only named.
 cmd_agents_renew() {
     local name="${1:-}" top="$RB_SEPARATION_DIR" apk script out answer n wanted=""
     local -a su_args
     [ $# -eq 1 ] || name=""
-    case $name in claude|codex|opencode|--check) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check" ;; esac
+    case $name in claude|codex|opencode|--check|--update) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check|--update" ;; esac
     separated || die "Die Agenten laufen nicht getrennt: hier gibt es nichts zu erneuern"
-    [ "$name" = --check ] || need_agent "$name"
+    case $name in --*) ;; *) need_agent "$name" ;; esac
     need_root "ohne Root laufen die Agenten nicht unter eigenen Nummern"
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-renew.sh" 2>&1)" || die "$script"
     for n in claude codex opencode; do
         apk="$RB_LIB_DIR/agents-apk/rootbridge-agent-$n.apk"
-        case $name in --check|"$n") out="$(apk_sum "$apk")" || exit 1; wanted="$wanted $n:$out" ;; esac
+        case $name in --*|"$n") out="$(apk_sum "$apk")" || exit 1; wanted="$wanted $n:$out" ;; esac
     done
     read -r -a su_args <<< "$SU_ARGS"
-    if [ "$name" = --check ]; then
-        out="$(printf '%s\n' "$top" check "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" / "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+    case $name in --*)
+        apk="$(realpath "$RB_LIB_DIR/agents-apk")" || exit 1
+        out="$(printf '%s\n' "$top" "${name#--}" "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" "$apk" "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
         [[ "$out" == *RB-FERTIG ]] || die "$out"
         printf '%s\n' "${out%$'\n'RB-FERTIG}"
-        return 0
-    fi
+        [[ "$out" != *": erneuert"* ]] || rb_audit AGENTS-RENEW 0 update
+        return 0 ;;
+    esac
     apk="$(realpath "$RB_LIB_DIR/agents-apk/rootbridge-agent-$name.apk")" || exit 1
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
     echo "Die App von $name wird erneuert. Trägt die installierte einen anderen Schlüssel, wird sie entfernt und neu installiert. Android gibt"
@@ -1545,8 +1573,7 @@ cmd_update() {
 # cmd_backup <backup|restore> [args]: rootbridge-backup.py; with separated agents it reaches their homes through agent-run (root). No
 # session may run, and none may start, while files go into the guest and while conversations and work folders are read
 cmd_backup() {
-    local script out arg big=0
-    local -a su_args
+    local out arg big=0
     for arg; do case $arg in --chats|--work) big=1 ;; esac; done
     export RB_SELF="$self"
     if separated; then
@@ -1559,12 +1586,8 @@ cmd_backup() {
         mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
         # shellcheck disable=SC2064  # the path is fixed now on purpose
         trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
-        if separated; then   # root sees the sessions of the agents, Termux does not
-            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
-            read -r -a su_args <<< "$SU_ARGS"
-            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
-            # what it says counts, not the exit status: su may report an error after a success
-            [[ "$out" == *"check: keine Sitzung läuft"* ]] || die "$out"
+        if separated; then
+            out="$(agents_idle check)" || die "$out"
         elif grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null; then
             [ "$big" = 0 ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
             export RB_SESSIONS=1   # settings and logins come back all the same

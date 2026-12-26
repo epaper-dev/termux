@@ -13,6 +13,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -80,6 +81,13 @@ class Store:
     def __init__(self, folder, pw, command, separated, rules, openssl, say, ask=lambda prompt: ""):
         self.folder, self.passwords, self.command, self.separated = folder, [pw], command, separated
         self.rules, self.openssl, self.say, self.ask = json.dumps(rules), openssl, say, ask
+        self.live, self.shown = sys.stdout.isatty(), 0
+
+    def progress(self, text=""):
+        """How far it is, on one line of the terminal that is written over once a second; "": the line goes away."""
+        if self.live and (not text or time.monotonic() - self.shown >= 1):
+            self.shown = time.monotonic() if text else 0
+            print("\r\033[K" + ("    " + text if text else ""), end="", flush=True)
 
     def cipher(self, option, pw):
         return subprocess.Popen(self.openssl + [option], env=dict(os.environ, RB_BACKUP_PW=pw), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -164,6 +172,7 @@ class Store:
         source = subprocess.Popen(self.helper("save", kind, agent), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         cipher = self.cipher("-salt", seal.pw)
         ends = []   # the last bytes of the helper, when all of it arrived
+        begun = time.monotonic()
 
         def feed():
             held, start = b"", b""
@@ -189,11 +198,13 @@ class Store:
                 if not data:
                     break
                 write_frame(fh, seal, b"D", data)
+                self.progress("%s gepackt, seit %d:%02d Minuten" % (human(fh.tell()), *divmod(int(time.monotonic() - begun), 60)))
             feeder.join()
             if cipher.wait() != 0 or not ends or ends[0].strip() != DONE:
                 raise Failed("%s von %s: nicht vollständig gelesen, nichts gesichert; eine frühere Datei ist unverändert" % (NAMES[kind], agent))
             write_frame(fh, seal, b"E", b"")
         finally:
+            self.progress()
             for process in (source, cipher):
                 if process.poll() is None:
                     process.kill()
@@ -303,6 +314,7 @@ class Store:
             raise Failed("dafür fehlt Platz: frei sind %s" % human(free_space(home)))
         fh, seal, now = self.open("%s-%s.enc" % (kind, agent))
         with fh:
+            whole = os.fstat(fh.fileno()).st_size
             if now != head:
                 raise Failed("die Datei hat sich inzwischen geändert")
             target = subprocess.Popen(self.helper("load", kind, to, mode), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -333,6 +345,7 @@ class Store:
                     if letter == b"E":
                         break
                     cipher.stdin.write(data)
+                    self.progress("%d %% gelesen" % (100 * fh.tell() // whole))
                 cipher.stdin.close()
                 if cipher.wait() != 0:
                     raise Failed("openssl konnte die Datei nicht entschlüsseln, oder der Helfer im Gast hat aufgehört")
@@ -342,6 +355,7 @@ class Store:
             except BrokenPipeError:
                 raise Failed("der Helfer im Gast hat aufgehört") from None
             finally:
+                self.progress()
                 if not good:
                     cipher.kill()   # the helper misses the end and throws away what it has
                     try:

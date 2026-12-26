@@ -58,6 +58,7 @@ case "$1" in
         [ "$2 $3 $5" = "-r --pkg -S" ] && [ "$(stat -c %s "$in")" = "$6" ] || fail "bad call"
         if [ -d "$d/$pkg" ]; then
             [ "$(key "$in")" = "$(key "$d/$pkg/base.apk")" ] || fail "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures"
+            [ "${STUB_FAIL:-}" != update ] || fail "INSTALL_FAILED_VERSION_DOWNGRADE"
         else
             [ "${STUB_FAIL:-}" != all ] && [ "${STUB_FAIL:-}:$(key "$in")" != new:release ] || fail "no space"
             mkdir -p "$d/$pkg"; n=$(<"$STUB_ANDROID/next"); echo "$n" > "$d/$pkg/uid"; echo $((n + 1)) > "$STUB_ANDROID/next"; : > "$d/$pkg/grants"
@@ -123,6 +124,7 @@ fresh() {
     app claude "$T/old.apk" 10209; app codex "$T/old.apk" 10232; app opencode "$T/old.apk" 10233
     mkdir -p "$TOP/share" "$TOP/audio" "$TOP/home/claude"
     for d in home workdirs state tmp bridge; do mkdir -p "$TOP/$d/codex"; done
+    chmod 700 "$TOP/home/codex" "$TOP/workdirs/codex" "$TOP/state/codex"; chmod 710 "$TOP/tmp/codex"; chmod 2770 "$TOP/bridge/codex"
     printf 'claude 10209\ncodex 10232\nopencode 10233\n' > "$TOP/agents"
     echo secret > "$TOP/home/codex/file"; echo x > "$TOP/workdirs/codex/line
 break"; echo x > "$TOP/share/codex"; echo x > "$TOP/share/claude"; echo x > "$TOP/audio/voice-codex.wav"; echo x > "$TOP/home/codex/root"
@@ -178,6 +180,20 @@ fresh; app claude "$L/agents-apk/rootbridge-agent-claude.apk" 10209; rm -r "$A/a
 run '' --check
 check "--check: sagt je Agent, wie es steht" "0 claude: aktuell codex: veraltet opencode: ohne App" "$RC $(paste -sd' ' "$D/out.txt")"
 check "--check: ändert nichts" "0 nein" "$(grep -cE 'pm (install|uninstall|grant)' "$STUB_LOG") $([ -e "$TOP/renew" ] && echo ja || echo nein)"
+
+# --- --update: only the apps with the same key, their numbers and files stay
+updates() { grep -c 'pm install' "$STUB_LOG"; }
+fresh; app claude "$T/earlier.apk" 10209; app opencode "$L/agents-apk/rootbridge-agent-opencode.apk" 10233
+mkdir -p "$D/proc/5"; echo proot > "$D/proc/5/comm"
+run '' --update; rm -r "$D/proc/5"
+check "--update, eine Sitzung läuft: nur genannt" "0 claude: veraltet codex: veraltet opencode: aktuell 0" "$RC $(paste -sd' ' "$D/out.txt") $(updates)"
+ENVS=(STUB_FAIL=update); run '' --update
+check "--update, Android lehnt ab: der Grund steht da" "0 1" "$RC $(said 'claude: nicht erneuert: Failure .INSTALL_FAILED_VERSION_DOWNGRADE')"
+ENVS=(X=1); run '' --update
+check "--update: gleicher Schlüssel erneuert, anderer nur genannt" "0 claude: erneuert codex: veraltet opencode: aktuell" "$RC $(paste -sd' ' "$D/out.txt")"
+check "--update: Nummern, Dateien und die alte App bleiben" "10209 gut ja 0" "$(number claude) $(state 10232) $(installed "$T/old.apk") $(grep -c 'pm uninstall' "$STUB_LOG")"
+run '' --update
+check "--update noch einmal: Claude ist aktuell" 1 "$(said 'claude: aktuell')"
 
 # --- refused, nothing changed
 fresh

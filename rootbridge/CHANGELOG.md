@@ -17,6 +17,8 @@ a push-to-talk stop; Termux without clang.
   number (another signing key means another number). It keeps the old app until all is done and puts it back when the new one cannot be
   installed; a run that was cut off is carried on by the next one. `--check` names the apps that are out of date, and so does the installer.
   Without root the command says that there is nothing to renew.
+* **`rootbridge agents-renew --update`** installs newer apps of the agents over the old ones when they carry the same signing key (user number
+  and files stay). The installer does it at each run with separated agents; an app with another key is only named, as before.
 * **The apps of the agents carry the key of the release set**, no longer a throwaway key: a later version can be installed over them, and
   `agents-install` refuses an app with another certificate.
 * **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
@@ -65,6 +67,10 @@ a push-to-talk stop; Termux without clang.
   status when the separation or its way back could not be done.
 
 ### Changed
+* **`rootbridge stop` waits until the sessions it ended are really gone** (up to 15 seconds; with separated agents as root, which sees them),
+  so that a backup or an update right after it no longer refuses. Without root it waits for the sessions that Termux sees.
+* **`rootbridge backup --chats --work` and `restore` show in a terminal how far they are**, and Ctrl-C ends them with one line that says what is
+  saved instead of a Python traceback.
 * **Every separated agent has SSH keys of its own.** The first start copied `~/.ssh` into the home of every agent; now only Claude gets it, and
   keys that you make in the home of Codex or OpenCode stay there. The GitHub login still goes to all of them, the
   settings of git and gh to Claude only (Codex and OpenCode start with your name, your mail address and the login). A home that is filled already

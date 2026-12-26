@@ -3,9 +3,12 @@
 # to its user number. It runs as Android root: `rootbridge agents-renew` hands this text to `su -c`. Only Android's own tools
 # (toybox), never programs of Termux, apart from the app file that is copied.
 #
-# stdin: the folder of the separation, the agent (or "check"), the name of the apps (<name>.claude, ...), the folder of the processes
-# (/proc), the app file, and the SHA-256 of the current apps (words <agent>:<sum> in one line; for an agent only its own)
+# stdin: the folder of the separation, the agent (or "check" or "update"), the name of the apps (<name>.claude, ...), the folder of
+# the processes (/proc), the app file (check, update: the folder of the app files), and the SHA-256 of the current apps (words
+# <agent>:<sum> in one line; for an agent only its own)
 # check: one line per agent, "<agent>: aktuell|veraltet|ohne App"; changes nothing.
+# update: the same, but an app that Android takes as an update (the same signing key) is installed over the old one: "<agent>: erneuert".
+#         Its number and files stay. The others, and all of them while a session runs, are only named as veraltet.
 # An agent: an app with the same signing key is updated in place and keeps its number. An app with another key has to go first, and
 # Android gives the new one another number. Then everything that belongs to the old number goes to the new one: the file `agents`
 # holds the old number until that is done, so a run that was cut off is carried on by the next one. Meanwhile the installed app lies in
@@ -32,12 +35,48 @@ case $sums in ''|*[!a-z0-9:\ ]*) die "unerwartete Prüfsumme" ;; esac
 [ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] && [ -f "$top/agents" ] && [ ! -L "$top/agents" ] \
     || die "$top ist nicht eingerichtet: rootbridge separation setup"
 
-if [ "$name" = check ]; then
-    while read -r n _; do
-        f=$(app_file "$apps.$n")
-        if [ -z "$f" ]; then echo "$n: ohne App"
-        elif [ "$(sum_of "$f")" = "$(current_sum "$n")" ]; then echo "$n: aktuell"
-        else echo "$n: veraltet"; fi
+r="$top/renew"
+new="$r/new.apk"
+session_runs() {
+    for c in "$procdir"/[0-9]*/comm; do
+        [ -r "$c" ] || continue
+        read -r n < "$c" || continue
+        [ "$n" != proot ] || return 0
+    done
+    return 1
+}
+# from here on this run is the only one, and renew/ is there
+begin() {
+    mkdir -p "$r" && [ ! -L "$r" ] && chown 0:0 "$r" && chmod 700 "$r" || die "$r ließ sich nicht anlegen"
+    # 9>&9: the shell of Android hands a file of its own only to a command that names it
+    exec 9>"$r/.lock" && flock -n 9 9>&9 || die "Der Umstieg läuft schon"
+}
+# take_file <app file> <sum>: the file is copied to where only root gets in, and compared there
+take_file() {
+    trap 'rm -f "$new"' EXIT
+    cp "$1" "$new" && [ "$(sum_of "$new")" = "$2" ] || die "Die Datei der App hat sich geändert oder ließ sich nicht kopieren"
+}
+# install_app <package> <app file>: through a pipe, because pm hands its input to a service of Android that may not read every file
+install_app() { cat "$2" | pm install -r --pkg "$1" -S "$(stat -c %s "$2")" 2>&1; }
+
+if [ "$name" = check ] || [ "$name" = update ]; then
+    if session_runs; then name=check; fi
+    [ "$name" = check ] || begin
+    while read -r a _; do
+        f=$(app_file "$apps.$a")
+        sum=$(current_sum "$a")
+        if [ -z "$f" ]; then echo "$a: ohne App"
+        elif [ "$(sum_of "$f")" = "$sum" ]; then echo "$a: aktuell"
+        elif [ "$name" = check ] || [ -e "$r/$a.apk" ]; then echo "$a: veraltet"
+        else
+            take_file "$apk/rootbridge-agent-$a.apk" "$sum"
+            out=$(install_app "$apps.$a" "$new")
+            case $out in
+                *Success*) echo "$a: erneuert" ;;
+                *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) echo "$a: veraltet" ;;      # another key: only by name (the number changes)
+                *) echo "$a: nicht erneuert: $out" ;;
+            esac
+        fi
     done < "$top/agents"
     echo RB-FERTIG
     exit 0
@@ -47,24 +86,14 @@ pkg="$apps.$name"
 sum=$(current_sum "$name")
 old=$(sed -n "s/^$name \([0-9][0-9]*\)$/\1/p" "$top/agents" | head -n 1)
 [ -n "$old" ] && [ "$old" -ge 10000 ] || die "$name hat keine Benutzernummer: rootbridge separation setup"
-r="$top/renew"
-mkdir -p "$r" && [ ! -L "$r" ] && chown 0:0 "$r" && chmod 700 "$r" || die "$r ließ sich nicht anlegen"
-# 9>&9: the shell of Android hands a file of its own only to a command that names it
-exec 9>"$r/.lock" && flock -n 9 9>&9 || die "Der Umstieg läuft schon"
-for c in "$procdir"/[0-9]*/comm; do
-    [ -r "$c" ] || continue
-    read -r n < "$c" || continue
-    [ "$n" != proot ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
-done
+begin
+! session_runs || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
 # the numbers that such a run has freed may still own files
 for o in "$r"/*.apk; do
     case ${o##*/} in "$name.apk"|new.apk|'*.apk') ;; *) o=${o##*/}; die "Die App von ${o%.apk} ist halb erneuert: erst rootbridge agents-renew ${o%.apk}" ;; esac
 done
 saved="$r/$name.apk"
 numbers="$r/$name.numbers"
-
-# through a pipe: pm hands its input to a service of Android that may not read every file
-install_app() { cat "$1" | pm install -r --pkg "$pkg" -S "$(stat -c %s "$1")" 2>&1; }
 
 # the folders of the agent: closed to everybody but root while the old number is free (Android may give it to another app), and
 # afterwards the owners and rights that rootbridge-agent-start.sh expects
@@ -92,10 +121,7 @@ renumber() {
     [ -z "$(find "$top" "-$1" "$3" | head -n 1)" ] || die "Es gehören noch Dateien der alten Nummer $3"
 }
 
-# the file is copied where only root gets in, and compared there
-new="$r/new.apk"
-cp "$apk" "$new" && [ "$(sum_of "$new")" = "$sum" ] || die "Die Datei der App hat sich geändert oder ließ sich nicht kopieren"
-trap 'rm -f "$new"' EXIT
+take_file "$apk" "$sum"
 trap '' HUP INT TERM PIPE    # it goes on when the window is closed: half way is the worst place to stop
 
 f=$(app_file "$pkg")
@@ -105,7 +131,7 @@ end=RB-FERTIG
 fresh=0      # 1: Android took the app as a new one, without its permissions
 if [ "$have" != "$sum" ]; then
     if [ -n "$have" ]; then
-        out=$(install_app "$new")
+        out=$(install_app "$pkg" "$new")
         case $out in
             *Success*) have=$sum ;;
             *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) ;;      # another key
@@ -120,13 +146,13 @@ if [ "$have" != "$sum" ]; then
             out=$(pm uninstall "$pkg" </dev/null 2>&1)
             case $out in *Success*) ;; *) echo "Die alte App ließ sich nicht entfernen: $out"; end=RB-ALT ;; esac
         fi
-        [ "$end" = RB-ALT ] || out=$(install_app "$new")
+        [ "$end" = RB-ALT ] || out=$(install_app "$pkg" "$new")
         case $end:$out in
             RB-ALT:*|*Success*) ;;
             *)
                 echo "Die neue App ließ sich nicht installieren: $out"
                 [ -f "$saved" ] || die "Es gibt keine alte App, die zurückkommen könnte. Die Dateien von $name liegen unverändert da"
-                out=$(install_app "$saved")
+                out=$(install_app "$pkg" "$saved")
                 case $out in *Success*) end=RB-ALT ;; *) die "Auch die alte App ließ sich nicht installieren: $out. Die Dateien von $name liegen unverändert da" ;; esac ;;
         esac
     fi

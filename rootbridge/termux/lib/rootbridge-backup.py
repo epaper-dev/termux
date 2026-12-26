@@ -1709,6 +1709,8 @@ def main(argv):
             big_files(folder, pw).save(kinds)
         except Exception as e:   # the rest of the backup is there
             die(str(e))
+        except KeyboardInterrupt:
+            die("abgebrochen. Was oben zuletzt steht, ist nicht gesichert (eine frühere Datei davon ist unverändert), das davor schon")
         say("Gesichert: auch %s." % " und ".join({"chats": "die Gespräche", "work": "die Arbeitsordner"}[kind] for kind in kinds))
         return 0
     pw = password(False) if kinds else restore(folder, yes, legacy, no_device)
@@ -1719,4 +1721,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        die("abgebrochen")

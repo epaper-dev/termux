@@ -1751,7 +1751,12 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
         say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
         # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
         "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { say "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; SEP_RC=1; }
-        OLD_APPS="$("$PREFIX/bin/rootbridge" agents-renew --check 2>/dev/null | sed -n 's/: veraltet$//p' | paste -sd' ')"
+        # an app with the same signing key is updated in place; with another one its number would change: only at the user's word
+        APPS="$("$PREFIX/bin/rootbridge" agents-renew --update 2>&1)" || say "Die Apps der Agenten ließen sich nicht prüfen: $APPS"
+        NEW_APPS="$(sed -n 's/: erneuert$//p' <<< "$APPS" | paste -sd' ')"
+        [ -z "$NEW_APPS" ] || say "Apps der Agenten erneuert: $NEW_APPS"
+        grep ': nicht erneuert: ' <<< "$APPS" || true
+        OLD_APPS="$(sed -n 's/: veraltet$//p' <<< "$APPS" | paste -sd' ')"
         [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
     else
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"

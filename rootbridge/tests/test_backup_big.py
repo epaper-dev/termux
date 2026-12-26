@@ -2,6 +2,8 @@
 `rootbridge guest-run` that starts the helper on a fake root. No root, no guest."""
 import json
 import os
+import pty
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -22,6 +24,7 @@ root="$STUB_ROOT"; [ -z "$RB_SEPARATED" ] || root="$STUB_ROOT/$agent"
 echo "$*" >> "$STUB_ROOT.calls"
 [ "$1 ${STUB_NOISE:-}" != "save yes" ] || echo "Hinweis eines anderen Programms"
 if [ "$1 ${STUB_CUT:-}" = "save $3" ]; then RB_FILES_ROOT="$root" "$STUB_PY" -I "$STUB_HELPER" "$@" | head -c 300; exit 0; fi
+if [ "$1 ${STUB_HANG:-}" = "save $2" ]; then RB_FILES_ROOT="$root" "$STUB_PY" -I "$STUB_HELPER" "$@" | { head -c 600000; sleep 40; }; exit; fi
 RB_FILES_ROOT="$root" "$STUB_PY" -I "$STUB_HELPER" "$@"
 [ -z "${STUB_STATUS:-}" ] || exit 1   # su may report an error after a success
 """
@@ -531,7 +534,7 @@ class TestBig(unittest.TestCase):
             whole = fh.read()
         middle = len(whole) // 2
         # changed, cut off, cut off right before the last frame (37 bytes: nothing in it), the end changed
-        for data in (whole[:middle] + bytes([whole[middle] ^ 1]) + whole[middle + 1:], whole[:middle], whole[:-37], whole[:-1] + b"x"):
+        for data in (whole[:middle] + bytes([whole[middle] ^ 1]) + whole[middle + 1:], whole[:middle], whole[:-37], whole[:-1] + bytes([whole[-1] ^ 1])):
             self.write(self.out, "work-claude.enc", data)
             r = self.run_tool(["restore", self.out, "--work", "--yes"], self.new)
             self.assertNotEqual(r.returncode, 0)
@@ -560,6 +563,45 @@ class TestBig(unittest.TestCase):
             with open(os.path.join(self.out, "work-claude.enc"), "rb") as fh:
                 self.assertEqual(fh.read(), before)
             self.assertEqual(os.listdir(self.out), ["work-claude.enc"])
+
+    def test_progress_and_ctrl_c(self):
+        self.fill(self.old)
+        self.write(self.old, "root/work/big", os.urandom(1000000))
+        self.assertEqual(self.save(["work"]).returncode, 0)   # not a terminal: no progress
+        path = os.path.join(self.out, "work-claude.enc")
+        with open(path, "rb") as fh:
+            before = fh.read()
+        env = dict(os.environ, HOME=self.home, RB_GUEST_ROOT=self.old, BKPW="test", RB_SELF=self.stub, STUB_ROOT=self.old,
+                   STUB_PY=sys.executable, STUB_HELPER=HELPER, RB_SEPARATED="", STUB_HANG="work")
+        terminal, inner = pty.openpty()
+        p = subprocess.Popen([sys.executable, "-I", TOOL, "backup", self.out, "--work"], env=env, stdin=subprocess.DEVNULL, stdout=inner,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        os.close(inner)
+        seen = b""
+        while b" gepackt, seit 0:" not in seen:
+            seen += os.read(terminal, 4096)
+        os.killpg(p.pid, signal.SIGINT)   # what Ctrl-C does: to all of them
+        err = p.communicate(timeout=30)[1]
+        os.close(terminal)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("abgebrochen", err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("Exception", err)
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertNotIn("work-claude.enc.neu", os.listdir(self.out))
+
+    def test_the_helper_is_quiet_when_nobody_reads(self):
+        self.write(self.old, "root/work/big", os.urandom(1000000))
+        env = dict(os.environ, RB_FILES_ROOT=self.old)
+        p = subprocess.Popen([sys.executable, "-I", HELPER, "save", "work", "claude", '{"home": "root", "exclude": []}'], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdout.read(1000)
+        p.stdout.close()
+        self.assertEqual(p.stderr.read(), b"")
+        p.stderr.close()
+        self.assertEqual(p.wait(), 1)
 
     def test_the_installer_leaves_them_for_later(self):
         self.fill(self.old)
