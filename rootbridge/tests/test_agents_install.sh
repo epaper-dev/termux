@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 make_tmp
 mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$T/home" "$T/prefix/bin" "$T/apks" "$T/stage"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$T/lib/termux-rootbridge/"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$ROOT/termux/lib/rootbridge-apps.sh" "$T/lib/termux-rootbridge/"
 cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 # su -c <script>: runs the script (no root here); STUB_SWAP names a file that is swapped before it runs
@@ -48,6 +48,16 @@ app() { python3 -I "$ROOT/tests/fake_apk.py" "$T/apks/rootbridge-agent-$1.apk" "
 for n in claude codex; do app "$n" "apk-$n"; done
 size_claude="$(stat -c %s "$T/apks/rootbridge-agent-claude.apk")" size_codex="$(stat -c %s "$T/apks/rootbridge-agent-codex.apk")"
 
+# curl: the release is a folder here
+mkdir -p "$T/release" "$T/lib/termux-rootbridge/agents-apk"; echo apps-9 > "$T/lib/termux-rootbridge/agents-apk/RELEASE"
+cat > "$T/stubs/curl" <<'STUB'
+#!/bin/bash
+echo "curl ${*: -1}" >> "$STUB_LOG"
+while [ "$1" != -o ]; do shift; done
+cp "$STUB_RELEASE/${3##*/}" "$2"
+STUB
+chmod +x "$T/stubs/curl"; export STUB_RELEASE="$T/release"
+
 rb() {   # rb <answer> <args...>: run the copied rootbridge, the answer goes to its question; exit code in $RC
     local answer="$1"; shift
     : > "$STUB_LOG"; rm -f "$BRIDGE_DIR/audit.log"
@@ -58,10 +68,28 @@ rb() {   # rb <answer> <args...>: run the copied rootbridge, the answer goes to 
 calls() { grep -c "$1" "$STUB_LOG" || true; }
 rbi() { local answer="$1"; shift; rb "$answer" bash "$T/bin/rootbridge" agents-install "$@"; }
 
-# --- without a folder, or with a folder that has no app
-rbi n
-check "ohne Ordner: Fehler" 1 "$RC"
-check "ohne Ordner: Aufruf wird genannt" 1 "$(grep -c 'Aufruf: rootbridge agents-install' "$T/out.txt")"
+# --- without a folder: the apps of this version, from their release
+L="$T/lib/termux-rootbridge/agents-apk"
+rbi j
+check "ohne Ordner, nicht bekannt, welche Apps: Fehler" "1 0" "$RC $(calls '^curl')"
+cp "$T/apks/"*.apk "$T/release/"; cp "$T/apks/rootbridge-agent-codex.apk" "$T/release/rootbridge-agent-opencode.apk"; (cd "$T/release" && sha256sum -- *.apk > "$L/SHA256SUMS")
+rbi j
+check "ohne Ordner: geladen und installiert" "0 1 1 3" \
+    "$RC $(calls '^curl https://github.com/epaper-dev/termux/releases/download/apps-9/rootbridge-agent-claude.apk$') $(calls '^curl .*-codex.apk$') $(calls '^pm install')"
+rbi j
+check "ohne Ordner, schon geladen: nicht noch einmal" "0 0 3" "$RC $(calls '^curl') $(calls '^pm install')"
+rm "$L/rootbridge-agent-codex.apk"; echo evil > "$T/release/rootbridge-agent-codex.apk"
+rbi j
+check "ohne Ordner, Prüfsumme falsch: Fehler, nichts installiert, Datei weg" "1 1 0 2" \
+    "$RC $(grep -c 'Prüfsumme stimmt nicht' "$T/out.txt") $(calls '^pm install') $(find "$L" -name '*.apk*' | wc -l)"
+rb j env STUB_INSTALLED="dev.epaper.rootbridge.agent.codex" bash "$T/bin/rootbridge" agents-install
+check "ohne Ordner, die App ist schon installiert: nicht geladen, aber die Akku-Ausnahme" "0 0 1" \
+    "$RC $(calls '^curl') $(calls 'deviceidle whitelist +dev.epaper.rootbridge.agent.codex$')"
+rm "$T/home/.config/termux-rootbridge/agent-apps"      # the note of the installed apps
+
+# --- with a folder that is not there, or that has no app
+rbi n "$T/nowhere"
+check "ein Ordner, den es nicht gibt: Fehler, Aufruf wird genannt" "1 1" "$RC $(grep -c 'Aufruf: rootbridge agents-install' "$T/out.txt")"
 mkdir "$T/empty"
 rbi j "$T/empty"
 check "Ordner ohne App: Fehler" 1 "$RC"

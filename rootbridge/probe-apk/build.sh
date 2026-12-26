@@ -25,7 +25,7 @@ load() {
     echo "$1  $3" | sha256sum -c --quiet
 }
 termux=https://packages.termux.dev/apt/termux-main/pool/main
-load da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439 "$termux/p/proot/proot_5.1.107.105_aarch64.deb" "$work/proot.deb"
+load 0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa "$termux/p/proot/proot_5.1.107.106_aarch64.deb" "$work/proot.deb"
 load 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d "$termux/libt/libtalloc/libtalloc_2.6.0_aarch64.deb" "$work/talloc.deb"
 load 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 "$termux/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" "$work/shmem.deb"
 load ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964 \

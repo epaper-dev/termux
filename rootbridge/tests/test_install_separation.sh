@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: install.sh and the separation of the agents in one go: the question (asked once, default no), --separation, --no-separation,
-# what is called in which order (the checksums of the apps first, then agents-install --yes, then separation setup --yes), a run that
-# is cut off is carried on by the next one, and nothing happens when the agents run separated already or the checksums are wrong.
+# what is called in which order (agents-install --yes, then separation setup --yes), a run that
+# is cut off is carried on by the next one, and nothing happens when the agents run separated already.
 # Nothing real is touched: fake HOME/PREFIX; proot-distro is a stub, and so is every call of rootbridge (through the bash of the fake
 # PREFIX, the interpreter of the installed rootbridge).
 #   bash tests/test_install_separation.sh
@@ -31,7 +31,7 @@ case "\${2:-}" in
         echo "rootbridge \${*:2}" | sed "s|\$STUB_REPO|REPO|" >> "\$STUB_LOG"
         case "\${2:-}" in
             agents-renew) printf 'claude: erneuert\ncodex: veraltet\nopencode: veraltet\n' ;;
-            agents-install) ls "\${@: -1}" | paste -sd, > "\$STUB_LOG.dir"; [ -z "\${STUB_APPS_FAIL:-}" ] ;;
+            agents-install) [ -z "\${STUB_APPS_FAIL:-}" ] ;;
             separation) case "\${3:-}" in
                 setup) [ -n "\${STUB_SETUP_FAIL:-}" ] && exit 1; printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
                 off) [ -n "\${STUB_OFF_FAIL:-}" ] && exit 1; rm -f "\$HOME/.config/termux-rootbridge/separation" ;;
@@ -44,7 +44,7 @@ EOF2
 printf '#!/bin/bash\nexit 0\n' > "$T/stubs/termux-reload-settings"
 chmod +x "$T/stubs"/* "$P/bin/bash"
 
-# the checkout the installer runs from: a copy, so that the checksum test can spoil a file
+# the checkout the installer runs from: a copy
 REPOCOPY="$T/repo"; mkdir -p "$REPOCOPY"; cp -r "$ROOT/." "$REPOCOPY/"; rm -rf "$REPOCOPY/.git"
 INSTALL="$REPOCOPY/install.sh"
 
@@ -71,17 +71,19 @@ check "Frage mit nein: nichts aufgerufen, aus gespeichert" "0 0 off" "$(calls 'a
 dinst ''
 check "danach: nicht noch einmal gefragt"           "0 0" "$(grep -c 'getrennt laufen lassen' "$T/install.log") $(calls 'separation')"
 
-# --- the answer is yes: the checksums, the apps, the move, in this order
+# --- the answer is yes: the apps, the move, in this order
 H="$T/h2"; mkdir -p "$H"
 dinst $'j\n'
 check "Frage mit ja: Installer läuft, an gespeichert" "0 on" "$IRC $(cget SEPARATION)"
 check "Frage mit ja: erst die Apps ohne zweite Frage, dann die Sitzungen beenden, dann der Umzug ohne zweite Frage" \
       "agents-install --yes|stop|separation setup --yes" \
-      "$(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed -E 's|rootbridge agents-install --yes .*|agents-install --yes|; s|^rootbridge ||' | paste -sd'|')"
+      "$(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|')"
 check "Frage mit ja: getrennt, gemeldet"            "ja 1" "$(separated_now) $(grep -c 'Trennung eingerichtet' "$T/install.log")"
 dinst ''
 check "danach ohne Option: schon getrennt, keine Apps mehr, Schutz noch einmal gesetzt" "0 1 1" "$(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log") $(calls 'protect on')"
-check "danach ohne Option: erneuert Apps mit gleichem Schlüssel und nennt die anderen, die neuen liegen bereit" "1 1 1 ja" "$(calls '^rootbridge agents-renew --update$') $(grep -c 'Apps der Agenten erneuert: claude$' "$T/install.log") $(grep -c 'Neue Apps gibt es für: codex opencode\.' "$T/install.log") $(base64 -d "$ROOT/agents-apk/prebuilt/rootbridge-agent-codex.apk.b64" | cmp -s - "$P/lib/termux-rootbridge/agents-apk/rootbridge-agent-codex.apk" && echo ja)"
+check "danach ohne Option: erneuert Apps mit gleichem Schlüssel und nennt die anderen" "1 1 1" "$(calls '^rootbridge agents-renew --update$') $(grep -c 'Apps der Agenten erneuert: claude$' "$T/install.log") $(grep -c 'Neue Apps gibt es für: codex opencode\.' "$T/install.log")"
+check "installiert: welche Apps dazugehören" "ja ja" \
+      "$(for f in RELEASE SHA256SUMS; do cmp -s "$ROOT/agents-apk/prebuilt/$f" "$P/lib/termux-rootbridge/agents-apk/$f" && echo ja; done | paste -sd' ')"
 
 # --- separated with one agent only (setup ran when only one app was there): the others get their apps and a second setup
 H="$T/h2b"; mkdir -p "$H/.config/termux-rootbridge"; printf 'claude\n' > "$H/.config/termux-rootbridge/separation"
@@ -101,20 +103,6 @@ check "nächster Lauf ohne Option: macht weiter" "1 ja" "$(calls 'separation set
 H="$T/h4"; mkdir -p "$H"
 STUB_APPS_FAIL=1 dinst '' --separation
 check "Apps scheitern: kein Umzug, Meldung, Fehlerstatus" "0 1 nein 1" "$(calls 'separation setup') $(grep -c 'Trennung nicht abgeschlossen' "$T/install.log") $(separated_now) $IRC"
-
-# --- a spoiled app file: nothing is handed to root
-H="$T/h5"; mkdir -p "$H"
-printf evil | base64 > "$REPOCOPY/agents-apk/prebuilt/rootbridge-agent-codex.apk.b64"
-dinst '' --separation
-check "Prüfsumme falsch: nichts aufgerufen, Meldung, Fehlerstatus" "0 0 1 1" "$(calls 'agents-install') $(calls 'separation setup') $(grep -c 'Prüfsummen der Apps' "$T/install.log") $IRC"
-cp "$ROOT/agents-apk/prebuilt/rootbridge-agent-codex.apk.b64" "$REPOCOPY/agents-apk/prebuilt/"
-# a fourth app file in the folder is not handed on (agents-install takes every rootbridge-agent-*.apk of its folder): the folder it gets has three
-H="$T/h5b"; mkdir -p "$H"
-printf evil | base64 > "$REPOCOPY/agents-apk/prebuilt/rootbridge-agent-evil.apk.b64"
-dinst '' --separation
-check "Vierte App-Datei im Repo: agents-install bekommt einen Ordner mit genau den drei geprüften Apps" \
-      "rootbridge-agent-claude.apk,rootbridge-agent-codex.apk,rootbridge-agent-opencode.apk" "$(cat "$LOG.dir")"
-rm -f "$REPOCOPY/agents-apk/prebuilt/rootbridge-agent-evil.apk.b64"
 
 # --- --no-separation: the way back, once; without separation nothing is called
 H="$T/h6"; mkdir -p "$H"

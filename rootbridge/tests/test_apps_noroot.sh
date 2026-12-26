@@ -36,6 +36,8 @@ PY
 }
 for n in claude codex; do apk "$LIB/agents-apk/rootbridge-agent-$n.apk" "new $n" ours; done
 cp "$LIB/agents-apk/rootbridge-agent-claude.apk" "$T/dl/"
+echo apps-9 > "$LIB/agents-apk/RELEASE"; (cd "$LIB/agents-apk" && sha256sum -- *.apk > SHA256SUMS)
+printf '#!/bin/bash\nexit 1\n' > "$T/stubs/curl"      # no network
 # termux_apk <name of a class>: the Termux that is installed
 termux_apk() { python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("classes2.dex", "Lcom/termux/app/%s;" % sys.argv[2])' "$INST/com.termux" "$1"; }
 termux_apk ApkInstaller
@@ -111,10 +113,14 @@ apk "$INST/$PKG.claude" "old claude" ours; touch "$INST/no"; rb update; rm "$INS
 check "update, in Android abgelehnt: keine Pakete"          "1 0" "$RC $(called ' run ')"
 apk "$INST/$PKG.claude" "old claude" other; rb agents-renew --update
 check "agents-renew: ein anderer Schlüssel lässt sich nicht erneuern" "0 1 0" "$RC $(said '^claude: veraltet, und mit einem anderen Schlüssel') $(called '^open')"
-cp "$LIB/agents-apk/rootbridge-agent-claude.apk" "$T/good"; apk "$LIB/agents-apk/rootbridge-agent-claude.apk" "empty claude" ours
-apk "$INST/$PKG.claude" "mine" ours; rb update guest
-check "Die mitgelieferte App startet noch keinen Gast: die installierte bleibt" "0 1 1 0" "$RC $(said '^claude: zu dieser Rootbridge gehört noch keine App') $(said '^codex: aktuell$') $(called '^open')"
-cp "$T/good" "$LIB/agents-apk/rootbridge-agent-claude.apk"
+mv "$LIB/agents-apk/rootbridge-agent-claude.apk" "$T/good"; apk "$INST/$PKG.claude" "mine" ours; rb update guest
+check "Die neue App ist noch nicht geladen, kein Netz: Meldung, die installierte bleibt" "1 1 0" \
+      "$RC $(said 'rootbridge-agent-claude.apk ließ sich nicht laden') $(called '^open')"
+rb agents-renew --check
+check "agents-renew --check braucht kein Netz" "0 1 1" "$RC $(said '^claude: veraltet') $(said '^codex: aktuell$')"
+cp "$T/good" "$INST/$PKG.claude"; rb update guest
+check "Alle Apps sind aktuell: update guest braucht sie nicht zu laden" "0 1" "$RC $(said '^claude: aktuell$')"
+mv "$T/good" "$LIB/agents-apk/rootbridge-agent-claude.apk"
 rm "$INST/$PKG.claude"; rb agents-renew --check
 check "agents-renew --check: die App ist weg"               1 "$(said '^claude: ohne App$')"
 rb update apt

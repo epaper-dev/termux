@@ -18,8 +18,8 @@
 #
 # --root / --no-root: whether the phone has root (PHONE_ROOT in the config). Without the option the installer looks for su itself. Without root
 # everything works but the root commands, the side key and headset key, and the separation of the agents.
-# --separation: the agents run under their own Android user numbers (root): the installer puts the three small apps of
-# agents-apk/prebuilt on the phone (the ones that are missing), copies the guest and protects the hooks. --no-separation brings it
+# --separation: the agents run under their own Android user numbers (root): the installer loads the three small apps from the release that
+# agents-apk/prebuilt names, installs the ones that are missing, copies the guest and protects the hooks. --no-separation brings it
 # all back (rootbridge separation off). The uninstaller does that too, and asks about the apps.
 #
 # Questions: all of them come first, before anything is installed; then the installation runs through. On a terminal each
@@ -898,7 +898,7 @@ pkg_for() {
 if [ "$DO_SETUP" = 1 ] && [ "$DEPS" = 1 ] && command -v pkg >/dev/null 2>&1; then
     need_pkgs=""
     # openssl: the backup in /sdcard/backup/termux encrypts its secrets with it
-    for c in tmux proot-distro python3 sha256sum stat timeout setsid termux-open-url termux-dialog openssl; do
+    for c in tmux proot-distro python3 curl sha256sum stat timeout setsid termux-open-url termux-dialog openssl; do
         command -v "$c" >/dev/null 2>&1 && continue
         p="$(pkg_for "$c")"
         case " $need_pkgs " in *" $p "*) ;; *) need_pkgs="$need_pkgs $p" ;; esac
@@ -975,11 +975,9 @@ put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbr
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-renew.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-renew.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-renew.sh ließ sich nicht schreiben"
-# the apps of the agents, for rootbridge agents-renew (it checks their certificate)
-mkdir -p "$PREFIX/lib/termux-rootbridge/agents-apk"
-for n in claude codex opencode; do
-    base64 -d "$REPO/agents-apk/prebuilt/rootbridge-agent-$n.apk.b64" > "$PREFIX/lib/termux-rootbridge/agents-apk/rootbridge-agent-$n.apk" 2>/dev/null \
-        || say "Die App von $n ließ sich nicht ablegen (agents-apk/prebuilt)"
+# the apps of the agents: rootbridge loads them from their release (agents-install, agents-renew) when they are needed
+for f in RELEASE SHA256SUMS; do
+    put_data "$REPO/agents-apk/prebuilt/$f" "$PREFIX/lib/termux-rootbridge/agents-apk/$f" 644 || [ $? = 1 ] || die "agents-apk/$f ließ sich nicht schreiben"
 done
 put_data "$REPO/termux/lib/rootbridge-guest-update.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-guest-update.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-guest-update.sh ließ sich nicht schreiben"
@@ -1752,7 +1750,7 @@ if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
     cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
-# the separation, in one go: the apps that are missing (the files of agents-apk/prebuilt as text, decoded, root, with the checksums shown), the move of
+# the separation, in one go: the apps that are missing (root, with the checksums shown), the move of
 # the guest, the protection. A run that is cut off is carried on by the next one (the choice is stored). Nothing here ends the installer.
 if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
     # an agent that has no number yet (a separation made when only one app was there) gets its app and a second run of setup
@@ -1771,32 +1769,20 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
         [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
     else
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
-        # the apps lie in the repo as text (.b64, so that a review can read them); only the three expected ones are decoded into a folder of
-        # their own and checked there (agents-install takes every rootbridge-agent-*.apk of its folder)
-        APK_STAGE="$(mktemp -d)" || die "Der Zwischenordner für die Apps ließ sich nicht anlegen"
-        for n in claude codex opencode; do base64 -d "$REPO/agents-apk/prebuilt/rootbridge-agent-$n.apk.b64" > "$APK_STAGE/rootbridge-agent-$n.apk" 2>/dev/null; done
-        if ! { grep -E ' rootbridge-agent-(claude|codex|opencode)\.apk$' "$REPO/agents-apk/prebuilt/SHA256SUMS" > "$APK_STAGE/SHA256SUMS" \
-                && [ "$(wc -l < "$APK_STAGE/SHA256SUMS")" -eq 3 ] && (cd "$APK_STAGE" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }; then
-            say "Trennung nicht eingerichtet: die Prüfsummen der Apps in agents-apk/prebuilt stimmen nicht (oder die Textdateien sind keine gültige Base64-Kodierung)."
-            SEP_RC=1
+        say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
+        # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
+        # setup does not copy a guest in use
+        if "$PREFIX/bin/rootbridge" agents-install --yes && "$PREFIX/bin/rootbridge" stop \
+                && { n=0; while tmux has-session -t "=ubuntu-apt" 2>/dev/null && [ "$n" -lt 120 ]; do
+                         [ "$n" -ne 0 ] || say "Das Paket-Update des Gastes läuft noch: ich warte darauf (höchstens 20 Minuten) ..."
+                         sleep 10; n=$((n + 1))
+                     done; true; } \
+                && "$PREFIX/bin/rootbridge" separation setup --yes; then
+            say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
         else
-            rm -f "$APK_STAGE/SHA256SUMS"
-            say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
-            # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
-            # setup does not copy a guest in use
-            if "$PREFIX/bin/rootbridge" agents-install --yes "$APK_STAGE" && "$PREFIX/bin/rootbridge" stop \
-                    && { n=0; while tmux has-session -t "=ubuntu-apt" 2>/dev/null && [ "$n" -lt 120 ]; do
-                             [ "$n" -ne 0 ] || say "Das Paket-Update des Gastes läuft noch: ich warte darauf (höchstens 20 Minuten) ..."
-                             sleep 10; n=$((n + 1))
-                         done; true; } \
-                    && "$PREFIX/bin/rootbridge" separation setup --yes; then
-                say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
-            else
-                say "Trennung nicht abgeschlossen (siehe oben; Sitzungen und Fenster im Gast schließen). Noch einmal: bash install.sh"
-                SEP_RC=1
-            fi
+            say "Trennung nicht abgeschlossen (siehe oben; Sitzungen und Fenster im Gast schließen). Noch einmal: bash install.sh"
+            SEP_RC=1
         fi
-        rm -rf "$APK_STAGE"
     fi
 fi
 if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then

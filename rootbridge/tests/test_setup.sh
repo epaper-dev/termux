@@ -67,7 +67,7 @@ echo "pkg $* [DEBIAN_FRONTEND=${DEBIAN_FRONTEND:-}]" >> "$STUB_LOG"
 [ -z "${STUB_PKG_FAIL:-}" ] || exit 1
 for a in "$@"; do
     case "$a" in
-        tmux|proot-distro) cp "$STUB_AV/$a" "$STUB_BIN/$a" ;;
+        tmux|proot-distro|curl) cp "$STUB_AV/$a" "$STUB_BIN/$a" ;;
         termux-api) cp "$STUB_AV/termux-open-url" "$STUB_AV/termux-dialog" "$STUB_BIN/" ;;
         python) ln -sf "$STUB_REAL_PYTHON" "$STUB_BIN/python3" ;;
         coreutils) for c in stat timeout sha256sum; do
@@ -203,7 +203,7 @@ envrun() {
 }
 rinstall() { envrun bash "$INSTALL" --no-migrate --no-colors --no-extra-keys --no-voice --autonomous no "$@" > "$E/out.log" 2>&1; }
 
-ALL_DEPS="tmux proot-distro python3 setsid termux-open-url termux-dialog"
+ALL_DEPS="tmux proot-distro python3 curl setsid termux-open-url termux-dialog"
 
 # =========================================================== A. install.sh, fresh device
 newenv a1
@@ -295,13 +295,13 @@ check "A11 --setup (Altlast) wird angenommen"                   0 "$?"
 check "A11 --setup: dieselbe Einrichtung wie ohne Option"       1 "$(count "$LOG" '^pkg install')"
 
 # a package that is half there: only the missing one is installed
-newenv a3 tmux proot-distro python3 setsid
+newenv a3 tmux proot-distro python3 curl setsid
 rinstall --no-guest
 check "A3 nur termux-api fehlt: läuft durch"                    0 "$?"
 check "A3 nur termux-api wird installiert"                      "pkg install -y -o Dpkg::Options::=--force-confold -o APT::Install-Recommends=false termux-api [DEBIAN_FRONTEND=noninteractive]" "$(grep '^pkg ' "$LOG")"
 
 # stat, timeout and sha256sum all come from coreutils: named once
-HIDE="stat timeout sha256sum" newenv a10 tmux proot-distro python3 setsid termux-open-url termux-dialog
+HIDE="stat timeout sha256sum" newenv a10 tmux proot-distro python3 curl setsid termux-open-url termux-dialog
 rinstall --no-guest
 check "A10 coreutils fehlt: läuft durch"                        0 "$?"
 check "A10 coreutils wird genau einmal genannt"                 "pkg install -y -o Dpkg::Options::=--force-confold -o APT::Install-Recommends=false coreutils [DEBIAN_FRONTEND=noninteractive]" "$(grep '^pkg ' "$LOG")"
