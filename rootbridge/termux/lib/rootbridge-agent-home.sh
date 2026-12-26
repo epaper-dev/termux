@@ -47,8 +47,8 @@ read_reviewers() {
     reviewers=$(echo "$reviewers" | tr ',' ' ')
 }
 
-# fill_home: see above; the owner and the rights are the matter of the caller
-fill_home() {
+# home_paths: sets paths to the ones of the lists that the agent gets (after read_reviewers)
+home_paths() {
     case $name in
         claude)
             paths="$shared $claude_tool"
@@ -58,6 +58,11 @@ fill_home() {
         opencode) paths="$shared $opencode_tool" ;;
         *) die "unbekannter Agent: $name" ;;
     esac
+}
+
+# fill_home: see above; the owner and the rights are the matter of the caller
+fill_home() {
+    home_paths
     for f in $paths; do copy_path "$f"; done
     # the login, the settings and the model of its own reviewer OpenCode, from a restored backup or an earlier separation (instead of
     # the model of OpenCode)

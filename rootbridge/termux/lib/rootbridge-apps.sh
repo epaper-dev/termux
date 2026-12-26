@@ -57,9 +57,24 @@ app_copy() {
     done
 }
 
+# app_kb <path>: its size in KB. What Termux may not read is not counted (places for bindings of proot, app_copy leaves them out)
+app_kb() { [ -d "$1" ] || { echo 0; return; }; du -sk "$1" 2>/dev/null | cut -f1; }
+
+# app_home_kb <agent> <the old guest>: the size of what its home gets
+app_home_kb() (
+    # shellcheck disable=SC2034  # for rootbridge-agent-home.sh
+    name="$1" guest="$2" tpl="$2/root"
+    # shellcheck source=rootbridge-agent-home.sh
+    . "$RB_LIB_DIR/rootbridge-agent-home.sh"
+    read_reviewers
+    home_paths
+    # shellcheck disable=SC2154  # set by home_paths
+    cd "$tpl" && du -skc $paths 2>/dev/null | tail -n 1 | cut -f1
+)
+
 # app_setup <the old guest> <1: do not ask>
 app_setup() {
-    local src="$1" yes="$2" agent all root free answer
+    local src="$1" yes="$2" agent system home need=0 most=0 free answer
     local -a NEW
     app_way || { ! separated && [ ! -e "$RB_SEPARATION_COPY" ]; } \
         || die "Es gibt schon eine Kopie des Gastes, die Android-Root gehört: ohne Root lässt sich daran nichts ändern"
@@ -68,12 +83,18 @@ app_setup() {
         separated || die "Keine App eines Agenten ist da: erst die Apps installieren (agents-apk/README.md)"
         echo "Nichts zu tun."; return 0
     fi
-    all="$(du -sk "$src" | cut -f1)"; root="$(du -sk "$src/root" | cut -f1)"
+    system=$(($(app_kb "$src") - $(app_kb "$src/root")))
+    for agent in "${NEW[@]}"; do
+        home="$(app_home_kb "$agent" "$src")"
+        need=$((need + system + home))
+        [ "$agent" != claude ] || need=$((need + $(app_kb "$src/root/work")))
+        [ "$home" -le "$most" ] || most="$home"
+    done
+    need=$((need + most))      # a home is put together in /tmp of the old guest first
     free="$(df -Pk "$HOME" | { read -r _; read -r _ _ _ free _; echo "$free"; })"
-    # each app gets the system, and its share of /root is at most all of it, which also lies in /tmp for a moment
-    echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes (${NEW[*]}, je höchstens $((all / 1024)) MB, frei sind $((free / 1024)) MB)."
+    echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes (${NEW[*]}): zusammen rund $((need / 1024)) MB, frei sind $((free / 1024)) MB."
     echo "Claude übernimmt den Arbeitsordner, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
-    [ "$free" -gt $((all * ${#NEW[@]} + root + RB_APPS_RESERVE_KB)) ] || die "Zu wenig Platz (es müssen $((RB_APPS_RESERVE_KB / 1024)) MB frei bleiben)"
+    [ "$free" -gt $((need + RB_APPS_RESERVE_KB)) ] || die "Zu wenig Platz (es müssen $((RB_APPS_RESERVE_KB / 1024)) MB frei bleiben)"
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt umziehen? [j/N] " answer || answer=""
         case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac

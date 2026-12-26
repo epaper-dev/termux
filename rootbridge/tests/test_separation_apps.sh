@@ -19,6 +19,7 @@ for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
 echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
+mkdir -m 000 "$OLD/sdcard"      # the place of a binding that Termux may not read
 echo one > "$OLD/root/work/proj/a"; ln "$OLD/root/work/proj/a" "$OLD/root/work/proj/b"
 
 # the app: info, pair, unpack, remove, and run with /root and /root/work in its folders
@@ -88,6 +89,10 @@ called() { grep -c -- "$1" "$LOG"; }
 there() { local f r=""; for f; do [ -e "$f" ] && r+="ja " || r+="nein "; done; echo "${r% }"; }
 
 # --- setup
+head -c 30000000 /dev/zero > "$OLD/root/other"; head -c 5500000 /dev/zero > "$OLD/root/work/big"
+FREE=3020000 rb n separation setup      # what no agent gets does not count, the work counts once
+check "Der Platz reicht: es wird gefragt"                  "0 1" "$RC $(said 'zusammen rund 5 MB')"
+rm "$OLD/root/other" "$OLD/root/work/big"
 FREE=1000 rb j separation setup
 check "Zu wenig Platz: Meldung, nichts kopiert"            "1 1 0" "$RC $(said 'Zu wenig Platz') $(called unpack)"
 rb n separation setup
@@ -99,6 +104,7 @@ check "Ja: Claude und Codex, OpenCode ist nicht installiert" "0 claude,codex" "$
 check "su wird nie gestartet"                              0 "$(called '^su')"
 check "Der Gast ohne /root, /tmp und die Links von proot"  "ja ja nein nein nein" \
       "$(there "$APPS/codex/guest/usr/bin/tool" "$APPS/codex/guest/tmp" "$APPS/codex/guest/tmp/left" "$APPS/codex/guest/root/.claude" "$APPS/codex/guest/.l2s")"
+check "Was Termux nicht lesen darf, bleibt weg"            nein "$(there "$APPS/codex/guest/sdcard")"
 check "Claude: Gespräche, Schlüssel, keine Shell-Historie, kein Codex-Login" "ja ja nein nein" \
       "$(there "$APPS/claude/home/.claude/talk" "$APPS/claude/home/.ssh/id" "$APPS/claude/home/.bash_history" "$APPS/claude/home/.codex/auth.json")"
 check "Codex: sein Login, keine Schlüssel, nichts von Claude" "ja nein nein" \
