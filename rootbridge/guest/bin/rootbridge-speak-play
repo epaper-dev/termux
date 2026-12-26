@@ -6,6 +6,8 @@ streams of others. Termux' PulseAudio has an input for each rate that takes raw 
 (termux/pulse/default.pa, module-simple-protocol-tcp, 127.0.0.1): this program sends the sound there. It takes the arguments
 of play and looks only at -r <rate>; the rest is the format that speak.py always uses (-t raw -e signed -b 16 -c 1).
 
+With RB_SOUND the app of the agent plays instead (rbsound.py): it takes every rate.
+
 It sends in real time (at most LEAD seconds ahead of what has been played), so that a stop is heard at once: a connection that
 ends cuts the sound off after what the server holds, which is about half a second at most. At the end of the input it waits
 until the sound has been played, as play does, so the next text does not start over it. Exit status 1 when the input is not
@@ -16,6 +18,7 @@ import sys
 import time
 
 HOST = os.environ.get("RB_SPEAK_PLAY_HOST", "127.0.0.1")
+SOUND = os.environ.get("RB_SOUND")
 PORTS = {rate: 47000 + rate // 100 for rate in (8000, 16000, 22050, 24000)}   # the same as in termux/pulse/default.pa
 LEAD = 0.25       # seconds of sound that may be ahead of the clock
 TAIL = 0.4        # what the server and the speaker still need after the last byte
@@ -54,15 +57,23 @@ def play(stdin, out, rate, now=time.monotonic, sleep=time.sleep):
     return seconds
 
 
+def connect(rate):
+    if not SOUND:
+        return socket.create_connection((HOST, PORTS[rate]), timeout=5)
+    sys.path.insert(0, os.environ.get("ROOTBRIDGE_LIB_DIR", "/usr/local/lib/termux-rootbridge"))
+    import rbsound
+    return rbsound.connect("play %d" % rate)
+
+
 def main(args):
     rate = rate_of(args)
     if rate not in PORTS:
         print("rootbridge-speak-play: rate %s is not offered (%s)" % (rate or "?", ", ".join(map(str, PORTS))), file=sys.stderr)
         return 1
     try:
-        out = socket.create_connection((HOST, PORTS[rate]), timeout=5)
-    except OSError as e:
-        print("rootbridge-speak-play: no sound input at %s:%d: %s" % (HOST, PORTS[rate], e), file=sys.stderr)
+        out = connect(rate)
+    except (ImportError, OSError) as e:
+        print("rootbridge-speak-play: no sound input at %s: %s" % ("the app" if SOUND else "%s:%d" % (HOST, PORTS[rate]), e), file=sys.stderr)
         return 1
     out.settimeout(None)
     try:

@@ -8,7 +8,9 @@ number of another app, so the app starts it itself.
                                                                       the tar that the command writes (inside the guest, --hard-dereference).
                                                                       When it fails, the app keeps nothing; a home and a work folder stay
   rootbridge-app-run.py remove PACKAGE SECRET                         deletes the guest in the app, with the home and the work of the agent
-  rootbridge-app-run.py record PACKAGE SECRET SECONDS                 raw sound of the microphone (16 bit, mono, 16000 a second)
+  rootbridge-app-run.py sound  PACKAGE SECRET on|off PID              the loudspeaker of the app for the agent, and with on its microphone, while the
+                                                                      process PID runs and `rootbridge voice` allows it. Prints RB_SOUND for the guest and whether there is a
+                                                                      microphone (on|off)
   rootbridge-app-run.py run    PACKAGE SECRET [NAME=VALUE ...] -- COMMAND...   the command in the guest, with this environment
 
 This program waits on a port of its own and tells the app the port, a token and the secret of the pairing; the app connects. Whoever connects
@@ -36,9 +38,11 @@ import tty
 
 CODE = "dev.epaper.rootbridge.agent"    # the names in the app, whatever its package is called
 GUEST_EXCHANGE = os.environ.get("RB_GUEST_EXCHANGE", "/data/data/com.termux/files/home/.rootbridge")
+SOUND = os.path.join(os.path.expanduser("~"), ".cache", "rootbridge-sound")    # rootbridge, app_sound_set
 # the file beside this one (not an import: the search path of Python stays as it is)
 Mirror = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rootbridge_exchange.py"))["Mirror"]
 BLOCK = 65536
+SOUND_IS_OFF = 3    # the exit status
 WINDOW = 1 << 20    # so much input may be on its way to a program that does not read it; no frame is larger
 sending = threading.Lock()
 
@@ -97,15 +101,13 @@ def accept(server, token, seconds):
             raise TimeoutError
 
 
-def call(am, package, seconds, late, secret=None):
+def call(am, package, seconds, late, secret=None, token=None):
     """Tells the app where this program waits, and returns the connection."""
-    token = secrets.token_hex(32)
+    token = token or secrets.token_hex(32)
     with socket.create_server(("127.0.0.1", 0)) as server:
         extras = ["--ei", "port", str(server.getsockname()[1]), "--es", "token", token]
         if secret:
             extras += ["--es", "secret", secret]
-        else:
-            print("Bitte in der App erlauben. Sie zeigt die Nummer %04d." % (int(token[:8], 16) % 10000), flush=True)
         started = subprocess.run([os.environ.get("RB_AM_CMD", "am"), *am, *extras], stdin=subprocess.DEVNULL, capture_output=True, text=True)
         output = (started.stdout + started.stderr).strip()
         if started.returncode or "Error" in output or "Exception" in output:
@@ -215,13 +217,17 @@ def hand_out(link, room, mirror):
         return 1
 
 
-def ask(package, secret_file, extras, request=None, make=None):
-    """Asks the app and hands input and output on; returns the exit status. The request is for session.py, make the command that writes the input."""
+def read_secret(package, secret_file):
     try:
         with open(secret_file) as fh:
-            secret = fh.read().strip()
+            return fh.read().strip()
     except OSError:
         fail("Die App %s ist noch nicht mit Termux gekoppelt" % package)
+
+
+def ask(package, secret_file, extras, request=None, make=None):
+    """Asks the app and hands input and output on; returns the exit status. The request is for session.py, make the command that writes the input."""
+    secret = read_secret(package, secret_file)
     link = call(["startservice", "-n", "%s/%s.SessionService" % (package, CODE), *extras], package, 30,
                 "Die App %s hat sich nicht gemeldet. Ist sie noch mit diesem Termux gekoppelt, und darf sie im Hintergrund laufen (in der App: "
                 "Rechte erlauben)?" % package, secret)
@@ -251,8 +257,10 @@ def ask(package, secret_file, extras, request=None, make=None):
 
 
 def pair(package, secret_file):
+    token = secrets.token_hex(32)
+    print("Bitte in der App erlauben. Sie zeigt die Nummer %04d." % (int(token[:8], 16) % 10000), flush=True)
     link = call(["start", "-n", "%s/%s.MainActivity" % (package, CODE), "-a", CODE + ".PAIR"], package, 180,
-                "Die App wurde nicht erlaubt (oder es dauerte länger als drei Minuten).")
+                "Die App wurde nicht erlaubt (oder es dauerte länger als drei Minuten).", token=token)
     kind, secret = read_frame(link)
     if kind != b"o" or len(secret) != 65 or read_frame(link) != (b"q", b"\0"):
         fail("Die App hat unerwartet geantwortet")
@@ -265,10 +273,97 @@ def pair(package, secret_file):
     return 0
 
 
+def open_sound(package, secret_file, microphone, token):
+    """Returns the connection that keeps the sound of the app open, and what the app says about it."""
+    link = call(["startservice", "-n", "%s/%s.SessionService" % (package, CODE), "--es", "action", "sound", "--ez", "microphone", microphone],
+                package, 10, "Die App %s gibt keinen Ton" % package, read_secret(package, secret_file), token)
+    try:
+        link.settimeout(10)
+        kind, answer = read_frame(link)
+        if kind != b"o":
+            raise ValueError
+        return link, json.loads(answer)
+    except (OSError, EOFError, ValueError):
+        link.close()
+        fail("Die App %s gibt keinen Ton" % package)
+
+
+def runs(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:    # the session has the number of the agent
+        pass
+    return True
+
+
+def allowed(microphone):
+    """What the session gets of the sound now: "true" and "false" are the switch of the microphone, None is no sound at all. `rootbridge voice`
+    writes on, play or off into the file SOUND; without it nothing is held back."""
+    try:
+        with open(SOUND) as fh:
+            state = fh.read().strip()
+    except OSError:
+        state = "on"
+    return {"off": None, "play": "false"}.get(state, microphone)
+
+
+def end_sound(link):
+    """The app hangs up when nothing records and plays any more."""
+    try:
+        link.shutdown(socket.SHUT_WR)
+        link.settimeout(5)
+        while link.recv(BLOCK):
+            pass
+    except OSError:
+        pass
+    link.close()
+
+
+def sound(package, secret_file, microphone, pid):
+    """While the sound is open, this holds SOUND.lock together with those of the other sessions: `rootbridge voice stop` waits for it."""
+    token = secrets.token_hex(32)
+    current = allowed(microphone)
+    if current is None:
+        fail("Der Ton ist aus: rootbridge voice start", SOUND_IS_OFF)
+    os.makedirs(os.path.dirname(SOUND), exist_ok=True)
+    lock = open(SOUND + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    link, state = open_sound(package, secret_file, current, token)
+    print(token, "on" if state["microphone"] else "off", flush=True)
+    if os.fork():
+        return 0
+    os.setsid()    # the terminal of the session may close first
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(nothing, fd)
+    while runs(pid):
+        wanted = allowed(microphone)
+        if link:
+            if select.select([link], [], [], 1)[0] or wanted != current:    # Android has ended the app, or the switch has changed
+                end_sound(link)
+                link = None
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        elif wanted is None:
+            time.sleep(1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            try:
+                link, _ = open_sound(package, secret_file, wanted, token)
+                current = wanted
+            except SystemExit:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                time.sleep(30)
+    return 0
+
+
 def main(args):
     if len(args) < 3:
         fail(__doc__, 2)
     action, package, secret_file, *rest = args
+    if action == "sound" and len(rest) == 2 and rest[0] in ("on", "off"):
+        return sound(package, secret_file, "true" if rest[0] == "on" else "false", int(rest[1]))
     if action == "pair":
         return pair(package, secret_file)
     extras = ["--es", "action", action]
@@ -276,8 +371,6 @@ def main(args):
         return ask(package, secret_file, extras)
     if action == "unpack" and len(rest) > 2 and rest[1] == "--":
         return ask(package, secret_file, extras + ["--es", "part", rest[0]], make=rest[2:])
-    if action == "record" and len(rest) == 1:
-        return ask(package, secret_file, extras + ["--ei", "seconds", str(int(rest[0]))])
     if action == "run" and "--" in rest[:-1]:
         split = rest.index("--")
         terminal = os.isatty(0) and os.isatty(1)

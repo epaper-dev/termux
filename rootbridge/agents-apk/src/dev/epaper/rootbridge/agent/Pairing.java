@@ -9,7 +9,8 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 
 /**
- * The secret that Termux shows with every request. The app makes it when the user allows Termux to use the app; a new one replaces the old one.
+ * The secret that Termux shows with every request. The app makes it when the user allows Termux to use the app, or root brings one (RootPairing);
+ * a new one replaces the old one.
  * The agent runs under the number of the app and can read it: it only opens this app, where the agent is already.
  */
 final class Pairing {
@@ -30,8 +31,12 @@ final class Pairing {
 
     static String renew(Context context) {
         String secret = String.format("%064x", new BigInteger(256, new SecureRandom()));
-        store(context).edit().putString(SECRET, secret).commit();
+        set(context, secret);
         return secret;
+    }
+
+    static void set(Context context, String secret) {
+        store(context).edit().putString(SECRET, secret).commit();
     }
 
     /** Four digits that Termux and the app show, so that the user sees that both mean the same request. */

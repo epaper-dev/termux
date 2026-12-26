@@ -108,6 +108,7 @@ STUB
 # pm: the apps that STUB_APPS names (words "name:uid") are installed
 cat > "$T/stubs/pm" <<'STUB'
 #!/bin/bash
+[[ "$1" != grant && "$1" != revoke ]] || { echo "pm $*" >> "$STUB_LOG"; exit 0; }
 for a in $STUB_APPS; do
     [ "${*: -1}" = "dev.epaper.rootbridge.agent.${a%%:*}" ] && echo "package:${*: -1} uid:${a##*:}"
 done
@@ -119,6 +120,14 @@ cat > "$T/stubs/dumpsys" <<'STUB'
 case " ${STUB_STORAGE:-} " in *" ${2##*.} "*) g=true ;; *) g=false ;; esac
 echo "        android.permission.READ_EXTERNAL_STORAGE: granted=true, flags=[ USER_SET ]"
 echo "        android.permission.WRITE_EXTERNAL_STORAGE: granted=$g, flags=[ USER_SET ]"
+[ -z "${STUB_PROVIDER:-}" ] || echo "      [$2.pairing]:"
+echo "        android.permission.RECORD_AUDIO: granted=${STUB_MIC:-false}, flags=[ ${STUB_MIC_FLAGS:-USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED}]"
+STUB
+# content: the app takes the secret of the pairing
+cat > "$T/stubs/content" <<'STUB'
+#!/bin/bash
+echo "content $*" >> "$STUB_LOG"
+echo "Result: Bundle[{paired=true}]"
 STUB
 # tmux: a session exists once new-session made it, unless STUB_TMUX_DIES says it ends at once
 cat > "$T/stubs/tmux" <<'STUB'
@@ -533,6 +542,56 @@ rm -f "$T/pa-down"
 run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "Ton: wieder alles da: RB_SPEAK_PLAY gesetzt" 1 "$(has "$call" "RB_SPEAK_PLAY")"
+
+# the sound of the agent's app: it plays without PulseAudio and records for Claude, without the cookie
+sound="$T/lib/termux-rootbridge/rootbridge-app-run.py" rec="$DEST/guest/usr/local/lib/termux-rootbridge/rec"
+printf 'import sys\nassert sys.argv[1] == "sound" and int(sys.argv[5])\nprint("rootbridge.sound." + sys.argv[2].rsplit(".", 1)[1], sys.argv[4])\n' > "$sound"
+: > "$STUB_LOG"; run agent-run claude /bin/true
+check "App-Ton: eine App von vorher wird nicht gekoppelt" "0 nein" "$(grep -c '^content' "$STUB_LOG") $(exists "$CFG/app-secrets/claude")"
+STUB_PROVIDER=1 run agent-run claude /bin/true; STUB_PROVIDER=1 run agent-run codex /bin/true
+secret="$(cat "$CFG/app-secrets/claude")"
+check "App-Ton: Root koppelt die App, das Geheimnis hat nur Termux" "1 64 600 0" \
+    "$(grep -c "^content call --uri content://dev.epaper.rootbridge.agent.claude.pairing --method pair --arg $secret\$" "$STUB_LOG") ${#secret} $(stat -c %a "$CFG/app-secrets/claude") $(has "$(grep '^su-agent' "$STUB_LOG")" "RB_SOUND")"
+: > "$STUB_LOG"; STUB_PROVIDER=1 run agent-run claude /bin/true
+check "App-Ton: gekoppelt wird nur einmal" 0 "$(grep -c '^content' "$STUB_LOG")"
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "App-Ton: ein Gast ohne rec (Kopie von vor dem Programm) bleibt bei PulseAudio und dem Cookie" "0 1 0" \
+    "$(has "$call" "RB_SOUND") $(has "$call" " PULSE_COOKIE=$guestcookie ") $(grep -c '^pm grant' "$STUB_LOG")"
+player="$DEST/guest/usr/local/bin/rootbridge-speak-play"; cp "$player" "$T/player.keep"; echo '# RB_SOUND' >> "$player"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "App-Ton: ein Gast ohne rec spielt über die App und behält für das Mikrofon den Cookie" "1 0 1" \
+    "$(has "$call" " RB_SOUND=rootbridge.sound.claude ") $(has "$call" "RB_SOUND_MIC") $(has "$call" " PULSE_COOKIE=$guestcookie ")"
+mkdir -p "${rec%/*}"; printf '#!/bin/sh\n' > "$rec"; chmod +x "$rec"; : > "$T/pa-down"
+run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "App-Ton: Claude spielt und nimmt über die App auf, auch ohne PulseAudio; kein Cookie, auch keine Kopie" "1 1 1 1 0 nein" \
+    "$(has "$call" " RB_SOUND=rootbridge.sound.claude ") $(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play") $(has "$call" " RB_SOUND_MIC=on RB_PTT_WATCH=on ") $(has "$call" " RB_PTT_BEEP=on ") $(has "$call" "cookie") $(exists "$DEST/audio/cookie-claude")"
+run agent-run codex /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "App-Ton: Codex spielt nur" "1 0" "$(has "$call" " RB_SOUND=rootbridge.sound.codex ") $(has "$call" "RB_PTT_")"
+rm -f "$T/pa-down"
+printf 'print("rootbridge.sound.x off")\n' > "$sound"
+: > "$STUB_LOG"; run agent-run claude /bin/true
+check "App-Ton: eine App von vorher bekommt kein Mikrofonrecht, auch mit neuem Gast" 0 "$(grep -c '^pm grant' "$STUB_LOG")"
+STUB_PROVIDER=1 run agent-run claude /bin/true
+call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
+check "App-Ton: darf die App noch nicht aufnehmen, bleibt es beim Cookie, und sie bekommt das Recht" "1 0 1 1" \
+    "$(has "$call" " RB_SOUND=rootbridge.sound.x ") $(has "$call" "RB_SOUND_MIC") $(has "$call" " PULSE_COOKIE=$guestcookie ") $(grep -c '^pm grant dev.epaper.rootbridge.agent.claude android.permission.RECORD_AUDIO' "$STUB_LOG")"
+: > "$STUB_LOG"; STUB_PROVIDER=1 STUB_MIC_FLAGS="USER_SET" run agent-run claude /bin/true
+check "App-Ton: hat der Nutzer das Mikrofon selbst verboten, bleibt es dabei" 0 "$(grep -c '^pm grant' "$STUB_LOG")"
+printf 'import sys; sys.exit(3)\n' > "$sound"; : > "$STUB_LOG"; STUB_PROVIDER=1 run agent-run claude /bin/true
+check "App-Ton: nach voice stop kein neues Koppeln" 0 "$(grep -c '^content' "$STUB_LOG")"
+printf 'import sys; sys.exit(1)\n' > "$sound"; STUB_PROVIDER=1 run agent-run claude /bin/true
+check "App-Ton: antwortet die App nicht (neu installiert), wird sie neu gekoppelt" "1 nein" \
+    "$(grep -c '^content' "$STUB_LOG") $([ "$secret" = "$(cat "$CFG/app-secrets/claude")" ] && echo ja || echo nein)"
+rm "$rec"; cp "$CFG/config" "$T/config.keep"; echo VOICE=off >> "$CFG/config"
+: > "$STUB_LOG"; STUB_MIC=true run agent-run claude /bin/true
+check "App-Ton: mit VOICE=off nimmt Root das Mikrofonrecht wieder zurück, auch wenn rec schon weg ist" "0 1" "$RC $(grep -c '^pm revoke dev.epaper.rootbridge.agent.claude android.permission.RECORD_AUDIO' "$STUB_LOG")"
+: > "$STUB_LOG"; STUB_MIC=true STUB_MIC_FLAGS=USER_SET run agent-run claude /bin/true
+check "App-Ton: hat der Nutzer es selbst erlaubt, bleibt es" 0 "$(grep -c '^pm revoke' "$STUB_LOG")"
+mv "$T/config.keep" "$CFG/config"
+mv "$T/player.keep" "$player"; rm -rf "$sound" "$CFG/app-secrets"
 
 # the voice assistant on but reading aloud off (VOICE=on, SPEAK=off): neither the player nor the recording of the voice
 printf 'DISTRO=debian\nVOICE=on\nSPEAK=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"

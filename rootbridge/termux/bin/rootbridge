@@ -176,7 +176,8 @@ app_idle() {
 
 # app_variants <config of the guest>: which of the files in the app belong to a start (agents-apk/make-guest-files.sh): the settings of Claude
 # Code for the tools and switches of the config, and the language of reading aloud. Whether the commits are reviewed goes by RB_REVIEWERS, the
-# reviewers in the app: without any there was no Codex at the setup either, so its plugin has no program there
+# reviewers in the app: without any there was no Codex at the setup either, so its plugin has no program there. A microphone there is only through the
+# app (RB_SOUND_MIC): without it nothing offers to record your voice
 app_variants() {
     local conf="$1" settings=settings language
     if [ -n "$RB_REVIEWERS" ]; then
@@ -187,8 +188,9 @@ app_variants() {
     if [ "${SPEAK:-$VOICE}" = on ]; then settings+=-speak; fi
     language="$(head -c 2 "${conf%/etc/*}/usr/local/lib/termux-rootbridge/language" 2>/dev/null)"
     [ "$language" = en ] || language=de
-    # without root no microphone gets there yet
-    echo "$settings,language-$language,no-microphone"
+    settings+=",language-$language"
+    [ "$RB_SOUND_MIC" = on ] || settings+=,no-microphone
+    echo "$settings"
 }
 # app_conf <key> <value when it says nothing>: from $conf
 app_conf() {
@@ -232,11 +234,32 @@ app_prepare() {
     ( umask 077; sed -n "/^${1^^}_ARGS=/p; /^[A-Z_]*_ARGS=/d; /^REVIEWERS=/d; /^[A-Z_]*=/p" "$conf" > "$RB_GUEST_CONF.$$" && echo "REVIEWERS=${RB_REVIEWERS// /,}" >> "$RB_GUEST_CONF.$$" \
         && mv -f "$RB_GUEST_CONF.$$" "$RB_GUEST_CONF" ) 2>/dev/null \
         || { rm -f "$RB_GUEST_CONF.$$"; die "Die Konfiguration des alten Gastes ($DISTRO) ließ sich nicht lesen: install.sh noch einmal ausführen"; }
+    # sound: through the app, reading aloud with an older one through the inputs of PulseAudio as with root (then without a microphone)
+    app_sound "$1"
     RB_APP_VARIANTS="$(app_variants "$conf")"
-    # reading aloud goes through the inputs of PulseAudio as with root; the microphone and the recorded voice do not get there yet
     RB_AUDIO=""
-    if [ "${SPEAK:-$VOICE}" = on ] && rb_play_inputs_ok; then RB_AUDIO=play; fi
+    if [ "${SPEAK:-$VOICE}" = on ] && { [ -n "$RB_SOUND" ] || rb_play_inputs_ok; }; then RB_AUDIO=play; fi
     speak_seed "$1"
+}
+
+# app_sound <agent>: the loudspeaker of the agent's app for this session, and for Claude with VOICE=on its microphone. RB_SOUND becomes the way
+# to it (rbsound.py), RB_SOUND_MIC on when it records. Both stay empty with an app that cannot do it: then PulseAudio does (with root). RB_NEW_SECRET: with
+# root an app that Termux has no secret of gets this one at this start (rootbridge-agent-start.sh), and gives its sound from the next one on
+app_sound() {
+    local mic=off state pid="$BASHPID" secret="$RB_APP_SECRETS/$1" status=1
+    RB_SOUND="" RB_SOUND_MIC="" RB_NEW_SECRET=""
+    case $1 in claude|codex) ;; *) return 0 ;; esac
+    [ "$VOICE" = on ] || [ "${SPEAK:-}" = on ] || return 0
+    if [ "$1" = claude ]; then mic="$VOICE"; fi
+    if [ -e "$secret" ]; then
+        state="$(python3 "$RB_LIB_DIR/rootbridge-app-run.py" sound "$RB_AGENT_PACKAGE.$1" "$secret" "$mic" "$pid" 2>/dev/null)"
+        status=$?
+    fi
+    if [ "$status" = 0 ]; then
+        RB_SOUND="${state% *}" RB_SOUND_MIC="${state##* }"
+    elif [ "$status" != 3 ] && ! app_way; then   # 3: rootbridge voice stop
+        RB_NEW_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    fi
 }
 
 # app_run <agent> <TERM> <command...>: agent_run for that separation
@@ -246,6 +269,11 @@ app_run() {
     shift 2
     [ "$RB_AUDIO" != play ] || play=/usr/local/bin/rootbridge-speak-play
     case $agent in claude|codex) env+=("RB_SPEAK_PLAY=$play") ;; esac
+    [ -z "$RB_SOUND" ] || env+=("RB_SOUND=$RB_SOUND")
+    if [ "$RB_SOUND_MIC" = on ]; then
+        env+=(RB_SOUND_MIC=on RB_PTT_WATCH=on)
+        [ "$PTT_BEEP" != on ] || env+=(RB_PTT_BEEP=on)
+    fi
     export RB_EXCHANGE="$RB_SEPARATION_DIR/bridge/$agent" RB_GUEST_CONF RB_APP_VARIANTS
     app_ask "$agent" run "${env[@]}" -- "$@"
     exit
@@ -264,7 +292,8 @@ agent_for() {
 # proot under that number and the group of the shared folder (3003: the internet). The guest sees the home of the agent as /root,
 # its own work folder as /root/work, the folder all agents share as /root/share and its exchange folder where the bridge
 # directory lies in Termux. The shared storage (/sdcard) is bound in when the app of the agent holds the permission for it; the
-# number needs the group 9997 (everybody) to get there. Sound: for claude and codex
+# number needs the group 9997 (everybody) to get there. Sound goes through the agent's app (app_sound); with an app or a guest from before that:
+# for claude and codex
 # a copy of the recorded voice that root makes at each start (rootbridge-agent-start.sh) and binds in, and rootbridge-speak-play,
 # which sends the sound to the playback-only inputs of PulseAudio (no cookie goes into the guest); the switches of reading aloud are
 # put into each exchange folder (rb_exchange_each).
@@ -279,6 +308,7 @@ agent_prepare() {
     need_root "ohne Root lässt sich nichts unter der Nummer des Agenten starten"
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
     read -r -a su_args <<< "$SU_ARGS"
+    app_sound "$agent"
     # one start at a time per agent (the first one fills the home); the lock goes away with the process
     mkdir -p "$HOME/.cache" && { exec 8>"$HOME/.cache/rootbridge-agent-$agent.lock"; } 2>/dev/null && flock 8 \
         || die "Die Sperre für den Start von $agent ließ sich nicht nehmen"
@@ -286,7 +316,8 @@ agent_prepare() {
     if [ "${SPEAK:-$VOICE}" = on ]; then audio=1; fi
     # the microphone (/voice) is Claude's alone, and only with VOICE=on
     if [ "$VOICE" = on ] && [ "$agent" = claude ]; then mic=1; fi
-    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" "$mic" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+    if [ "$RB_SOUND_MIC" = on ]; then mic=app; fi
+    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" "$mic" "$RB_NEW_SECRET" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
         || die "Der Start von $agent ließ sich nicht vorbereiten: $out"
     exec 8>&-
     RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
@@ -294,9 +325,15 @@ agent_prepare() {
     RB_STORAGE="$(printf '%s\n' "$out" | sed -n 's/^storage=//p' | tail -n 1)"
     RB_REVIEWERS="$(printf '%s\n' "$out" | sed -n 's/^reviewers=//p' | tail -n 1)"
     RB_AUDIO="$(printf '%s\n' "$out" | sed -n 's/^audio=//p' | tail -n 1)"
-    # the program plays only while the inputs of PulseAudio (default.pa) are held by PulseAudio itself: another app that had taken
-    # a port first would get the sound
-    case " $RB_AUDIO " in *" play "*) rb_play_inputs_ok || { RB_AUDIO=" $RB_AUDIO "; RB_AUDIO="${RB_AUDIO// play / }"; } ;; esac
+    case " $RB_AUDIO " in *" app "*) ;; *) RB_SOUND="" ;; esac
+    case " $RB_AUDIO " in *" rec "*) ;; *) RB_SOUND_MIC="" ;; esac
+    if grep -qx 'paired=1' <<< "$out"; then
+        ( umask 077; mkdir -p "$RB_APP_SECRETS" && echo "$RB_NEW_SECRET" > "$RB_APP_SECRETS/$agent" ) 2>/dev/null \
+            || echo "rootbridge: Das Geheimnis der App von $agent ließ sich nicht speichern, der Ton läuft weiter über PulseAudio" >&2
+    fi
+    # without the app the program plays only while the inputs of PulseAudio (default.pa) are held by PulseAudio itself: another app that had
+    # taken a port first would get the sound
+    case " $RB_AUDIO " in *" play "*) [ -n "$RB_SOUND" ] || rb_play_inputs_ok || { RB_AUDIO=" $RB_AUDIO "; RB_AUDIO="${RB_AUDIO// play / }"; } ;; esac
     case " $RB_AUDIO " in *" play "*) ;; *)
         # no sound for this session: agent_run sets RB_SPEAK_PLAY to false, so speak.py does not fall back to play and the
         # native port of PulseAudio
@@ -304,8 +341,16 @@ agent_prepare() {
     esac
     # the tones of push to talk (rootbridge-ptt-watch) go through the same inputs, whether or not anything is read aloud
     RB_BEEP=0
-    if [ "$PTT_BEEP" = on ] && rb_play_inputs_ok; then RB_BEEP=1; fi
+    if [ "$PTT_BEEP" = on ] && { [ -n "$RB_SOUND" ] || rb_play_inputs_ok; }; then RB_BEEP=1; fi
     speak_seed "$agent"
+}
+
+# app_sound_set <on|play|off>: what the apps give all sessions, also the ones that run: all, no microphone, nothing (rootbridge-app-run.py sound
+# looks at it every second). off returns when the last recording has ended
+app_sound_set() {
+    local file="$HOME/.cache/rootbridge-sound"
+    mkdir -p "${file%/*}" && echo "$1" > "$file.new" && mv -f "$file.new" "$file" || return 1
+    [ "$1" != off ] || flock -w 15 "$file.lock" true
 }
 
 # rb_play_inputs_ok: the server runs and holds the four inputs for rootbridge-speak-play (the ports of termux/pulse/default.pa)
@@ -353,9 +398,11 @@ agent_run() {
     cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE" ;; esac
     case " $RB_AUDIO " in *" mic "*) cmd="$cmd PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$RB_GUEST_COOKIE" ;; esac
+    [ -z "$RB_SOUND" ] || cmd="$cmd RB_SOUND=$RB_SOUND"
+    [ "$RB_SOUND_MIC" != on ] || cmd="$cmd RB_SOUND_MIC=on"
     # push to talk: Termux does not see the recorder of this session, rootbridge-ptt-watch in the guest tells the daemon (music down)
     # and beeps (PTT_BEEP, while PulseAudio holds the inputs; independent of reading aloud)
-    case " $RB_AUDIO " in *" mic "*)
+    case " $RB_AUDIO $RB_SOUND_MIC " in *" mic "*|*" on "*)
         cmd="$cmd RB_PTT_WATCH=on"
         [ "${RB_BEEP:-0}" != 1 ] || cmd="$cmd RB_PTT_BEEP=on" ;; esac
     case " $RB_AUDIO " in
@@ -660,6 +707,7 @@ voice_end_all() {
 # --check does not know, means: end them all, then start one.
 voice_start() {
     local pids n=0 restart=no st=0 playback="$HOME/.cache/rootbridge-pulse-playback-only"
+    if [ "$VOICE" = on ]; then app_sound_set on; else app_sound_set play; fi
     command -v pulseaudio >/dev/null 2>&1 || return 0
     # when the servers cannot be listed, nothing is ended (as before: --check decides)
     if pids="$(voice_pids)"; then n="$(printf '%s' "$pids" | grep -c .)"; fi
@@ -845,7 +893,8 @@ voice_speak() {
 cmd_voice() {
     case "${1:-}" in
         start)  local rc=0; voice_start || rc=$?; voice_status; return "$rc" ;;
-        stop)   voice_end_all || die "PulseAudio läuft noch oder pgrep schlug fehl: $(voice_pids | tr '\n' ' ')"; echo "PulseAudio gestoppt." ;;
+        stop)   app_sound_set off || die "Die App eines Agenten gibt den Ton nicht frei. In den Android-Einstellungen beenden (Apps, Rootbridge claude)"
+                voice_end_all || die "PulseAudio läuft noch oder pgrep schlug fehl: $(voice_pids | tr '\n' ' ')"; echo "PulseAudio gestoppt." ;;
         status) voice_status ;;
         grant)  voice_grant "${@:2}" ;;
         assistant) voice_assistant "${2:-status}" ;;

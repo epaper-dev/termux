@@ -29,6 +29,11 @@ import json, os, shutil, subprocess, sys
 action, package, secret, *rest = sys.argv[1:]
 agent = package.rsplit(".", 1)[1]
 app = os.path.join(os.environ["APPS"], agent)
+if action == "sound":
+    if not os.path.exists(app + ".sound"):
+        sys.exit("no sound")
+    print("rootbridge.sound.%s %s" % (agent, rest[0]))
+    sys.exit()
 with open(os.environ["LOG"], "a") as fh:
     fh.write("%s %s %s\n" % (agent, action, " ".join(rest)[-300:].replace("\n", " ")))
     if action == "run" and "RB_APP_VARIANTS" in os.environ:
@@ -150,6 +155,13 @@ check "Eine Sitzung läuft in der App"                      "1 1" "$(called '^co
 check "Der Austauschordner gehört nur Termux"              700 "$(stat -c %a "$H/.rootbridge-agents/bridge/codex")"
 check "Die Konfiguration des alten Gastes und die Einstellungen kommen mit" 1 \
       "$(called "^variants settings-codex-review-speak,language-de,no-microphone conf REVIEWERS=codex \$")"
+cp "$CFG/config" "$T/config.keep"; echo VOICE=on >> "$CFG/config"; touch "$APPS/codex.sound" "$APPS/claude.sound"
+rb "" agent-run codex true
+check "Ton über die App"                                   "1 0" \
+      "$(called '^codex run .* RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play RB_SOUND=rootbridge.sound.codex ') $(called '^codex run .*RB_PTT')"
+rb "" agent-run claude true
+check "Claude bekommt auch das Mikrofon, und das Vorlesen darf die Stimme aufnehmen" "1 0" "$(called '^claude run .* RB_SOUND=rootbridge.sound.claude RB_SOUND_MIC=on RB_PTT_WATCH=on RB_PTT_BEEP=on ') $(called '^variants .*no-microphone')"
+mv "$T/config.keep" "$CFG/config"; rm "$APPS/codex.sound" "$APPS/claude.sound"
 cp "$OLD/etc/termux-rootbridge.conf" "$T/conf"; cp "$CFG/config" "$T/config"
 printf 'TOOL_CODEX=off\nTOOL_OPENCODE="on"\nREVIEWERS=opencode\nMODS=on\n# CLAUDE_ARGS=t0\nCLAUDE_ARGS=t1\nCODEX_ARGS=t2\nOPENCODE_ARGS=t3\n' > "$OLD/etc/termux-rootbridge.conf"; echo SPEAK=off >> "$CFG/config"
 mkdir -p "$OLD/usr/local/lib/termux-rootbridge"; echo en > "$OLD/usr/local/lib/termux-rootbridge/language"

@@ -4,7 +4,8 @@
 # (toybox), never programs of Termux, apart from the one file that is copied (the recorded voice).
 #
 # stdin: the folder of the separation, the agent (claude, codex, opencode), the group number of the shared folder, the name of the
-# apps (<name>.claude, ...), the home of Termux, and 1 when sound is on (0 when not: then nothing of it is handed to the guest)
+# apps (<name>.claude, ...), the home of Termux, 1 when sound is on (0 when not: then nothing of it is handed to the
+# guest), 1 or app when Claude may record (app: through its own app), and a secret for the pairing with the app, or nothing
 # What it does (the folder of the separation is the one `rootbridge separation setup` built):
 #   home/<agent>   filled once from the template (/root of the guest: the GitHub login, the shell settings, and the
 #                  program, data and login of the agent's own tool; Claude's home also gets the SSH keys, the program, settings and logins of
@@ -23,7 +24,8 @@
 #                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
 # It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing), "audio=<words>" (voice: the
 # recorded voice for Articulino is there for the guest, readable by this agent only; play: the guest has rootbridge-speak-play;
-# mic: Claude gets a copy of the PulseAudio cookie for /voice, readable by its group only) and, as its last line,
+# app: the programs of the guest know the sound of the agent's app; rec: Claude records through it; mic: Claude gets a copy of the PulseAudio cookie for /voice, readable by
+# its group only), "paired=1" when the app has taken the secret, and, as its last line,
 # "uid=<user number of the agent>".
 [ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
 export PATH
@@ -42,12 +44,13 @@ each_path() {
 }
 plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
 
-{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio && read -r mic; } || die "Eingabe unvollständig"
+{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio && read -r mic && read -r secret; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$thome" || die "unerwarteter Pfad"
 case $name in ''|*[!a-z]*) die "unerwarteter Name des Agenten" ;; esac
 case $group in ''|*[!0-9]*) die "unerwartete Gruppennummer" ;; esac
 case $audio in 0|1) ;; *) die "unerwartete Angabe zum Ton" ;; esac
-case $mic in 0|1) ;; *) die "unerwartete Angabe zum Mikrofon" ;; esac
+case $secret in *[!0-9a-f]*) die "unerwartetes Geheimnis" ;; esac
+case $mic in 0|1|app) ;; *) die "unerwartete Angabe zum Mikrofon" ;; esac
 case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
 
 # what separation setup built: the folder is root's, and the agent has a number
@@ -216,7 +219,29 @@ fi
 # the program that plays for the guest (rootbridge-speak-play): the guest is a copy from `rootbridge separation setup`; one made
 # before this program existed does not have it, and then the agent gets no sound until setup is run again
 case $name in claude|codex) [ "$audio" = 1 ] && [ -x "$top/guest/usr/local/bin/rootbridge-speak-play" ] && audio_out="$audio_out play" ;; esac
-# the microphone (/voice of Claude Code): only Claude gets the cookie of PulseAudio, a copy of its own that only its group reads and that
+# the sound of the agent's app (mic is app when that one also records): a guest from before does not know it, and goes on with PulseAudio
+if grep -qs RB_SOUND "$top/guest/usr/local/bin/rootbridge-speak-play" "$top/guest/usr/local/bin/rootbridge-ptt-watch"; then audio_out="$audio_out app"; fi
+rec=$top/guest/usr/local/lib/termux-rootbridge/rec
+if [ "$mic" = app ]; then
+    if [ -x "$rec" ]; then audio_out="$audio_out rec"; else mic=1; fi
+fi
+# Claude's app may record from its next start on, if it knows how, and no more with VOICE=off: its number could use the permission without Termux.
+# What the user has decided in the settings of Android stays
+permissions=$(dumpsys package "$apps.$name" </dev/null 2>/dev/null)
+case $permissions in *"$apps.$name.pairing"*) app_sound=1 ;; *) app_sound=0 ;; esac      # dumpsys names the providers of the app: RootPairing
+own_choice=$(echo "$permissions" | grep 'android\.permission\.RECORD_AUDIO: granted=' | grep -E 'USER_(SET|FIXED)')
+if [ "$name" = claude ] && [ -z "$own_choice" ]; then
+    case $mic:$permissions in
+        1:*android.permission.RECORD_AUDIO:\ granted=false*) [ "$app_sound" = 0 ] || [ ! -x "$rec" ] || pm grant "$apps.$name" android.permission.RECORD_AUDIO </dev/null >/dev/null 2>&1 ;;
+        0:*android.permission.RECORD_AUDIO:\ granted=true*) pm revoke "$apps.$name" android.permission.RECORD_AUDIO </dev/null >/dev/null 2>&1 \
+            || echo "Warnung: das Mikrofonrecht von $name ließ sich nicht zurücknehmen" >&2 ;;
+    esac
+fi
+if [ "$app_sound" = 1 ] && [ -n "$secret" ] \
+        && content call --uri "content://$apps.$name.pairing" --method pair --arg "$secret" </dev/null 2>/dev/null | grep -q 'paired=true'; then
+    echo paired=1
+fi
+# the microphone (/voice of Claude Code) without the app: only Claude gets the cookie of PulseAudio, a copy of its own that only its group reads and that
 # is bound over the placeholder of the Termux cookie in the guest. With it Claude can record whenever it likes, and play and control
 # streams; the other agents get none (SECURITY.md).
 if [ "$mic" = 1 ] && [ "$name" = claude ] \
@@ -231,7 +256,7 @@ case " $audio_out " in *" mic "*) ;; *) rm -f "$top/audio/cookie-$name" ;; esac
 # the shared storage: Android opens it to the number of an app that holds the permission. It can be taken away in the settings of
 # Android; an app of an earlier version does not ask for it. Without it the session starts without the folder.
 storage=0
-if dumpsys package "$apps.$name" </dev/null 2>/dev/null | grep -q 'android\.permission\.WRITE_EXTERNAL_STORAGE: granted=true'; then storage=1; fi
+if echo "$permissions" | grep -q 'android\.permission\.WRITE_EXTERNAL_STORAGE: granted=true'; then storage=1; fi
 
 echo "storage=$storage"
 # shellcheck disable=SC2154  # set by read_reviewers

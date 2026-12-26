@@ -205,6 +205,8 @@ SERVER = os.environ.get("RB_SPEAK_SERVER", os.path.join(os.path.dirname(os.path.
 # idle) is not asked, it would read that line as text
 SOCKET = os.environ.get("RB_SPEAK_SOCKET", os.path.expanduser("~/.cache/rootbridge-speak-2.sock"))
 REC = os.environ.get("RB_SPEAK_REC", "rec")
+if os.environ.get("RB_SOUND_MIC") == "on":   # the microphone of the agent's app
+    REC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rec")
 SERVER_RATE = 24000         # what speak-server.py sends
 SERVER_START_SECONDS = float(os.environ.get("RB_SPEAK_SERVER_START", 30))   # loading takes about 5 s on the A9
 RECORD_SECONDS = 12         # Articulino uses the first 8 s after the silence
