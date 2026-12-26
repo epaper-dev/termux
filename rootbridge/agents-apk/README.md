@@ -55,5 +55,16 @@ Claude back, `work` copies the work folders, `on` goes into the apps again, `rem
 What comes back lies in Termux for a moment, so `off` and `work` ask the apps for the sizes first and stop when there is no room. `rootbridge backup` and
 `restore` need nothing of their own: their programs run in the apps like a session.
 
-Still missing: the installer does not offer it, the hooks do not lie in the app yet (the agent can change them), `rootbridge protect`, `update` and
+The hooks, the settings and the programs of Rootbridge lie in the APK, in a folder that only Android writes (`make-guest-files.sh` collects them: they are what
+`../guest/install-guest.sh` installs). At each start the app puts them over their places in the guest, and closes `/etc/claude-code`, `/etc/codex` and
+`/usr/local/lib/termux-rootbridge`: nothing can be put beside them. Termux names the settings that fit the switches and sends
+`/etc/termux-rootbridge.conf` of the old guest along. So a new version of the hooks is a new version of the app here.
+Managed settings of your own (a rule in `managed-settings.json`, lines in `requirements.toml`, other files in those two folders) would not count there.
+So nothing is dropped silently: with any of them in the old guest, the setup and each start stop and name them (`../termux/lib/rootbridge-own-policy.py`).
+This is weaker than with root. The agent cannot change these files, but the rest of the guest is its own: it can replace the Python that runs the hooks, move the
+folders around them, and change the configuration until the next start. And it has the user number of the app: it can
+read the secret of the pairing and start proot by itself, with other files in their places. Android does not tell a service who sent a request, so the app cannot
+tell this from Termux. So the hooks here hold an agent that makes a mistake, not one that wants to get past them; for that, use the separation with root.
+
+Still missing: the installer does not offer it, Termux does not notice yet that the hooks in an app are old, `rootbridge protect`, `update` and
 `agents-install` are for root only, and the guest gets no microphone and no recorded voice.

@@ -14,7 +14,9 @@ number of another app, so the app starts it itself.
 This program waits on a port of its own and tells the app the port, a token and the secret of the pairing; the app connects. Whoever connects
 without the token is turned away. Frames then go both ways: the kind (1 byte), the length (4 bytes), the data (agents-apk/guest/session.py).
 
-RB_EXCHANGE names the exchange folder of the agent in Termux: while a session runs, the one in the guest is kept the same (rootbridge_exchange.py)."""
+RB_EXCHANGE names the exchange folder of the agent in Termux: while a session runs, the one in the guest is kept the same (rootbridge_exchange.py).
+RB_GUEST_CONF names the file that becomes /etc/termux-rootbridge.conf of the guest, RB_APP_VARIANTS the settings in the app that belong to this
+start (agents-apk/make-guest-files.sh), with commas between them; without it strict ones (rootbridge-apps.sh copies files that way)."""
 import fcntl
 import hmac
 import json
@@ -281,6 +283,10 @@ def main(args):
         terminal = os.isatty(0) and os.isatty(1)
         request = {"command": rest[split + 1:], "env": dict(item.split("=", 1) for item in rest[:split]),
                    "tty": terminal, "errors_tty": terminal and os.isatty(2)}
+        if os.environ.get("RB_GUEST_CONF"):
+            with open(os.environ["RB_GUEST_CONF"], encoding="utf-8", errors="surrogateescape") as fh:
+                request["conf"] = fh.read()
+        extras += ["--es", "variants", os.environ.get("RB_APP_VARIANTS") or "settings-codex-review"]
         return ask(package, secret_file, extras, request)
     fail(__doc__, 2)
 

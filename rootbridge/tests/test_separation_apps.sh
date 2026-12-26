@@ -15,7 +15,8 @@ OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
 mkdir -p "$T/bin" "$LIB" "$T/stubs" "$CFG" "$T/proc" "$APPS" "$OLD"/{etc/skel,usr/bin,tmp,proc,dev,.l2s,root/work/proj,root/.claude,root/.codex,root/.ssh}
 printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENCODE=off\n' > "$CFG/config"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+mkdir "$LIB/policy"; cp "$ROOT"/guest/claude/*.template.* "$LIB/policy/"
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
 echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
@@ -30,6 +31,8 @@ agent = package.rsplit(".", 1)[1]
 app = os.path.join(os.environ["APPS"], agent)
 with open(os.environ["LOG"], "a") as fh:
     fh.write("%s %s %s\n" % (agent, action, " ".join(rest)[-300:].replace("\n", " ")))
+    if action == "run" and "RB_APP_VARIANTS" in os.environ:
+        fh.write("variants %s conf %s\n" % (os.environ["RB_APP_VARIANTS"], open(os.environ["RB_GUEST_CONF"]).read().replace("\n", " ")))
 if os.path.exists(app + ".missing"):
     sys.exit("no answer")
 part = lambda name: os.path.join(app, name)
@@ -88,7 +91,7 @@ cat > "$T/bin/rootbridge-daemon" <<EOF2
 . "$LIB/rootbridge-lib.sh"
 echo "\$RB_SEPARATION_DIR" >> "$T/daemon.log"
 mkdir -p "\$BRIDGE_DIR/.lock"; echo \$\$ > "\$BRIDGE_DIR/.lock/pid"; : > "\$BRIDGE_DIR/.alive"
-exec sleep 100
+exec sleep 1000
 EOF2
 trap 'kill "$(cat "$H/.rootbridge/.lock/pid")" 2>/dev/null; rm -rf "${T:?}"' EXIT
 printf '%s\n' '#!/bin/bash' 'echo x' 'echo "x 9999999999 1 ${FREE:-99999999} 1 /"' > "$T/stubs/df"
@@ -111,6 +114,10 @@ head -c 30000000 /dev/zero > "$OLD/root/other"; head -c 5500000 /dev/zero > "$OL
 FREE=3020000 rb n separation setup      # what no agent gets does not count, the work counts once
 check "Der Platz reicht: es wird gefragt"                  "0 1" "$RC $(said 'zusammen rund 5 MB')"
 rm "$OLD/root/other" "$OLD/root/work/big"
+mkdir "$OLD/etc/codex"; echo 'allowed_sandbox_modes = ["read-only"]' > "$OLD/etc/codex/requirements.toml"
+rb j separation setup
+check "Eigene Richtlinien: das Einrichten nennt sie und kopiert nichts" "1 1 0" "$RC $(said 'requirements.toml: Zeile 1') $(called unpack)"
+rm -r "$OLD/etc/codex"
 FREE=1000 rb j separation setup
 check "Zu wenig Platz: Meldung, nichts kopiert"            "1 1 0" "$RC $(said 'Zu wenig Platz') $(called unpack)"
 rb n separation setup
@@ -139,6 +146,32 @@ check "Noch einmal: nichts zu tun"                         "0 1 0" "$RC $(said '
 rb "" agent-run codex cat /root
 check "Eine Sitzung läuft in der App"                      "1 1" "$(called '^codex run HOME=/root .*TERM=.* -- cat /root') $(called '^codex run .* RB_SPEAK_PLAY=/bin/false ')"
 check "Der Austauschordner gehört nur Termux"              700 "$(stat -c %a "$H/.rootbridge-agents/bridge/codex")"
+check "Die Konfiguration des alten Gastes und die Einstellungen kommen mit" 1 \
+      "$(called "^variants settings-codex-review-speak,language-de,no-microphone conf REVIEWERS=codex \$")"
+cp "$OLD/etc/termux-rootbridge.conf" "$T/conf"; cp "$CFG/config" "$T/config"
+printf 'TOOL_CODEX=off\nTOOL_OPENCODE="on"\nREVIEWERS=opencode\nMODS=on\n# CLAUDE_ARGS=t0\nCLAUDE_ARGS=t1\nCODEX_ARGS=t2\nOPENCODE_ARGS=t3\n' > "$OLD/etc/termux-rootbridge.conf"; echo SPEAK=off >> "$CFG/config"
+mkdir -p "$OLD/usr/local/lib/termux-rootbridge"; echo en > "$OLD/usr/local/lib/termux-rootbridge/language"
+rb "" agent-run codex true
+check "Andere Schalter: andere Einstellungen, die Prüfer bleiben die vom Einrichten" 1 \
+      "$(called '^variants settings-review-mods,language-en,no-microphone conf TOOL_CODEX=off TOOL_OPENCODE="on" MODS=on CODEX_ARGS=t2 REVIEWERS=codex $')"
+printf 'TOOL_CODEX=off\n' > "$OLD/etc/termux-rootbridge.conf"; cp "$T/config" "$CFG/config"
+rb "" agent-run codex true
+check "Codex aus, aber Prüfer in der App: der Hook bleibt" 1 "$(called '^variants settings-review-speak,')"
+cp "$H/.rootbridge-agents/reviewers" "$T/reviewers"; echo > "$H/.rootbridge-agents/reviewers"
+rb "" agent-run codex true
+check "Kein Prüfer in der App: ohne den Hook dafür"        1 "$(called '^variants settings-speak,')"
+rm "$H/.rootbridge-agents/reviewers"; rb "" agent-run codex true
+check "Die Liste fehlt, kein Werkzeug zum Prüfen: kein Hook, der jeden Commit aufhielte" 1 "$(called '^variants settings-speak,')"
+printf 'TOOL_CODEX=off\nTOOL_OPENCODE=on\nREVIEWERS=opencode\n' > "$OLD/etc/termux-rootbridge.conf"; rb "" agent-run codex true
+check "Die Liste fehlt: die Prüfer des alten Gastes"       1 "$(called '^variants settings-review-speak,.* REVIEWERS=opencode $')"
+cp "$T/reviewers" "$H/.rootbridge-agents/reviewers"
+mkdir -p "$OLD/etc/claude-code"; echo '{"permissions": {"deny": ["WebFetch"]}}' > "$OLD/etc/claude-code/managed-settings.json"
+rb "" agent-run codex true
+check "Eigene Richtlinien fielen weg: keine Sitzung, sondern eine Meldung" "1 0 1" "$RC $(called ' run ') $(said 'managed-settings.json: permissions')"
+rm -r "$OLD/etc/claude-code"
+rm "$OLD/etc/termux-rootbridge.conf"; rb "" agent-run codex true
+check "Ohne die Konfiguration startet nichts"              "1 0" "$RC $(called ' run ')"
+cp "$T/conf" "$OLD/etc/termux-rootbridge.conf"
 rb "" agent-run opencode true
 check "Ein Agent ohne App: Meldung"                        "1 0" "$RC $(called ' run ')"
 rb "" status
@@ -225,9 +258,12 @@ rm "$CFG/app-secrets/codex"; rb n separation setup
 check "Eine App, die nie gekoppelt war, antwortet nicht: übersprungen" "0 1 1" "$RC $(said 'codex: übersprungen') $(said 'Gastes (claude)')"
 rm "$APPS/codex.missing"
 touch "$APPS/codex.full"; echo old > "$T/daemon.log"
+cp "$OLD/etc/termux-rootbridge.conf" "$T/conf"; echo 'TOOL_CODEX=off' > "$OLD/etc/termux-rootbridge.conf"      # an installation with Claude alone
 rb j separation setup
 check "Codex passt nicht: der Daemon kennt trotzdem die Ordner von Claude" "$H/.rootbridge-agents" "$(tail -n 1 "$T/daemon.log")"
 check "Codex passt nicht: Claude läuft getrennt, in der App von Codex bleibt nichts" "1 claude nein" "$RC $(paste -sd, "$CFG/separation") $(there "$APPS/codex")"
+check "Kein Werkzeug zum Prüfen beim Einrichten: niemand prüft" "ja 0" "$(there "$H/.rootbridge-agents/reviewers") $(grep -c . "$H/.rootbridge-agents/reviewers")"
+cp "$T/conf" "$OLD/etc/termux-rootbridge.conf"
 rm "$APPS/codex.full"
 rb j separation setup
 check "Der nächste Lauf holt Codex nach"                   "0 claude,codex 0" "$RC $(paste -sd, "$CFG/separation") $(called '^claude unpack')"

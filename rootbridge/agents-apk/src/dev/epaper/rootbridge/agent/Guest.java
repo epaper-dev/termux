@@ -26,6 +26,13 @@ final class Guest {
     /** The other end of rootbridge-app-run.py, in the guest (guest/session.py). */
     private static final String SESSION = "/usr/local/lib/termux-rootbridge/session.py";
     private static final String EXCHANGE = "/usr/local/lib/termux-rootbridge/rootbridge_exchange.py";
+    /** The index of the hooks, settings and programs in libs (make-guest-files.sh). */
+    private static final String INDEX = "librbfiles.so";
+    /**
+     * Folders of the guest with nothing in them but files of the APK. The folder of the APK lies over each of them, so the agent can put
+     * nothing beside those files either (more settings, for example, that switch the hooks off).
+     */
+    private static final String[] CLOSED = {"/etc/claude-code", "/etc/codex", "/usr/local/lib/termux-rootbridge"};
     /** The exchange folder has the path that it has in Termux; session.py keeps both the same. */
     private static final String BRIDGE = "/data/data/com.termux/files/home/.rootbridge";
 
@@ -105,24 +112,20 @@ final class Guest {
         for (String name : new String[]{"tmp", "bridge", "proot"}) delete(new File(files, name));
     }
 
-    /** proot with session.py in the guest; it reads on its input where Termux waits. */
-    ProcessBuilder session(File log) throws IOException {
+    /** proot with session.py in the guest; it reads on its input where Termux waits. The variants are the ones of the index that belong to this start. */
+    ProcessBuilder session(File log, List<String> variants) throws IOException {
         if (!complete()) throw new IOException("In der App ist noch kein vollständiger Gast");
         File home = new File(files, "home"), work = new File(files, "work"), tmp = folder("tmp"), proot = folder("proot");
         new File(home, "work").mkdirs();   // the place for the work folder
         new File(root, BRIDGE).mkdirs();
-        for (String program : new String[]{SESSION, EXCHANGE}) {
-            File place = new File(root, program);
-            place.getParentFile().mkdirs();
-            if (!place.exists()) place.createNewFile();
-        }
         List<String> args = new ArrayList<>(Arrays.asList(
                 lib("libproot.so"), "-0", "-L", "--link2symlink", "--kill-on-exit", "-r", root.getPath(),
                 // /proc before the bindings of /proc/self/fd (termux/bin/rootbridge, agent_run)
                 "-b", "/dev", "-b", "/proc", "-b", "/proc/self/fd:/dev/fd", "-b", "/proc/self/fd/0:/dev/stdin",
                 "-b", "/proc/self/fd/1:/dev/stdout", "-b", "/proc/self/fd/2:/dev/stderr", "-b", "/sys",
-                "-b", home + ":/root", "-b", work + ":/root/work", "-b", tmp + ":/tmp", "-b", folder("bridge") + ":" + BRIDGE,
-                "-b", lib("librbsession.so") + ":" + SESSION, "-b", lib("librbexchange.so") + ":" + EXCHANGE));
+                "-b", home + ":/root", "-b", work + ":/root/work", "-b", tmp + ":/tmp",
+                "-b", folder("bridge") + ":" + BRIDGE));
+        args.addAll(protectedFiles(variants));
         if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
             String storage = Environment.getExternalStorageDirectory().getPath();
             args.addAll(Arrays.asList("-b", storage + ":/sdcard", "-b", storage));
@@ -138,6 +141,49 @@ final class Guest {
         env.put("PROOT_LOADER", lib("libproot-loader.so"));
         env.put("PROOT_TMP_DIR", proot.getPath());
         return builder;
+    }
+
+    /** The bindings of what the agent must not change. */
+    private List<String> protectedFiles(List<String> variants) throws IOException {
+        List<String> args = new ArrayList<>();
+        for (String folder : CLOSED) {
+            place(folder, true);
+            args.addAll(Arrays.asList("-b", libs + ":" + folder));
+        }
+        args.addAll(Arrays.asList("-b", lib("librbsession.so") + ":" + SESSION, "-b", lib("librbexchange.so") + ":" + EXCHANGE));
+        List<String> missing = new ArrayList<>(variants);
+        for (String line : Files.readAllLines(new File(libs, INDEX).toPath(), StandardCharsets.UTF_8)) {
+            String[] file = line.split(" ");   // name, path, variant
+            if (!file[2].equals("-") && !variants.contains(file[2])) continue;
+            missing.remove(file[2]);
+            if (!closed(file[1])) place(file[1], false);
+            args.addAll(Arrays.asList("-b", lib(file[0]) + ":" + file[1]));
+        }
+        if (!missing.isEmpty()) throw new IOException("Die App kennt nicht: " + missing + ". Eine neue Fassung der App ist nötig");
+        return args;
+    }
+
+    private static boolean closed(String path) {
+        for (String folder : CLOSED) {
+            if (path.startsWith(folder + "/")) return true;
+        }
+        return false;
+    }
+
+    /** Makes the place in the guest that a binding lies over. A link on the way would lead it to another place: the agent can make one. */
+    private void place(String path, boolean folder) throws IOException {
+        String[] names = path.substring(1).split("/");
+        File at = root;
+        for (int i = 0; i < names.length; i++) {
+            at = new File(at, names[i]);
+            boolean last = i == names.length - 1;
+            if (Files.isSymbolicLink(at.toPath())) {
+                if (!last) throw new IOException("Im Gast ist ein Link, wo ein Ordner sein muss: " + path);
+                Files.delete(at.toPath());
+            }
+            if (last && !folder) at.createNewFile();
+            else if (!at.isDirectory() && !at.mkdir()) throw new IOException(path + " ließ sich im Gast nicht anlegen");
+        }
     }
 
     private File folder(String name) throws IOException {

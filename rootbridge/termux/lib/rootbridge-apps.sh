@@ -53,12 +53,6 @@ app_new_agents() {
 # app_restart_daemon: a daemon that runs learns where the exchange folders are now
 app_restart_daemon() { ! daemon_pid >/dev/null || { daemon_stop; daemon_start; }; }
 
-# app_reviewers <the old guest>: REVIEWERS of its config, codex when it says nothing (as rootbridge-agent-home.sh reads it)
-app_reviewers() {
-    local conf="$1/etc/termux-rootbridge.conf"
-    if grep -qs '^REVIEWERS=' "$conf"; then sed -n 's/^REVIEWERS=//p' "$conf" | tail -n 1; else echo codex; fi
-}
-
 # app_copy <agent>: the parts of the old guest go into the app. What an earlier run left there goes first: no session ever ran in it.
 app_copy() {
     local agent="$1" script part
@@ -98,6 +92,7 @@ app_setup() {
         separated || die "Keine App eines Agenten ist da: erst die Apps installieren (agents-apk/README.md)"
         echo "Nichts zu tun."; return 0
     fi
+    app_own_policy "$src"
     system=$(($(app_kb "$src") - $(app_kb "$src/root")))
     for agent in "${NEW[@]}"; do
         home="$(app_home_kb "$agent" "$src")"
@@ -215,7 +210,7 @@ app_remove() {
         echo "$agent: gelöscht"
     done
     for name in bridge stage guest home workdirs; do rm -rf "${RB_SEPARATION_DIR:?}/$name"; done
-    rm -f "$RB_SEPARATION_DIR/.complete" "$RB_SEPARATION_DIR/reviewers" "$RB_SEPARATION_DIR"/.back-* "$RB_SEPARATION_APPS"
+    rm -f "$RB_SEPARATION_DIR/.complete" "$RB_SEPARATION_DIR/reviewers" "$RB_SEPARATION_DIR"/guest-*.conf "$RB_SEPARATION_DIR"/.back-* "$RB_SEPARATION_APPS"
     app_restart_daemon
     rmdir "$RB_SEPARATION_DIR" || die "In $RB_SEPARATION_DIR liegt noch etwas, das nicht von rootbridge ist"
 }
