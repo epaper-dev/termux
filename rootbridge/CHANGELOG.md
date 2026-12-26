@@ -9,12 +9,12 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
-* **Separated agents without root, still being built** (`agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
+* **Separated agents without root** (`install.sh --separation`; `agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
   sessions after a pairing that you confirm. The window in Termux shows them; login links and the switches of reading aloud go over the same
   connection. `rootbridge separation setup|off|on|work|remove`, `rootbridge backup|restore` and
   `rootbridge stop` work on such a phone; the way back checks first whether there is room for it. The hooks and the settings of the agents
   lie in the apps, where an agent cannot change them. `rootbridge agents-install`, `agents-renew`, `update` and `protect check` work there too:
-  Android asks before it installs an app. The installer does not offer it yet.
+  Android asks before it installs an app. The installer offers all of it, and gives an app only to the agents that are installed.
   With root everything stays as it is.
 * **Sound through the agents' apps** (`agents-apk`, version 4): the app of a separated agent plays what is read aloud and the tones of push to talk, and
   the one of Claude records for `/voice`. So separated agents without root can dictate as well, and with root Claude needs no PulseAudio cookie any more. With an

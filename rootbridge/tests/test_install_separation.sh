@@ -33,7 +33,9 @@ case "\${2:-}" in
             agents-renew) printf 'claude: erneuert\ncodex: veraltet\nopencode: veraltet\n' ;;
             agents-install) [ -z "\${STUB_APPS_FAIL:-}" ] ;;
             separation) case "\${3:-}" in
-                setup) [ -n "\${STUB_SETUP_FAIL:-}" ] && exit 1; printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
+                setup) [ -n "\${STUB_SETUP_FAIL:-}" ] && exit 1
+                       if [ -n "\${STUB_NOROOT:-}" ]; then echo claude > "\$HOME/.config/termux-rootbridge/separation"; : > "\$HOME/.config/termux-rootbridge/separation-apps"; exit 0; fi
+                       printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
                 off) [ -n "\${STUB_OFF_FAIL:-}" ] && exit 1; rm -f "\$HOME/.config/termux-rootbridge/separation" ;;
             esac ;;
             *) exit 0 ;;
@@ -114,6 +116,24 @@ dinst '' --no-separation
 check "--no-separation: separation off --yes aufgerufen, nicht mehr getrennt, aus gespeichert, Erfolg" "1 nein off 0" "$(calls 'separation off --yes') $(separated_now) $(cget SEPARATION) $IRC"
 dinst '' --no-separation
 check "--no-separation ohne Trennung: nichts aufgerufen" "0" "$(calls 'separation')"
+
+# --- without root: the same steps, each agent in its app; only claude is installed here, so only it counts
+H="$T/h7"; mkdir -p "$H"
+dinst $'n\n' --no-root
+check "ohne Root, Frage mit nein: eigene Frage, nichts aufgerufen, aus gespeichert" "0 1 0 0 off" \
+      "$IRC $(grep -c 'Android fragt bei jeder App' "$T/install.log") $(grep -c 'getrennt laufen lassen.*Braucht Root' "$T/install.log") $(calls 'agents-install') $(cget SEPARATION)"
+H="$T/h8"; mkdir -p "$H"
+STUB_NOROOT=1 dinst $'j\n' --no-root
+check "ohne Root, Frage mit ja: dieselben Schritte" "0 on agents-install --yes|stop|separation setup --yes" \
+      "$IRC $(cget SEPARATION) $(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|')"
+STUB_NOROOT=1 dinst ''
+check "ohne Root, danach: Codex und OpenCode sind nicht dabei und fehlen nicht" "0 0 1" "$IRC $(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log")"
+check "ohne Root, danach: was agents-renew sagt, ist gleich zu sehen" "1 1" "$(calls '^rootbridge agents-renew --update$') $(grep -c '^claude: erneuert$' "$T/install.log")"
+dinst '' --no-separation
+check "ohne Root, --no-separation: der Rückweg" "0 1 nein off" "$IRC $(calls 'separation off --yes') $(separated_now) $(cget SEPARATION)"
+H="$T/h9"; mkdir -p "$H/.config/termux-rootbridge"; echo claude > "$H/.config/termux-rootbridge/separation"; printf 'PHONE_ROOT=off\nSEPARATION=on\n' > "$H/.config/termux-rootbridge/config"
+dinst ''
+check "ohne Root, eine Trennung mit Root: nicht angefasst, die Wahl bleibt" "0 0 0 on" "$IRC $(calls 'separation') $(calls 'agents-renew') $(cget SEPARATION)"
 
 # --- --no-guest: not asked, nothing
 H="$T/h7"; mkdir -p "$H"
