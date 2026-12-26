@@ -145,7 +145,9 @@ root (the installer, after your yes), and only files that carry the certificate 
 `rootbridge-apkcert.py` reads it, and Android checks that the signature fits and that the file holds the app its name says). An app that is **there already is trusted by its package
 name**: it is not replaced, and its certificate is not compared. Code in an app of that name would run under the number that the agent gets,
 and see what the agent sees. Installing such an app needs your yes in Android's installer or root, so look at what is installed under that
-name before you separate (`rootbridge agents-install` says which ones it found).
+name before you separate (`rootbridge agents-install` says which ones it found). `rootbridge agents-renew --check` compares the installed
+apps with the ones of this version, and `agents-renew NAME` replaces one: while its number is free (Android may give it to another app), the
+folders of the agent belong to root, and the agent does not start before all of its files have the new number.
 
 **The shared storage is open to all three agents**, to read, change and delete: photos, documents, downloads, and the backup in
 `/sdcard/backup/termux` (its secrets are encrypted, but an agent can delete it: keep a second copy elsewhere). Keep nothing there that an agent

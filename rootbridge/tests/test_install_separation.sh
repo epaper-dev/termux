@@ -27,9 +27,10 @@ cat > "$P/bin/bash" <<EOF2
 #!$(command -v bash)
 # the installed rootbridge runs here: its commands are logged, the rest is the real bash
 case "\${2:-}" in
-    agents-install|separation|protect|stop|daemon-start|daemon-stop|voice|phantom-killer)
+    agents-install|agents-renew|separation|protect|stop|daemon-start|daemon-stop|voice|phantom-killer)
         echo "rootbridge \${*:2}" | sed "s|\$STUB_REPO|REPO|" >> "\$STUB_LOG"
         case "\${2:-}" in
+            agents-renew) printf 'claude: aktuell\ncodex: veraltet\nopencode: veraltet\n' ;;
             agents-install) ls "\${@: -1}" | paste -sd, > "\$STUB_LOG.dir"; [ -z "\${STUB_APPS_FAIL:-}" ] ;;
             separation) case "\${3:-}" in
                 setup) [ -n "\${STUB_SETUP_FAIL:-}" ] && exit 1; printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
@@ -80,6 +81,7 @@ check "Frage mit ja: erst die Apps ohne zweite Frage, dann die Sitzungen beenden
 check "Frage mit ja: getrennt, gemeldet"            "ja 1" "$(separated_now) $(grep -c 'Trennung eingerichtet' "$T/install.log")"
 dinst ''
 check "danach ohne Option: schon getrennt, keine Apps mehr, Schutz noch einmal gesetzt" "0 1 1" "$(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log") $(calls 'protect on')"
+check "danach ohne Option: nennt die veralteten Apps, die neuen liegen bereit" "1 ja" "$(grep -c 'Neue Apps gibt es für: codex opencode\.' "$T/install.log") $(base64 -d "$ROOT/agents-apk/prebuilt/rootbridge-agent-codex.apk.b64" | cmp -s - "$P/lib/termux-rootbridge/agents-apk/rootbridge-agent-codex.apk" && echo ja)"
 
 # --- separated with one agent only (setup ran when only one app was there): the others get their apps and a second setup
 H="$T/h2b"; mkdir -p "$H/.config/termux-rootbridge"; printf 'claude\n' > "$H/.config/termux-rootbridge/separation"

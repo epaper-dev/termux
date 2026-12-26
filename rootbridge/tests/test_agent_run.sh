@@ -455,6 +455,12 @@ check "App hat eine andere Nummer: kein su für den Agenten" 0 "$(grep -c '^su-a
 STUB_APPS="codex:10210" run agent-run claude /bin/true
 check "App ist weg: Fehler" "1 1" "$RC $(grep -c 'hat jetzt die Nummer keine' "$T/out.txt")"
 
+# --- rootbridge agents-renew was cut off: the old app lies in renew/ until all files have the new number
+mkdir -p "$DEST/renew"; : > "$DEST/renew/claude.apk"
+run agent-run claude /bin/true
+check "App halb erneuert: kein Start, der Weg steht da" "1 1" "$RC $(grep -c 'halb erneuert.*rootbridge agents-renew claude' "$T/out.txt")"
+rm -r "$DEST/renew"
+
 # --- the preparation fails: rootbridge start says so and makes no window
 cp "$DEST/agents" "$DEST/agents.keep"; printf 'codex 10210\n' > "$DEST/agents"
 : > "$STUB_LOG"

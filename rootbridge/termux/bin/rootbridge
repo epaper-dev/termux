@@ -18,6 +18,8 @@
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first;
 #                                     one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
+#   rootbridge agents-renew NAME|--check   the current app of a separated agent in the place of the installed one, its files go to the new user
+#                                     number (root; asks first); --check only says which ones are out of date
 #   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (root; asks first)
 #   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the old guest again, with what they made (conversations, memory,
 #                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the old guest as it
@@ -1048,6 +1050,16 @@ cmd_root_restore() {
     rb_audit ROOT-RESTORE 0 "$1"
 }
 
+# apk_sum <app.apk>: the SHA-256 of an app file that carries the certificate of the release set (RB_AGENT_CERT); any other one is an
+# error. The sum and the certificate come from one reading of the file; root compares the sum once more.
+apk_sum() {
+    local out sum cert
+    out="$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$1" 2>&1)" || die "Die Signatur ließ sich nicht lesen: $out"
+    read -r sum cert <<< "$out"
+    [ "$cert" = "$RB_AGENT_CERT" ] || die "${1##*/} ist nicht mit dem Schlüssel der Rootbridge signiert (Zertifikat $cert): nichts installiert"
+    printf '%s' "$sum"
+}
+
 # agents-install DIR: installs the rootbridge-agent-<name>.apk files of DIR as Android root. On Android only an installed app
 # gives a user number network, so each agent gets an app without code (rootbridge/agents-apk). It holds the permissions for the network
 # and the shared storage, the one of Claude also the microphone (declared, not granted: nothing uses it yet). Only apps with the
@@ -1057,7 +1069,7 @@ cmd_root_restore() {
 # An app that is installed already is left as it is (an update with another signing key would fail anyway). --yes: no question
 # (the installer asked before, naming this); the checksums are shown and checked all the same.
 cmd_agents_install() {
-    local yes=0 dir apk name pkg out answer script cert
+    local yes=0 dir apk name pkg out answer script
     local -a apks=() su_args
     local -A sums=()
     [ "${1:-}" != --yes ] || { yes=1; shift; }
@@ -1087,10 +1099,7 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
         # both end up in a script for su: only plain characters
         [[ "$name" =~ ^[a-z]+$ && "$apk" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "unerwarteter Name: $apk"
         apks+=("$apk")
-        # the sum and the certificate come from one reading of the file; root compares the sum once more
-        out="$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$apk" 2>&1)" || die "Die Signatur ließ sich nicht lesen: $out"
-        read -r "sums[$apk]" cert <<< "$out"
-        [ "$cert" = "$RB_AGENT_CERT" ] || die "${apk##*/} ist nicht mit dem Schlüssel der Rootbridge signiert (Zertifikat $cert): nichts installiert"
+        sums[$apk]="$(apk_sum "$apk")" || exit 1
     done
     [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
     echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert und haben keinen Code. Sie geben den"
@@ -1131,6 +1140,60 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
             die "$name: Installation fehlgeschlagen: $out"
         fi
     done
+}
+
+# agents-renew NAME: the app that install.sh put beside this program (RB_LIB_DIR/agents-apk) takes the place of the installed one of a
+# separated agent, and the files of the agent go to its new user number (rootbridge-agent-renew.sh, as Android root). One agent at a
+# time: the number that gets free may be the one of the next app. --check: says which apps are out of date, changes nothing.
+cmd_agents_renew() {
+    local name="${1:-}" top="$RB_SEPARATION_DIR" apk script out answer n wanted=""
+    local -a su_args
+    [ $# -eq 1 ] || name=""
+    case $name in claude|codex|opencode|--check) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check" ;; esac
+    separated || die "Die Agenten laufen nicht getrennt: hier gibt es nichts zu erneuern"
+    [ "$name" = --check ] || need_agent "$name"
+    need_root "ohne Root laufen die Agenten nicht unter eigenen Nummern"
+    script="$(cat "$RB_LIB_DIR/rootbridge-agent-renew.sh" 2>&1)" || die "$script"
+    for n in claude codex opencode; do
+        apk="$RB_LIB_DIR/agents-apk/rootbridge-agent-$n.apk"
+        case $name in --check|"$n") out="$(apk_sum "$apk")" || exit 1; wanted="$wanted $n:$out" ;; esac
+    done
+    read -r -a su_args <<< "$SU_ARGS"
+    if [ "$name" = --check ]; then
+        out="$(printf '%s\n' "$top" check "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" / "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+        [[ "$out" == *RB-FERTIG ]] || die "$out"
+        printf '%s\n' "${out%$'\n'RB-FERTIG}"
+        return 0
+    fi
+    apk="$(realpath "$RB_LIB_DIR/agents-apk/rootbridge-agent-$name.apk")" || exit 1
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    echo "Die App von $name wird erneuert. Trägt die installierte einen anderen Schlüssel, wird sie entfernt und neu installiert. Android gibt"
+    echo "ihr dann eine andere Benutzernummer, und alle Dateien von $name (Home, Arbeitsordner) werden auf sie umgeschrieben."
+    echo "Vorher sichern: rootbridge backup --chats --work, und eine Kopie davon auf ein anderes Gerät."
+    echo "$name bekommt danach den gemeinsamen Speicher (/sdcard) zum Lesen und Schreiben."
+    read -r -p "Ist die Sicherung gemacht und soll es losgehen? [j/N] " answer || answer=""
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    # no session may start meanwhile (guest_free): the lock holds our pid
+    guest_free
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    # shellcheck disable=SC2064  # the path is fixed now on purpose
+    trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+    echo "Läuft, das kann einige Minuten dauern. Bitte nicht abbrechen ..."
+    # how it ended is what the last line says, not the exit status of su (see cmd_agents_install)
+    out="$(printf '%s\n' "$top" "$name" "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" "$apk" "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+    case "$out" in
+        *RB-FERTIG)
+            rb_audit AGENTS-RENEW 0 "$name"
+            printf '%s\n' "${out%$'\n'RB-FERTIG}"
+            echo "$name: die aktuelle App ist da." ;;
+        *RB-ALT)
+            rb_audit AGENTS-RENEW 1 "$name"
+            printf '%s\n' "${out%$'\n'RB-ALT}"
+            die "$name: die alte App ist wieder da, $name startet wie vorher." ;;
+        *)
+            rb_audit AGENTS-RENEW 1 "$name"
+            die "$name: $out"$'\n'"Noch einmal: rootbridge agents-renew $name (es geht dort weiter, wo es stehen blieb)" ;;
+    esac
 }
 
 # agents-uninstall NAME|--all: takes the agent apps off the phone (as Android root, after asking). An app of an agent that still runs
@@ -1543,6 +1606,7 @@ case "${1:-}" in
     root-restore) shift; cmd_root_restore "$@" ;;
     agents-install) shift; cmd_agents_install "$@" ;;
     agents-uninstall) shift; cmd_agents_uninstall "$@" ;;
+    agents-renew) shift; cmd_agents_renew "$@" ;;
     separation)   shift; cmd_separation "$@" ;;
     protect)      shift; cmd_protect "$@" ;;
     update)       shift; cmd_update "$@" ;;

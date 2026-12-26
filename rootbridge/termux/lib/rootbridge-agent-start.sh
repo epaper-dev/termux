@@ -58,9 +58,10 @@ while read -r n u; do
     if [ "$n" = "$name" ]; then uid=$u; break; fi
 done < "$top/agents"
 case $uid in ''|*[!0-9]*) die "$name hat keine Benutzernummer: rootbridge agents-install, dann rootbridge separation setup" ;; esac
+[ ! -e "$top/renew/$name.apk" ] || die "Die App von $name ist halb erneuert, ihre Dateien liegen sicher da: rootbridge agents-renew $name"
 # the app must still have that number: after an uninstall Android may give it to another app, and the home would be its own
 now=$(pm list packages -U "$apps.$name" </dev/null 2>/dev/null | sed -n "s/^package:$apps\.$name uid:\([0-9]*\).*/\1/p" | head -n 1)
-[ "$now" = "$uid" ] || die "Die App $apps.$name hat jetzt die Nummer ${now:-keine} (gespeichert: $uid): rootbridge separation setup"
+[ "$now" = "$uid" ] || die "Die App $apps.$name hat jetzt die Nummer ${now:-keine} (gespeichert: $uid): rootbridge agents-renew $name"
 home="$top/home/$name"
 [ -d "$home" ] && [ ! -L "$home" ] && [ "$(stat -c %u "$home")" = "$uid" ] \
     || die "Das Home von $name fehlt oder gehört nicht zur App: rootbridge separation setup"

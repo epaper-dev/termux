@@ -962,6 +962,14 @@ put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-renew.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-renew.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-renew.sh ließ sich nicht schreiben"
+# the apps of the agents, for rootbridge agents-renew (it checks their certificate)
+mkdir -p "$PREFIX/lib/termux-rootbridge/agents-apk"
+for n in claude codex opencode; do
+    base64 -d "$REPO/agents-apk/prebuilt/rootbridge-agent-$n.apk.b64" > "$PREFIX/lib/termux-rootbridge/agents-apk/rootbridge-agent-$n.apk" 2>/dev/null \
+        || say "Die App von $n ließ sich nicht ablegen (agents-apk/prebuilt)"
+done
 put_data "$REPO/termux/lib/rootbridge-guest-update.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-guest-update.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-guest-update.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/guest-sync.list" "$PREFIX/lib/termux-rootbridge/guest-sync.list" 644 \
@@ -1743,6 +1751,8 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
         say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
         # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
         "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { say "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; SEP_RC=1; }
+        OLD_APPS="$("$PREFIX/bin/rootbridge" agents-renew --check 2>/dev/null | sed -n 's/: veraltet$//p' | paste -sd' ')"
+        [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
     else
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
         # the apps lie in the repo as text (.b64, so that a review can read them); only the three expected ones are decoded into a folder of
