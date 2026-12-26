@@ -70,6 +70,7 @@ check "remove, solange getrennt: Fehler mit Hinweis" "1 1 ja" "$RC $(grep -c 'se
 rm -f "$CFG/separation-copy"
 cat > "$T/stubs/tmux" <<'STUB'
 #!/bin/bash
+case "$*" in "has-session "*-apt) exit 1 ;; esac      # no package update
 [ "$1" = has-session ] && exit "${STUB_HAS_SESSION:-1}"
 exit 0
 STUB
@@ -103,7 +104,11 @@ restore
 check "restore, ein proot läuft: Fehler, nichts zurückgespielt" "1 1 0" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $(grep -c '^restore für' "$T/out.txt")"
 restore backup --work
 check "backup --work, ein proot läuft: Fehler, nichts gesichert" "1 1 0" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $(grep -c '^restore für' "$T/out.txt")"
-rm -f "$T/proc/100/comm"
+# rootbridge stop: comes back when the sessions that it ended are really gone, so that a backup right after it works
+( sleep 2; rm -f "$T/proc/100/comm" ) &
+STUB_HAS_SESSION=0 restore stop
+check "stop: wartet, bis die Sitzung zu ist" "0 0 weg" "$RC $(grep -c 'laufen noch Sitzungen' "$T/out.txt") $([ -e "$T/proc/100/comm" ] && echo da || echo weg)"
+wait
 restore
 check "restore, keine Sitzung: läuft, mit den Agenten"   "0 1" "$RC $(grep -c '^restore für claude codex' "$T/out.txt")"
 check "restore: so lange startet keine Sitzung, nur der eigene Helfer" "1 1" "$(grep -c '^fremd: gesperrt' "$T/out.txt") $(grep -c '^eigen: frei' "$T/out.txt")"

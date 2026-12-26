@@ -131,7 +131,11 @@ backup backup --chats --work
 check "backup --chats --work, eine Sitzung läuft: Fehler, nichts gesichert" "1 1 nein" "$RC $(said 'laufen noch Sitzungen') $([ -e "$T/big" ] && echo ja || echo nein)"
 backup backup
 check "backup ohne die Schalter: geht auch dann"         "0 ja nein" "$RC $([ -e "$T/big/k.enc" ] && echo ja) $([ -e "$T/big/work-claude.enc" ] && echo ja || echo nein)"
-rm "$T/proc/7/comm"
+printf '#!/bin/bash\n[ "$1" != has-session ] || [ "${3%%-apt}" = "$3" ]\n' > "$T/stubs/tmux"; chmod +x "$T/stubs/tmux"
+( sleep 2; rm "$T/proc/7/comm" ) &
+: > "$LOG"; "${envs[@]}" RB_PROC_DIR="$T/proc" bash "$ROOT/termux/bin/rootbridge" stop > "$T/out" 2>&1 < /dev/null; RC=$?
+check "stop ohne Root: wartet, bis die Sitzung zu ist, kein su" "0 0 weg 0" "$RC $(said 'noch eine Sitzung') $([ -e "$T/proc/7/comm" ] && echo da || echo weg) $(called '^su')"
+wait; rm "$T/stubs/tmux"
 backup backup --chats --work
 check "backup --chats --work ohne Root: Gespräche und Arbeitsordner sind dabei, kein su" "0 ja ja 0" \
     "$RC $([ -e "$T/big/chats-claude.enc" ] && echo ja) $([ -e "$T/big/work-claude.enc" ] && echo ja) $(called '^su')"

@@ -410,5 +410,7 @@ def main(argv):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
+    except (BrokenPipeError, KeyboardInterrupt):   # the backup was broken off, and says so itself: no word from the streams still open
+        os._exit(1)
     except (OSError, EOFError, tarfile.TarError, sqlite3.Error) as e:
         sys.exit("rootbridge-big-files: %s" % e)

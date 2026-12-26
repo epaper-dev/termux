@@ -4,6 +4,7 @@
 #
 # stdin: the folder of the separation, the folder of the processes (/proc), the action, then
 #   check   nothing more: exit 0 when no session runs (rootbridge separation off, before it takes the agents out of the separation)
+#   wait    like check, but gives sessions that are just ending up to 15 seconds (rootbridge stop)
 #   agents  the name of the apps ("dev.epaper.rootbridge.agent"): the copy has to be finished (.complete); prints the agents whose app
 #           still has the number the copy knows (rootbridge separation on, after no session ran)
 #   work    the old guest (rootfs of proot-distro) and the owner of Termux ("<uid>:<gid>"): the work folder of each agent (what it
@@ -35,7 +36,7 @@ plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;
 { read -r top && read -r procdir && read -r action; } || die "Eingabe unvollständig"
 plain_path "$top" && plain_path "$procdir" || die "unerwarteter Pfad"
 case $top in /*/*/*) ;; *) die "unerwarteter Ordner der Trennung: $top" ;; esac
-case $action in check|agents|work|back|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
+case $action in check|wait|agents|work|back|remove) ;; *) die "unbekannte Aktion: $action" ;; esac
 # nothing there (a setup that was cut off before it made the folder): nothing to do, rootbridge may forget its note
 [ -e "$top" ] || [ -L "$top" ] || { echo "$top gibt es nicht: nichts zu tun"; exit 0; }
 # the folder is what rootbridge separation setup made: root's, with its marks (nothing else is ever deleted)
@@ -43,13 +44,19 @@ case $action in check|agents|work|back|remove) ;; *) die "unbekannte Aktion: $ac
 # its marks are .complete or .building (a setup that failed early, before any guest was copied, leaves only that), or the folder is empty
 { [ -f "$top/.complete" ] && [ ! -L "$top/.complete" ]; } || { [ -f "$top/.building" ] && [ ! -L "$top/.building" ]; } || empty_dir "$top" \
     || die "$top ist kein Ordner der Trennung: nichts getan"
-for c in "$procdir"/[0-9]*/comm; do
-    [ -r "$c" ] || continue
-    read -r n < "$c" || continue
-    [ "$n" != proot ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
-done
+session_runs() {
+    for c in "$procdir"/[0-9]*/comm; do
+        [ -r "$c" ] || continue
+        read -r n < "$c" || continue
+        [ "$n" != proot ] || return 0
+    done
+    return 1
+}
+i=0
+while [ "$action" = wait ] && [ "$i" -lt 15 ] && session_runs; do sleep 1; i=$((i + 1)); done
+! session_runs || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
 
-if [ "$action" = check ]; then echo "check: keine Sitzung läuft"; exit 0; fi
+if [ "$action" = check ] || [ "$action" = wait ]; then echo "check: keine Sitzung läuft"; exit 0; fi
 if [ "$action" = agents ]; then
     # the agents of a finished copy that still have their app under the number the copy knows: "<name>: Benutzernummer <uid>", the
     # lines rootbridge writes to its list of the agents
