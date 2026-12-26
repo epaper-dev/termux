@@ -1,18 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app of one agent (@NAME@): it holds the permissions below and nothing else, no code and no screen. -->
+<!-- The app of one agent (@NAME@). With root it only lends its user number and its permissions; without root it also runs the sessions. README.md -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.epaper.rootbridge.agent.@NAME@"
-    android:versionCode="2"
-    android:versionName="2.0">
+    package="@PACKAGE@.@NAME@"
+    android:versionCode="3"
+    android:versionName="3.0">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- the microphone: only for Claude, build.sh takes this line out for the others -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- extractNativeLibs: proot and session.py have to lie as files in the folder of the app that belongs to Android -->
     <application
         android:allowBackup="false"
-        android:hasCode="false"
-        android:label="Rootbridge @NAME@" />
+        android:extractNativeLibs="true"
+        android:label="@LABEL@ @NAME@"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
+        <!-- exported: Termux asks to be paired with it; the app asks the user -->
+        <activity
+            android:name="dev.epaper.rootbridge.agent.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- exported: Termux starts it; without the secret of the pairing it does nothing, and nobody else can stop a session -->
+        <service
+            android:name="dev.epaper.rootbridge.agent.SessionService"
+            android:exported="true" />
+    </application>
 </manifest>

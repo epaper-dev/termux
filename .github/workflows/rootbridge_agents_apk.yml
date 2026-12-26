@@ -1,7 +1,7 @@
 name: Rootbridge agent apps
 
 # The three apps that give Claude Code, Codex and OpenCode a user number with network (user separation, step 2).
-# They have no code, so the build needs no Gradle: rootbridge/agents-apk/build.sh makes, signs and checks them.
+# rootbridge/agents-apk/build.sh makes, signs and checks them without Gradle.
 # By hand (Run workflow) with signing=release-key they are signed with the key of the release set (the same four
 # repository secrets as release_set.yml); with a release tag they are attached to that existing release as well.
 on:
@@ -42,6 +42,16 @@ jobs:
       - name: "Checksums of the apps (log and run summary; rootbridge agents-install shows the ones to compare)"
         run: |
           { echo '### SHA-256 of the agent apps'; echo '```'; (cd "$RUNNER_TEMP/apks" && sha256sum rootbridge-agent-*.apk); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      # the same apps under another name, to try them out on a phone beside the real ones
+      - name: Build the test apps
+        if: inputs.signing != 'release-key'
+        run: PACKAGE=dev.epaper.rootbridge.agenttest LABEL="Rootbridge Test" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/test-apks"
+      - uses: actions/upload-artifact@v6
+        if: inputs.signing != 'release-key'
+        with:
+          name: rootbridge-agent-test-apps
+          path: ${{ runner.temp }}/test-apks/*.apk
+          retention-days: 14
       - uses: actions/upload-artifact@v6
         with:
           name: rootbridge-agent-apps
