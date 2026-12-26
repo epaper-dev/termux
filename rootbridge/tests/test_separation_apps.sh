@@ -19,7 +19,7 @@ for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
 echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
-mkdir -m 000 "$OLD/sdcard"      # the place of a binding that Termux may not read
+mkdir -m 000 "$OLD/sdcard"; chmod 000 "$OLD/dev"      # places of bindings that Termux may not read
 echo one > "$OLD/root/work/proj/a"; ln "$OLD/root/work/proj/a" "$OLD/root/work/proj/b"
 
 # the app: info, pair, unpack, remove, and run with /root and /root/work in its folders
@@ -107,7 +107,8 @@ check "Ja: Claude und Codex, OpenCode ist nicht installiert" "0 claude,codex" "$
 check "su wird nie gestartet"                              0 "$(called '^su')"
 check "Der Gast ohne /root, /tmp und die Links von proot"  "ja ja nein nein nein" \
       "$(there "$APPS/codex/guest/usr/bin/tool" "$APPS/codex/guest/tmp" "$APPS/codex/guest/tmp/left" "$APPS/codex/guest/root/.claude" "$APPS/codex/guest/.l2s")"
-check "Was Termux nicht lesen darf, bleibt weg"            nein "$(there "$APPS/codex/guest/sdcard")"
+check "Was Termux nicht lesen darf, bleibt weg, /dev kommt leer neu" "nein 755 755 755" \
+      "$(there "$APPS/codex/guest/sdcard") $(cd "$APPS/codex/guest" && stat -c %a dev proc sys | paste -sd ' ')"
 check "Claude: Gespräche, Schlüssel, keine Shell-Historie, kein Codex-Login" "ja ja nein nein" \
       "$(there "$APPS/claude/home/.claude/talk" "$APPS/claude/home/.ssh/id" "$APPS/claude/home/.bash_history" "$APPS/claude/home/.codex/auth.json")"
 check "Codex: sein Login, keine Schlüssel, nichts von Claude" "ja nein nein" \

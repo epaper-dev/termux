@@ -9,16 +9,18 @@
 umask 077
 die() { echo "$*" >&2; exit 1; }
 part=$1; name=$2; guest=${GUEST_ROOT:-}; tpl=$guest/root
+new=$(mktemp -d "$guest/tmp/rootbridge-home.XXXXXX") || die "Der Zwischenordner ließ sich nicht anlegen"
+trap 'rm -rf "${new:?}"' EXIT
 pack() { tar --hard-dereference -cf - "$@"; }
 
 case $part in
     guest)
-        # /data, /sdcard and /storage hold nothing but the places for the bindings of proot, which Termux may not even be allowed to read
-        pack --one-file-system --exclude='./root/*' --exclude='./tmp/*' --exclude='./proc/*' --exclude='./sys/*' --exclude='./dev/*' \
-            --exclude=./.l2s --exclude=./data --exclude=./sdcard --exclude=./storage -C "$guest/" . ;;
+        # the places for the bindings of proot hold nothing, and Termux may not even be allowed to read them: new ones for the three that
+        # every guest has (without ./ in front, the patterns do not match them)
+        mkdir -m 755 "$new/dev" "$new/proc" "$new/sys" || die "Der Zwischenordner ließ sich nicht füllen"
+        pack --one-file-system --exclude='./root/*' --exclude='./tmp/*' --exclude=./proc --exclude=./sys --exclude=./dev \
+            --exclude=./.l2s --exclude=./data --exclude=./sdcard --exclude=./storage -C "$guest/" . -C "$new" dev proc sys ;;
     home)
-        new=$(mktemp -d "$guest/tmp/rootbridge-home.XXXXXX") || die "Der Zwischenordner ließ sich nicht anlegen"
-        trap 'rm -rf "${new:?}"' EXIT
         read_reviewers
         fill_home
         pack -C "$new" . ;;
