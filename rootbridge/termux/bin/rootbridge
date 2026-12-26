@@ -16,10 +16,10 @@
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
-#   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (root; asks first;
-#                                     one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
+#   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (as root, or in the
+#                                     window of Android; asks first; one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
 #   rootbridge agents-renew NAME|--check|--update   the current app of a separated agent in the place of the installed one, its files go to the new user
-#                                     number (root; asks first); --check only says which ones are out of date; --update
+#                                     number (root; asks first; without root Android asks); --check only says which ones are out of date; --update
 #                                     renews those with the same signing key, whose number and files stay (the installer does it too)
 #   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (asks first; without root: into its app)
 #   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the old guest again, with what they made (conversations, memory,
@@ -31,7 +31,8 @@
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
 #                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
 #                        as each agent, to change them
-#   rootbridge update [guest|apt|all]   the separated guest: brings the new programs, hooks and settings from the old guest (where
+#   rootbridge update [guest|apt|all]   (without root: the apps, which hold the hooks, and the packages of each agent)
+#                        the separated guest: brings the new programs, hooks and settings from the old guest (where
 #                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
 #                        session may run
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
@@ -147,6 +148,12 @@ prepare_session() {
 
 # app_way: the separation without root, each agent runs in its own app (rootbridge-apps.sh)
 app_way() { [ -e "$RB_SEPARATION_APPS" ]; }
+
+# apps_lib: what only some commands need for the apps without root
+apps_lib() {
+    # shellcheck source=../lib/rootbridge-apps.sh
+    . "$RB_LIB_DIR/rootbridge-apps.sh" || die "rootbridge-apps.sh fehlt (install.sh noch einmal ausführen)"
+}
 
 # app_ask <agent> <action> [arguments]: rootbridge-app-run.py with the app of the agent
 app_ask() {
@@ -1197,6 +1204,7 @@ apk_sum() {
 # An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
 # An app that is installed already is left as it is (an update with another signing key would fail anyway). --yes: no question
 # (the installer asked before, naming this); the checksums are shown and checked all the same.
+# Without root Android asks in its own window for each app, and you allow the permissions in the app (rootbridge-apps.sh).
 cmd_agents_install() {
     local yes=0 dir apk name pkg out answer script
     local -a apks=() su_args
@@ -1220,7 +1228,6 @@ pm grant @PKG@ android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>
 uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
 case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
     [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
-    need_root "ohne Root lassen sich die Apps nicht installieren"
     dir="$(cd "$dir" && pwd)"
     for apk in "$dir"/rootbridge-agent-*.apk; do
         [ -f "$apk" ] || continue
@@ -1231,6 +1238,14 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
         sums[$apk]="$(apk_sum "$apk")" || exit 1
     done
     [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
+    if ! rb_have_root; then
+        apps_lib
+        for apk in "${apks[@]}"; do
+            name="${apk##*/rootbridge-agent-}"
+            app_install "${name%.apk}" "$apk" "${sums[$apk]}" || exit 1
+        done
+        return 0
+    fi
     echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert und haben keinen Code. Sie geben den"
     echo "Agenten Netz und den gemeinsamen Speicher (/sdcard); die App von Claude darf außerdem nach dem Mikrofon fragen. Prüfsummen:"
     for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
@@ -1282,6 +1297,7 @@ cmd_agents_renew() {
     case $name in claude|codex|opencode|--check|--update) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check|--update" ;; esac
     separated || die "Die Agenten laufen nicht getrennt: hier gibt es nichts zu erneuern"
     case $name in --*) ;; *) need_agent "$name" ;; esac
+    if app_way; then apps_lib; app_renew "$name"; return; fi
     need_root "ohne Root laufen die Agenten nicht unter eigenen Nummern"
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-renew.sh" 2>&1)" || die "$script"
     for n in claude codex opencode; do
@@ -1339,10 +1355,12 @@ cmd_agents_uninstall() {
         *) die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all" ;;
     esac
     [ $# -eq 1 ] || die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all"
-    need_root "ohne Root lassen sich die Apps nicht entfernen"
     for name in "${names[@]}"; do
         ! separated "$name" || die "$name läuft noch getrennt: erst rootbridge separation off (das bringt auch die Gespräche und die Arbeit zurück)"
     done
+    # the guests go with the apps
+    ! app_way || die "In den Apps liegen noch die Gäste der Agenten: erst rootbridge separation remove (es fragt, wenn dort noch Arbeit ist)"
+    need_root "Android entfernt die Apps in seinen Einstellungen (Apps, Rootbridge ${names[*]})"
     echo "Diese Apps werden als Android-Root entfernt: ${names[*]} (Pakete $RB_AGENT_PACKAGE.<Name>). Programme und Dateien in den Gästen bleiben."
     read -r -p "Jetzt entfernen? [j/N] " answer
     case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
@@ -1507,8 +1525,7 @@ separation_end() {
 cmd_separation() {
     local src script answer out note_before=0 yes=0
     local -a su_args
-    # shellcheck source=../lib/rootbridge-apps.sh
-    if app_way || ! rb_have_root; then . "$RB_LIB_DIR/rootbridge-apps.sh" || die "rootbridge-apps.sh fehlt (install.sh noch einmal ausführen)"; fi
+    if app_way || ! rb_have_root; then apps_lib; fi
     case "${1:-}" in off|on|work|remove) separation_end "$@"; return ;; esac
     [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup [--yes]|off|on|work|remove"
     shift
@@ -1585,11 +1602,18 @@ agent_script() {
 # and that is a failure.
 protect_check() {
     local agent list out bad=0 tested=0
-    list="$(protect_root list)" || die "$list"
-    [ -n "$list" ] || die "Keine geschützte Datei gefunden (rootbridge protect on)"
+    local -a own=()
+    if app_way; then
+        apps_lib
+        own=(/usr/local/bin)
+    else
+        list="$(protect_root list)" || die "$list"
+        [ -n "$list" ] || die "Keine geschützte Datei gefunden (rootbridge protect on)"
+    fi
     while read -r agent; do
         [ -n "$agent" ] || continue
-        if out="$(printf '%s\n' "$list" | ( agent_script "$agent" "$RB_LIB_DIR/rootbridge-protect-check.sh" ) 2>&1)"; then
+        if app_way && ! list="$(app_protected "$(app_file "$RB_AGENT_PACKAGE.$agent")")"; then echo "$agent: nicht geprüft: die App nennt keine geschützten Dateien"; bad=1; continue; fi
+        if out="$(printf '%s\n' "$list" | ( agent_script "$agent" "$RB_LIB_DIR/rootbridge-protect-check.sh" "${own[@]}" ) 2>&1)"; then
             tested=$((tested + 1)); echo "$agent: $out"
         else
             case $out in *"ließ sich nicht vorbereiten"*|*"keine eigene Benutzernummer"*) echo "$agent: nicht geprüft: $out" ;; *) tested=$((tested + 1)); echo "$agent: $out" ;; esac
@@ -1604,6 +1628,10 @@ protect_check() {
 cmd_protect() {
     local action="${1:-status}" path out
     separated || die "Der Schutz gehört zur Trennung (rootbridge separation setup)"
+    if app_way && [ "$action" != check ]; then
+        out="Ohne Root liegen die Hooks und Einstellungen in den Apps der Agenten und sind dort immer geschützt. Prüfen: rootbridge protect check"
+        case $action in on|status) echo "$out"; return 0 ;; *) die "$out" ;; esac
+    fi
     case $action in
         on|off|status|list)
             [ $# -le 1 ] || die "Aufruf: rootbridge protect [on|off|status|list|add PFAD|remove PFAD|check]"
@@ -1660,11 +1688,13 @@ update_cleanup() {
 # root): guest = the programs, hooks and settings that install.sh put into the old guest (guest-sync.list), with the immutable flag
 # taken off for it and set again after; apt = rootbridge-apt in the copy. The tools of the agents (Claude, Codex, OpenCode) update
 # themselves at the start of a session (rootbridge-update in the guest, under the user number of the agent: in its own home).
+# Without root: app_update in rootbridge-apps.sh.
 cmd_update() {
     local what="${1:-all}" src script list out answer rc=0
     local -a su_args
     separated || die "Dieser Befehl gehört zur Trennung (rootbridge separation setup); sonst: bash install.sh"
     case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
+    if app_way; then apps_lib; app_update "$what"; return; fi
     need_root "ohne Root lässt sich der Gast nicht aktualisieren"
     src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
     script="$(cat "$RB_LIB_DIR/rootbridge-guest-update.sh" 2>&1)" || die "$script"

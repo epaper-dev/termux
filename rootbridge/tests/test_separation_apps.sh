@@ -15,7 +15,7 @@ OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
 mkdir -p "$T/bin" "$LIB" "$T/stubs" "$CFG" "$T/proc" "$APPS" "$OLD"/{etc/skel,usr/bin,tmp,proc,dev,.l2s,root/work/proj,root/.claude,root/.codex,root/.ssh}
 printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENCODE=off\n' > "$CFG/config"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-apkcert.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
 mkdir "$LIB/policy"; cp "$ROOT"/guest/claude/*.template.* "$LIB/policy/"
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
@@ -83,6 +83,8 @@ shift 4
 GUEST_ROOT="$OLD" exec "\$@"
 EOF2
 printf '#!/bin/bash\necho "su $*" >> "$LOG"\nexit 1\n' > "$T/stubs/su"
+python3 "$ROOT/tests/fake_apk.py" "$T/app.apk" app ours
+printf '#!/bin/bash\n[ -e "%s" ] && echo "package:%s"\n' "$T/app.apk" "$T/app.apk" > "$T/stubs/pm"
 printf '#!/bin/bash\nexit 1\n' > "$T/stubs/tmux"
 printf '#!/bin/bash\nexit 0\n' > "$T/stubs/codex"
 # the daemon: only notes where it looks for the exchange folders
@@ -102,7 +104,7 @@ rb() {
     local answer="$1"; shift
     : > "$LOG"
     printf '%s\n' "$answer" | env HOME="$H" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" APPS="$APPS" LOG="$LOG" GUEST_LIB="$ROOT/guest/lib" \
-        FREE="${FREE:-}" timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1
+        RB_AGENT_CERT="$(printf ours | sha256sum | cut -d' ' -f1)" FREE="${FREE:-}" timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1
     RC=$?
 }
 said() { grep -c -- "$1" "$T/out.txt"; }
@@ -267,6 +269,9 @@ cp "$T/conf" "$OLD/etc/termux-rootbridge.conf"
 rm "$APPS/codex.full"
 rb j separation setup
 check "Der nächste Lauf holt Codex nach"                   "0 claude,codex 0" "$RC $(paste -sd, "$CFG/separation") $(called '^claude unpack')"
+
+mv "$T/app.apk" "$T/away.apk"; rb j separation setup; mv "$T/away.apk" "$T/app.apk"
+check "Die Signatur der App lässt sich nicht prüfen: Abbruch" "1 1 0" "$RC $(said 'ließ sich nicht prüfen') $(called unpack)"
 
 # --- a copy of root is there
 rm "$CFG/separation-apps"

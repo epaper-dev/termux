@@ -70,6 +70,8 @@ jobs:
         run: bash tests/test_separation_end.sh
       - name: Separation without root, each agent in its app (setup, sessions, the way back; stub apps / proot-distro)
         run: bash tests/test_separation_apps.sh
+      - name: Installing, renewing, updating and checking the apps of the agents without root (stub Android)
+        run: bash tests/test_apps_noroot.sh
       - name: Hooks, settings and programs in the apps of the agents (what install-guest.sh installs, every combination of the switches)
         run: bash tests/test_agent_app_files.sh
       - name: Daemon and the exchange folders of the agents of the separation (links, folders, answers; fake su / dialog)

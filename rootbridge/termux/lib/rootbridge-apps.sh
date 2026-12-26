@@ -22,13 +22,130 @@ app_has_guest() {
     [[ "$info" == *'"guest":true'* ]]
 }
 
+# app_file <package>: the file of an installed app. Android lets every app read it, so nobody has to believe what the app says about itself.
+app_file() { pm path "$1" < /dev/null 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
+
+# app_state <agent> <SHA-256 of the current app>: aktuell, veraltet, ohne App or fremd (signed with another key: Android takes no update for it)
+app_state() {
+    local file sum cert
+    file="$(app_file "$RB_AGENT_PACKAGE.$1")"
+    if [ -z "$file" ]; then echo "ohne App"; return; fi
+    read -r sum cert <<< "$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$file" 2>/dev/null)"
+    if [ "$cert" != "$RB_AGENT_CERT" ]; then echo fremd
+    elif [ "$sum" = "$2" ]; then echo aktuell
+    else echo veraltet; fi
+}
+
+# app_protected <app file>: the files that this app puts over the ones of its guest (agents-apk/make-guest-files.sh). An app that starts no guest has none
+app_protected() {
+    python3 -I - "$1" 2>/dev/null <<'PY'
+import sys, zipfile
+index = zipfile.ZipFile(sys.argv[1]).read("lib/arm64-v8a/librbfiles.so").decode()
+print("\n".join(sorted({line.split(" ")[1] for line in index.splitlines()})))
+PY
+}
+
+# app_is <app file> <package>: its manifest names this package. All apps have one key, and Android would take the one of another agent as an update
+app_is() {
+    python3 -I - "$1" "$2" 2>/dev/null <<'PY'
+import sys, zipfile
+manifest = zipfile.ZipFile(sys.argv[1]).read("AndroidManifest.xml")
+name = sys.argv[2] + "\0"
+sys.exit(not any(name.encode(kind) in manifest for kind in ("utf-8", "utf-16-le")))     # the two ways a compiled manifest keeps its texts
+PY
+}
+
+# termux_installs: this Termux hands an APK to the installer of Android (termux-open); others need allow-external-apps for it
+termux_installs() {
+    python3 -I - "$(app_file com.termux)" 2>/dev/null <<'PY'
+import sys, zipfile
+apk = zipfile.ZipFile(sys.argv[1])
+sys.exit(not any(b"Lcom/termux/app/ApkInstaller;" in apk.read(name) for name in apk.namelist() if name.endswith(".dex")))
+PY
+}
+
+# app_put <agent> <app file> <its SHA-256>: Android asks in its window; waits until just this file is installed. The file goes to where only Termux
+# writes, is compared there and handed over from there. Never through the shared storage: another app could swap it there
+app_put() {
+    local agent="$1" sum="$3" try apk="$HOME/.cache/rootbridge-app/rootbridge-agent-$1.apk"
+    termux_installs || die "Dieses Termux kann keine Apps installieren. Nötig ist das Termux aus https://github.com/epaper-dev/termux"
+    ( umask 077; mkdir -p "${apk%/*}" && cp "$2" "$apk" ) && [ "$(apk_sum "$apk")" = "$sum" ] || die "$agent: die Datei der App hat sich geändert oder ließ sich nicht kopieren"
+    app_is "$apk" "$RB_AGENT_PACKAGE.$agent" || die "$agent: in der Datei steckt eine andere App: nichts installiert"
+    app_protected "$apk" > /dev/null || die "$agent: diese Fassung der App kann ohne Root keinen Gast starten: nichts installiert"
+    termux-open "$apk" || die "$agent: Termux konnte die Datei nicht an Android geben"
+    echo "$agent: Android fragt jetzt, ob die App installiert werden soll. Bitte bestätigen, dann hierher zurück."
+    echo "Warte bis zu 5 Minuten (Enter bricht ab) ..."
+    for ((try = 0; try < 150; try++)); do
+        if [ "$(app_state "$agent" "$sum")" = aktuell ]; then rm -f "$apk"; return 0; fi
+        read -r -t 2 _
+        case $? in 0) break ;; 1) sleep 2 ;; esac       # 1: no terminal to wait at
+    done
+    rm -f "$apk"
+    echo "$agent: die App ist nicht installiert worden"
+    return 1
+}
+
+# app_install <agent> <app file> <its SHA-256>: rootbridge agents-install for one app. One that is there stays (app_renew brings a new one).
+app_install() {
+    case "$(app_state "$1" "$3")" in
+        "ohne App") app_put "$@" || { rb_audit AGENTS-INSTALL 1 "$1"; return 1; } ;;
+        fremd) die "$1: eine App mit diesem Namen ist da, aber mit einem anderen Schlüssel signiert. Läuft ein Agent darin: rootbridge separation off, dann remove. Danach in den Einstellungen von Android deinstallieren" ;;
+        *) echo "$1: bereits installiert"; return 0 ;;
+    esac
+    rb_audit AGENTS-INSTALL 0 "$1"
+    mkdir -p "${RB_AGENT_APPS_NOTE%/*}" && { grep -qxF "$1" "$RB_AGENT_APPS_NOTE" 2>/dev/null || echo "$1" >> "$RB_AGENT_APPS_NOTE"; }
+    echo "$1: installiert. Weiter mit: rootbridge separation setup"
+}
+
+# app_renew <agent|--check|--update>: rootbridge agents-renew. The update keeps the guest in the app, and brings the hooks of this version
+app_renew() {
+    local agent sum state rc=0
+    while read -r agent; do
+        case $1 in --*|"$agent") ;; *) continue ;; esac
+        # the files in agents-apk/prebuilt are made for a release: until then they may be older than this way of the separation
+        app_protected "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk" > /dev/null || {
+            echo "$agent: zu dieser Rootbridge gehört noch keine App, die ohne Root einen Gast startet: die installierte bleibt"; continue
+        }
+        sum="$(apk_sum "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk")" || exit 1
+        state="$(app_state "$agent" "$sum")"
+        if [ "$state" = fremd ]; then
+            echo "$agent: veraltet, und mit einem anderen Schlüssel signiert. Sie lässt sich nicht erneuern: rootbridge separation off, dann remove, die App in den Einstellungen von Android deinstallieren und neu einrichten"
+        elif [ "$state" = veraltet ] && [ "$1" != --check ]; then
+            # the update ends what runs in the app
+            app_idle check "$agent" <&3 && app_put "$agent" "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk" "$sum" <&3 || { rb_audit AGENTS-RENEW 1 "$agent"; rc=1; continue; }
+            rb_audit AGENTS-RENEW 0 "$agent"
+            echo "$agent: erneuert"
+        else
+            echo "$agent: $state"
+        fi
+    done 3<&0 < "$RB_SEPARATION_FLAG"
+    return "$rc"
+}
+
+# app_update <guest|apt|all>: rootbridge update. The programs, hooks and settings of Rootbridge come with the apps; the packages belong to the
+# guest of each agent, which brings them up to date itself, now (the interval of APT_UPGRADE does not hold back a run that is asked for)
+app_update() {
+    local agent rc=0
+    if [ "$1" != apt ]; then app_renew --update || return 1; fi
+    [ "$1" != guest ] || return 0
+    while read -r agent; do
+        echo "$agent: Pakete ..."
+        ( agent_run "$agent" sh -c 'rm -f /var/lib/termux-rootbridge/apt-last-success; exec /usr/local/bin/rootbridge-apt' ) < /dev/null || rc=1
+        rb_audit UPDATE-APT "$rc" "$agent"
+    done < "$RB_SEPARATION_FLAG"
+    return "$rc"
+}
+
 # app_new_agents: pairs the apps of the installed tools and sets NEW to the agents that need a guest
 app_new_agents() {
-    local agent tool
+    local agent tool state
     NEW=()
     for agent in claude codex opencode; do
         tool="TOOL_${agent^^}"
         [ "${!tool}" = on ] || continue
+        # it gets a guest with your logins: only an app of the release set
+        state="$(app_state "$agent" "")"
+        [ "$state" != fremd ] || die "Die App von $agent ist nicht mit dem Schlüssel der Rootbridge signiert: sie bekommt nichts"
         # an app that was installed again does not know the pairing of before: it does not answer, so it is asked anew
         echo "$agent: warte auf die App (bis zu 30 Sekunden)"
         if ! app_ask "$agent" info > /dev/null 2>&1; then
@@ -40,6 +157,7 @@ app_new_agents() {
                 continue
             }
         fi
+        [ "$state" != "ohne App" ] || die "Die Signatur der App von $agent ließ sich nicht prüfen: sie bekommt nichts"
         if app_has_guest "$agent"; then
             separated "$agent" || die "In der App von $agent liegt schon ein Gast, in dem der Agent nicht läuft: er ist veraltet. Zurück in ihn: rootbridge separation on. Für einen neuen erst rootbridge separation remove"
             echo "$agent: hat seinen Gast schon, er bleibt"
