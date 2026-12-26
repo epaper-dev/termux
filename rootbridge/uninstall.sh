@@ -18,9 +18,10 @@ if command -v rootbridge >/dev/null 2>&1; then rootbridge stop 2>/dev/null || tr
 # the separation of the agents (rootbridge separation setup): the copy of the guest, the homes and the work of the agents lie in
 # /data/local/rootbridge, root's, with the immutable flag. Deleting them needs Android root and your yes; the work of the agents is
 # not deleted without it. Without a terminal, or when it is refused, the commands to do it by hand; nothing is uninstalled then.
-SEP="${RB_SEPARATION_DIR:-/data/local/rootbridge}"
 # (Termux cannot look into the folder of root: the note separation-copy says that a copy may be there; only `separation remove` deletes it)
 CONFDIR="$(dirname "${ROOTBRIDGE_CONFIG:-$HOME/.config/termux-rootbridge/config}")"
+if [ -e "$CONFDIR/separation-apps" ]; then SEP="${RB_SEPARATION_DIR:-$HOME/.rootbridge-agents}"   # without root: in the apps of the agents, with this folder in Termux
+else SEP="${RB_SEPARATION_DIR:-/data/local/rootbridge}"; fi
 here() { [ -d "$SEP" ] || [ -e "$CONFDIR/separation-copy" ] || [ -s "$CONFDIR/separation" ]; }
 if here; then
     # the program of this checkout, not the installed one (an older installation may not know the commands)

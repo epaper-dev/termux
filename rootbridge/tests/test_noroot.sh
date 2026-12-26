@@ -102,6 +102,17 @@ check "agents-renew: hier ist nichts getrennt"           "1 1" "$RC $(said 'gibt
 echo codex > "${CONF%/*}/separation"; rb agents-renew codex; rm -f "${CONF%/*}/separation"
 check "agents-renew, getrennt, Root ist weg: Meldung"    "1 1" "$RC $(said 'kein Root auf diesem Telefon')"
 
+# --- the separation in the apps of the agents (all of it: test_separation_apps.sh)
+mkdir -p "$P/var/lib/proot-distro/containers/ubuntu/rootfs"
+printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"; echo "Error: Activity class does not exist."\n' > "$T/stubs/am"
+rb separation setup
+check "separation setup ohne die Apps: fragt nach ihnen, kein su" "1 1 1 0" \
+      "$RC $(said 'Keine App eines Agenten ist da') $(called '^am start -n dev.epaper.rootbridge.agent.claude/') $(called '^su')"
+rb separation off
+check "separation off, nichts ist getrennt: Meldung"     "1 1 0" "$RC $(said 'laufen nicht getrennt') $(called '^su')"
+printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"\n' > "$T/stubs/am"
+rm -r "$P/var/lib/proot-distro"
+
 # --- the microphone: Android's own question
 grant() { : > "$LOG"; printf '\n' | "${envs[@]}" "$@" bash "$ROOT/termux/bin/rootbridge" voice grant ${GRANT_ARG:-} > "$T/out" 2>&1; }
 grant

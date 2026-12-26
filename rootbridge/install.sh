@@ -668,7 +668,7 @@ fi
 # stored at the end, once the chosen tools are installed: the launchers (rootbridge attach) go by it, and a run that fails
 # half way must not switch them to a tool that is not there yet (the question then comes again)
 # root: what needs it is only asked for and set up when the phone has it (rb_have_root in rootbridge-lib.sh; su is not started here)
-if [ "$USE_ROOT" = off ] && [ -s "$(dirname "$CFG")/separation" ]; then
+if [ "$USE_ROOT" = off ] && [ -s "$(dirname "$CFG")/separation" ] && [ ! -e "$(dirname "$CFG")/separation-apps" ]; then
     die "Die Agenten laufen getrennt, das braucht Root: erst bash install.sh --no-separation, dann --no-root"
 fi
 [ -z "$USE_ROOT" ] || cfg_set PHONE_ROOT "$USE_ROOT" "Root: $USE_ROOT"
@@ -955,6 +955,10 @@ put_data "$REPO/termux/lib/rootbridge_stream.py" "$PREFIX/lib/termux-rootbridge/
     || [ $? = 1 ] || die "rootbridge_stream.py ließ sich nicht schreiben"
 inst "$REPO/termux/lib/rootbridge-rootbackup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.py" python3
 inst "$REPO/termux/lib/rootbridge-apkcert.py" "$PREFIX/lib/termux-rootbridge/rootbridge-apkcert.py" python3
+inst "$REPO/termux/lib/rootbridge-app-run.py" "$PREFIX/lib/termux-rootbridge/rootbridge-app-run.py" python3
+for f in rootbridge_exchange.py rootbridge-apps.sh rootbridge-app-export.sh; do
+    put_data "$REPO/termux/lib/$f" "$PREFIX/lib/termux-rootbridge/$f" 644 || [ $? = 1 ] || die "$f ließ sich nicht schreiben"
+done
 # without it every root command that changes files is refused (1: already there, unchanged)
 put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-rootbackup.sh ließ sich nicht schreiben"

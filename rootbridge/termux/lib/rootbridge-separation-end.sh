@@ -1,6 +1,7 @@
 # shellcheck shell=sh
 # rootbridge-separation-end.sh - the way back from the separation. It runs as Android root: `rootbridge separation off|work|remove`
-# hands this text to `su -c`. Only Android's own tools (toybox), never programs of Termux.
+# hands this text to `su -c`. Only Android's own tools (toybox), never programs of Termux. Without root Termux runs it itself (check, back and
+# work), on the copies that rootbridge-apps.sh brought from the apps; the folder of the separation is its own then.
 #
 # stdin: the folder of the separation, the folder of the processes (/proc), the action, then
 #   check   nothing more: exit 0 when no session runs (rootbridge separation off, before it takes the agents out of the separation)
@@ -40,7 +41,7 @@ case $action in check|wait|agents|work|back|remove) ;; *) die "unbekannte Aktion
 # nothing there (a setup that was cut off before it made the folder): nothing to do, rootbridge may forget its note
 [ -e "$top" ] || [ -L "$top" ] || { echo "$top gibt es nicht: nichts zu tun"; exit 0; }
 # the folder is what rootbridge separation setup made: root's, with its marks (nothing else is ever deleted)
-[ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] || die "$top gehört nicht Root: nichts getan"
+[ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = "$(id -u)" ] || die "$top gehört nicht Root: nichts getan"
 # its marks are .complete or .building (a setup that failed early, before any guest was copied, leaves only that), or the folder is empty
 { [ -f "$top/.complete" ] && [ ! -L "$top/.complete" ]; } || { [ -f "$top/.building" ] && [ ! -L "$top/.building" ]; } || empty_dir "$top" \
     || die "$top ist kein Ordner der Trennung: nichts getan"
@@ -114,7 +115,12 @@ if [ "$action" = work ] || [ "$action" = back ]; then
             newest() { find "$1" -print0 2>/dev/null | xargs -r -0 -n 500 stat -c '%Y %Z' 2>/dev/null | tr ' ' '\n' | sort -n | tail -n 1; }
             changed() { n=$(newest "$1"); [ "${n:-0}" -gt "$2" ]; }   # changed <tree> <reference time>
             oldchg=0; [ ! -d "$w" ] || ! changed "$w" "$orefsec" || oldchg=1
-            newchg=0; ! changed "$c" "$nrefsec" || newchg=1
+            newchg=0
+            if [ -f "$top/.claude-newest" ]; then      # without root the folder is a copy made just now: its newest time comes from the app
+                read -r n < "$top/.claude-newest" && [ "$n" -le "$nrefsec" ] || newchg=1
+            else
+                ! changed "$c" "$nrefsec" || newchg=1
+            fi
             if [ "$keepwork" = 2 ]; then
                 workaction=replace
             elif [ "$newchg" = 0 ]; then
