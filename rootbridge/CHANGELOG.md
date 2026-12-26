@@ -14,11 +14,13 @@ a push-to-talk stop; Termux without clang.
   connection. `rootbridge separation setup|off|on|work|remove`, `rootbridge backup|restore` and
   `rootbridge stop` work on such a phone; the way back checks first whether there is room for it. The hooks and the settings of the agents
   lie in the apps, where an agent cannot change them. `rootbridge agents-install`, `agents-renew`, `update` and `protect check` work there too:
-  Android asks before it installs an app. The installer does not offer it yet, and the
-  apps that it uses are still the ones without this. With root everything stays as it is.
+  Android asks before it installs an app. The installer does not offer it yet.
+  With root everything stays as it is.
 * **Sound through the agents' apps** (`agents-apk`, version 4): the app of a separated agent plays what is read aloud and the tones of push to talk, and
   the one of Claude records for `/voice`. So separated agents without root can dictate as well, and with root Claude needs no PulseAudio cookie any more. With an
   older app or guest everything goes through Termux as before.
+* **Rootbridge loads the apps of the agents from a release** (`rootbridge agents-install`, `agents-renew`; `agents-apk/prebuilt`) and compares them with the checksums of the repository, which no
+  longer holds the files themselves. Only when they are needed and not there yet; without a network the installed apps stay.
 * **The separated agents get the shared storage (`/sdcard`)**, all three, to read and write. Their apps (`agents-apk`, version 2) ask for it, and
   `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
   before, without the storage. The app of Claude also declares the microphone. `SECURITY.md` says what the

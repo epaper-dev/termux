@@ -1,9 +1,7 @@
 """Tests for termux/lib/rootbridge-apkcert.py (the certificate of an agent app; run: python3 -I -m unittest)."""
-import base64
 import hashlib
 import importlib.util
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -44,18 +42,6 @@ class Cert(unittest.TestCase):
         for data in (fake.signed_apk(b"app", b"cert"), fake.apk(b"app", [(fake.V2, fake.scheme(b"cert"))])):
             r = self.read(data)
             self.assertEqual((r.returncode, r.stdout), (0, "%s %s\n" % (digest(data), digest(b"cert"))), r.stderr)
-
-    def test_the_bundled_apps_carry_the_certificate_that_rootbridge_wants(self):
-        with open(os.path.join(HERE, "..", "termux", "lib", "rootbridge-lib.sh"), encoding="utf-8") as fh:
-            wanted = re.search(r'^RB_AGENT_CERT="\$\{RB_AGENT_CERT:-([0-9a-f]{64})\}"', fh.read(), re.M).group(1)
-        folder = os.path.join(HERE, "..", "agents-apk", "prebuilt")
-        with open(os.path.join(folder, "SHA256SUMS")) as fh:
-            sums = [line.split() for line in fh]
-        self.assertEqual(len(sums), 3)
-        for value, name in sums:
-            with open(os.path.join(folder, name + ".b64"), "rb") as fh:
-                r = self.read(base64.b64decode(fh.read()))
-            self.assertEqual(r.stdout, "%s %s\n" % (value, wanted), r.stderr)
 
     def test_a_second_certificate_is_refused(self):
         one, two = fake.scheme(b"cert"), fake.scheme(b"other")

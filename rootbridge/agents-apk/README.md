@@ -6,7 +6,7 @@ and an agent that runs under it cannot touch what belongs to another one.
 - **With root** the app only lends its number and its permissions. Rootbridge starts the agent under that number (`agent_run` in
   `../termux/bin/rootbridge`).
 - **Without root** nobody but the app can start a program under its number. So the app keeps a guest of its own and starts it with proot. Termux
-  asks for a session, and its window shows it. This way is still being built, see the end; the apps in `prebuilt/` (version 2) do not have it.
+  asks for a session, and its window shows it. The installer does not offer this way yet.
 
 ## A session without root
 
@@ -40,7 +40,7 @@ belongs to the agent. The app takes no wake lock: whether the phone stays awake 
 | `src/…/RootPairing.java` | the pairing without a question, only for root |
 | `guest/session.py` | the other end of `rootbridge-app-run.py`, in the guest |
 | `../termux/lib/rootbridge_exchange.py` | keeps the exchange folders the same, used by both ends |
-| `prebuilt/` | the signed apps that the installer uses |
+| `prebuilt/` | the signed apps of this version: their release, checksums and contents |
 
 ## Build
 
@@ -72,8 +72,7 @@ tell this from Termux. So the hooks here hold an agent that makes a mistake, not
 installed file after. Every app may read the file of another one, so Termux sees by itself which app is old. `rootbridge update apt` lets each agent update the packages
 of its own guest, and `rootbridge protect check` tries in each app to change the protected files.
 
-The files in `prebuilt/` are made for a release, with its key. The ones there now start no guest yet: until the next ones are made, `agents-renew` and `update guest`
-say so and leave the installed app alone, and `agents-install` refuses them without root.
+The apps that `prebuilt/` names are made for a release, with its key, not at each change of a hook.
 
 Still missing: the installer does not offer it.
 

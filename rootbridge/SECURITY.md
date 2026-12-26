@@ -142,9 +142,9 @@ is never followed. The work of an agent is not trusted: look at it before you us
 
 ### The apps of the agents
 
-The separation rests on three small apps (`dev.epaper.rootbridge.agent.claude`, `.codex`, `.opencode`, no code): an agent runs under the
-user number of its app and has what the app may do: the network and the shared storage (`/sdcard`), for Claude also the microphone (the app
-declares it, nothing grants it yet: the sound goes through PulseAudio, above). `rootbridge agents-install` installs the missing ones as Android
+The separation rests on three small apps (`dev.epaper.rootbridge.agent.claude`, `.codex`, `.opencode`; what is in them: `agents-apk/prebuilt/CONTENTS.md`): an agent runs under the
+user number of its app and has what the app may do: the network and the shared storage (`/sdcard`), for Claude with `VOICE=on` also the microphone. Rootbridge loads them from a release of this
+repository and keeps only files with the checksums that `install.sh` brought. `rootbridge agents-install` installs the missing ones as Android
 root (the installer, after your yes), and only files that carry the certificate of the release set (`RB_AGENT_CERT` in `rootbridge-lib.sh`;
 `rootbridge-apkcert.py` reads it, and Android checks that the signature fits and that the file holds the app its name says). An app that is **there already is trusted by its package
 name**: it is not replaced, and its certificate is not compared. Code in an app of that name would run under the number that the agent gets,

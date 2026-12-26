@@ -16,7 +16,7 @@
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
-#   rootbridge agents-install [--yes] DIR   the apps that give Claude Code, Codex and OpenCode a user number with network (as root, or in the
+#   rootbridge agents-install [--yes] [DIR]   the apps that give Claude Code, Codex and OpenCode a user number with network (as root, or in the
 #                                     window of Android; asks first; one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
 #   rootbridge agents-renew NAME|--check|--update   the current app of a separated agent in the place of the installed one, its files go to the new user
 #                                     number (root; asks first; without root Android asks); --check only says which ones are out of date; --update
@@ -1245,9 +1245,34 @@ apk_sum() {
     printf '%s' "$sum"
 }
 
-# agents-install DIR: installs the rootbridge-agent-<name>.apk files of DIR as Android root. On Android only an installed app
-# gives a user number network, so each agent gets an app without code (rootbridge/agents-apk). It holds the permissions for the network
-# and the shared storage, the one of Claude also the microphone (declared, not granted: nothing uses it yet). Only apps with the
+# current_app_sum <agent>: the SHA-256 of the app of this version (install.sh puts the list there)
+current_app_sum() {
+    local sum
+    sum="$(sed -n "s/  rootbridge-agent-$1\.apk$//p" "$RB_LIB_DIR/agents-apk/SHA256SUMS" 2>/dev/null)"
+    [ -n "$sum" ] || die "Welche Apps zu dieser Rootbridge gehören, steht nirgends: bash install.sh"
+    echo "$sum"
+}
+
+# load_agent_app <agent>: the app of this version into RB_LIB_DIR/agents-apk, from the release that RELEASE there names. Only a file with its checksum and
+# our certificate is good; one that is there already is not loaded again
+load_agent_app() {
+    local dir="$RB_LIB_DIR/agents-apk" name="rootbridge-agent-$1.apk" sum url
+    sum="$(current_app_sum "$1")" || exit 1
+    if ! echo "$sum  $dir/$name" | sha256sum -c >/dev/null 2>&1; then
+        url="https://github.com/epaper-dev/termux/releases/download/$(cat "$dir/RELEASE")/$name"
+        echo "Lade $name ..."
+        if ! { curl -fsSL --retry 3 --max-time 300 -o "$dir/$name.new" "$url" \
+                && echo "$sum  $dir/$name.new" | sha256sum -c >/dev/null 2>&1 && mv -f "$dir/$name.new" "$dir/$name"; }; then
+            rm -f "$dir/$name.new"
+            die "$name ließ sich nicht laden, oder die Prüfsumme stimmt nicht ($url): nichts geändert"
+        fi
+    fi
+    apk_sum "$dir/$name" > /dev/null
+}
+
+# agents-install [DIR]: installs the rootbridge-agent-<name>.apk files of DIR (without it the ones of this version, load_agent_app) as Android root. On Android only an installed app
+# gives a user number network, so each agent gets an app (rootbridge/agents-apk). It holds the permissions for the network
+# and the shared storage, the one of Claude also the microphone (rootbridge-agent-start.sh grants it). Only apps with the
 # certificate of the release set are installed (RB_AGENT_CERT). The same key signs the apps of Termux: --pkg makes Android refuse a file
 # that holds another app than its name says (since Android 9; an older one knows no --pkg and installs nothing).
 # An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
@@ -1276,15 +1301,24 @@ pm grant @PKG@ android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>
     && pm grant @PKG@ android.permission.WRITE_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1 && echo "Speicher erlaubt"
 uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
 case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
-    [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] <Ordner mit rootbridge-agent-<name>.apk>"
-    dir="$(cd "$dir" && pwd)"
-    for apk in "$dir"/rootbridge-agent-*.apk; do
-        [ -f "$apk" ] || continue
+    if [ -z "$dir" ]; then
+        apps_lib
+        dir="$RB_LIB_DIR/agents-apk"
+        for name in claude codex opencode; do
+            # an app that is installed stays and only gets the battery exception: its file is not needed
+            [ -n "$(app_file "$RB_AGENT_PACKAGE.$name")" ] || load_agent_app "$name"
+            apks+=("$dir/rootbridge-agent-$name.apk")
+        done
+    else
+        [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] [Ordner mit rootbridge-agent-<name>.apk]"
+        dir="$(cd "$dir" && pwd)"
+        for apk in "$dir"/rootbridge-agent-*.apk; do [ ! -f "$apk" ] || apks+=("$apk"); done
+    fi
+    for apk in "${apks[@]}"; do
         name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
         # both end up in a script for su: only plain characters
         [[ "$name" =~ ^[a-z]+$ && "$apk" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "unerwarteter Name: $apk"
-        apks+=("$apk")
-        sums[$apk]="$(apk_sum "$apk")" || exit 1
+        if [ -n "${1:-}" ]; then sums[$apk]="$(apk_sum "$apk")"; else sums[$apk]="$(current_app_sum "$name")"; fi || exit 1
     done
     [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
     if ! rb_have_root; then
@@ -1295,8 +1329,8 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
         done
         return 0
     fi
-    echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert und haben keinen Code. Sie geben den"
-    echo "Agenten Netz und den gemeinsamen Speicher (/sdcard); die App von Claude darf außerdem nach dem Mikrofon fragen. Prüfsummen:"
+    echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert. Sie geben den Agenten Netz,"
+    echo "Ton und den gemeinsamen Speicher (/sdcard), der App von Claude mit VOICE=on auch das Mikrofon. Prüfsummen:"
     for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
     case "$dir" in
         /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Nimm besser einen Ordner in Termux." ;;
@@ -1335,12 +1369,12 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
     done
 }
 
-# agents-renew NAME: the app that install.sh put beside this program (RB_LIB_DIR/agents-apk) takes the place of the installed one of a
+# agents-renew NAME: the app of this version (load_agent_app) takes the place of the installed one of a
 # separated agent, and the files of the agent go to its new user number (rootbridge-agent-renew.sh, as Android root). One agent at a
 # time: the number that gets free may be the one of the next app. --check: says which apps are out of date, changes nothing.
 # --update: the ones with the same signing key are updated in place (number and files stay, so no question), the others are only named.
 cmd_agents_renew() {
-    local name="${1:-}" top="$RB_SEPARATION_DIR" apk script out answer n wanted=""
+    local name="${1:-}" top="$RB_SEPARATION_DIR" apk script out answer n wanted="" failed=""
     local -a su_args
     [ $# -eq 1 ] || name=""
     case $name in claude|codex|opencode|--check|--update) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check|--update" ;; esac
@@ -1349,10 +1383,17 @@ cmd_agents_renew() {
     if app_way; then apps_lib; app_renew "$name"; return; fi
     need_root "ohne Root laufen die Agenten nicht unter eigenen Nummern"
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-renew.sh" 2>&1)" || die "$script"
+    case $name in
+        --check) ;;
+        --update) for n in $(cmd_agents_renew --check | sed -n 's/: veraltet$//p'); do ( load_agent_app "$n" ) || failed="$failed $n"; done ;;
+        *) load_agent_app "$name" ;;
+    esac
+    # the checksums of the apps that the updater may install: a file that was not loaded or has another certificate is none of them
     for n in claude codex opencode; do
-        apk="$RB_LIB_DIR/agents-apk/rootbridge-agent-$n.apk"
-        case $name in --*|"$n") out="$(apk_sum "$apk")" || exit 1; wanted="$wanted $n:$out" ;; esac
+        [[ " $failed " != *" $n "* ]] || continue
+        case $name in --*|"$n") out="$(current_app_sum "$n")" || exit 1; wanted="$wanted $n:$out" ;; esac
     done
+    [ -n "$wanted" ] || return 1
     read -r -a su_args <<< "$SU_ARGS"
     case $name in --*)
         apk="$(realpath "$RB_LIB_DIR/agents-apk")" || exit 1
@@ -1360,7 +1401,7 @@ cmd_agents_renew() {
         [[ "$out" == *RB-FERTIG ]] || die "$out"
         printf '%s\n' "${out%$'\n'RB-FERTIG}"
         [[ "$out" != *": erneuert"* ]] || rb_audit AGENTS-RENEW 0 update
-        return 0 ;;
+        [ -z "$failed" ]; return ;;
     esac
     apk="$(realpath "$RB_LIB_DIR/agents-apk/rootbridge-agent-$name.apk")" || exit 1
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"

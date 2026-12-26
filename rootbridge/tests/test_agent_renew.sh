@@ -23,6 +23,8 @@ sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/roo
 cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-renew.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$L/"
 CERT="$(printf release | sha256sum | cut -d' ' -f1)"
 for n in claude codex opencode; do python3 -I "$ROOT/tests/fake_apk.py" "$L/agents-apk/rootbridge-agent-$n.apk" "new $n" release; done
+echo apps-9 > "$L/agents-apk/RELEASE"; (cd "$L/agents-apk" && sha256sum -- *.apk > SHA256SUMS)
+printf '#!/bin/bash\nexit 1\n' > "$T/stubs/curl"; chmod +x "$T/stubs/curl"      # no network: every app is there
 python3 -I "$ROOT/tests/fake_apk.py" "$T/old.apk" "old" throwaway
 python3 -I "$ROOT/tests/fake_apk.py" "$T/earlier.apk" "earlier" release
 
@@ -180,6 +182,15 @@ fresh; app claude "$L/agents-apk/rootbridge-agent-claude.apk" 10209; rm -r "$A/a
 run '' --check
 check "--check: sagt je Agent, wie es steht" "0 claude: aktuell codex: veraltet opencode: ohne App" "$RC $(paste -sd' ' "$D/out.txt")"
 check "--check: ändert nichts" "0 nein" "$(grep -cE 'pm (install|uninstall|grant)' "$STUB_LOG") $([ -e "$TOP/renew" ] && echo ja || echo nein)"
+mv "$NEW" "$T/away"; run '' --check
+check "--check: braucht die neuen Apps nicht" "0 claude: aktuell codex: veraltet opencode: ohne App" "$RC $(paste -sd' ' "$D/out.txt")"
+run '' --update
+check "--update ohne die neue App und ohne Netz: Meldung, nichts geändert" "1 1 0" "$RC $(said 'rootbridge-agent-codex.apk ließ sich nicht laden') $(grep -c 'pm install' "$STUB_LOG")"
+cp "$T/earlier.apk" "$A/apps/$P.claude/base.apk"; run '' --update
+check "--update, eine App lässt sich nicht laden: die andere wird erneuert" "1 1 1" "$RC $(said 'claude: erneuert') $(said 'codex: veraltet')"
+cp "$T/away" "$A/apps/$P.codex/base.apk"; run '' --update
+check "--update, alle aktuell: nichts zu laden" "0 claude: aktuell codex: aktuell opencode: ohne App" "$RC $(paste -sd' ' "$D/out.txt")"
+mv "$T/away" "$NEW"
 
 # --- --update: only the apps with the same key, their numbers and files stay
 updates() { grep -c 'pm install' "$STUB_LOG"; }
@@ -207,8 +218,14 @@ check "Sitzung nur für Root sichtbar: abgelehnt" "1 1 0" "$RC $(said 'laufen no
 rm -r "$D/proc/5"
 root_part "$CERT"
 check "Datei nach der Prüfung ausgetauscht: abgelehnt" "1 1 0" "$RC $(said 'hat sich geändert') $(grep -c 'pm install' "$STUB_LOG")"
-cp "$NEW" "$T/keep.apk"; cp "$T/old.apk" "$NEW"
+cp "$NEW" "$T/keep.apk"; cp "$L/agents-apk/SHA256SUMS" "$T/keep.sums"; cp "$T/old.apk" "$NEW"
+sed -i "s/^$SUM/$(sha256sum "$NEW" | cut -d' ' -f1)/" "$L/agents-apk/SHA256SUMS"      # even when its checksum is in the list
 run j codex;            check "Fremde Signatur: abgelehnt" "1 1 0" "$RC $(said 'nicht mit dem Schlüssel') $(grep -c 'pm install' "$STUB_LOG")"
+python3 -I "$ROOT/tests/fake_apk.py" "$T/older.apk" "older" throwaway; app codex "$T/older.apk" 10232
+run '' --update
+check "Fremde Signatur wie die installierte: --update nimmt sie auch nicht" "1 1 1 ja" \
+    "$RC $(said 'nicht mit dem Schlüssel') $(said 'codex: veraltet') $(installed "$T/older.apk")"
+cp "$T/keep.sums" "$L/agents-apk/SHA256SUMS"
 cp "$T/keep.apk" "$NEW"
 mv "$D/home/.config/termux-rootbridge/separation" "$T/flag"
 run j codex;            check "Nicht getrennt: abgelehnt" "1 1" "$RC $(said 'laufen nicht getrennt')"

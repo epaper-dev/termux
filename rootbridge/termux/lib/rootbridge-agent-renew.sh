@@ -67,7 +67,8 @@ if [ "$name" = check ] || [ "$name" = update ]; then
         sum=$(current_sum "$a")
         if [ -z "$f" ]; then echo "$a: ohne App"
         elif [ "$(sum_of "$f")" = "$sum" ]; then echo "$a: aktuell"
-        elif [ "$name" = check ] || [ -e "$r/$a.apk" ]; then echo "$a: veraltet"
+        # no checksum: rootbridge could not load the new app, or it has another certificate than ours
+        elif [ "$name" = check ] || [ -e "$r/$a.apk" ] || [ -z "$sum" ]; then echo "$a: veraltet"
         else
             take_file "$apk/rootbridge-agent-$a.apk" "$sum"
             out=$(install_app "$apps.$a" "$new")

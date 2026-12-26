@@ -102,15 +102,12 @@ app_renew() {
     local agent sum state rc=0
     while read -r agent; do
         case $1 in --*|"$agent") ;; *) continue ;; esac
-        # the files in agents-apk/prebuilt are made for a release: until then they may be older than this way of the separation
-        app_protected "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk" > /dev/null || {
-            echo "$agent: zu dieser Rootbridge gehört noch keine App, die ohne Root einen Gast startet: die installierte bleibt"; continue
-        }
-        sum="$(apk_sum "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk")" || exit 1
+        sum="$(current_app_sum "$agent")" || exit 1
         state="$(app_state "$agent" "$sum")"
         if [ "$state" = fremd ]; then
             echo "$agent: veraltet, und mit einem anderen Schlüssel signiert. Sie lässt sich nicht erneuern: rootbridge separation off, dann remove, die App in den Einstellungen von Android deinstallieren und neu einrichten"
         elif [ "$state" = veraltet ] && [ "$1" != --check ]; then
+            ( load_agent_app "$agent" ) || { rc=1; continue; }
             # the update ends what runs in the app
             app_idle check "$agent" <&3 && app_put "$agent" "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk" "$sum" <&3 || { rb_audit AGENTS-RENEW 1 "$agent"; rc=1; continue; }
             rb_audit AGENTS-RENEW 0 "$agent"
