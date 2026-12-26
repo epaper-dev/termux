@@ -153,7 +153,8 @@ if [ "$action" = work ] || [ "$action" = back ]; then
         if [ "$workaction" = replace ]; then
             echo "Bereite die Arbeit von Claude vor (das dauert bei viel Arbeit) ..."
             stage=$(mktemp -d "$src/root/.work-zurueck.XXXXXX") || { finish_bak; die "Der Zwischenordner ließ sich nicht anlegen: nichts getan"; }
-            cp -a "$c/." "$stage/" && chown -hR "$owner" "$stage" || { finish_bak; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
+            # without root the folder is a copy already, made just now: it goes there itself
+            { if [ -f "$top/.claude-newest" ]; then rmdir "$stage" && mv "$c" "$stage"; else cp -a "$c/." "$stage/"; fi; } && chown -hR "$owner" "$stage" || { finish_bak; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
         fi
         # merge <from> <to> <find expression that prunes>: one batch of paths at a time goes to the helper. In the old guest nothing
         # is followed: a name that is not a plain file or folder is left alone, and each file is written only where readlink -f

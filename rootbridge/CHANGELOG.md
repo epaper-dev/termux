@@ -11,7 +11,8 @@ a push-to-talk stop; Termux without clang.
 ### Added
 * **Separated agents without root, still being built** (`agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
   sessions after a pairing that you confirm. The window in Termux shows them; login links and the switches of reading aloud go over the same
-  connection. `rootbridge separation setup|off|on|work|remove` and `rootbridge stop` work on such a phone. The installer does not offer it yet, and the
+  connection. `rootbridge separation setup|off|on|work|remove`, `rootbridge backup|restore` and
+  `rootbridge stop` work on such a phone; the way back checks first whether there is room for it. The installer does not offer it yet, and the
   apps that it uses are still the ones without this. With root everything stays as it is.
 * **The separated agents get the shared storage (`/sdcard`)**, all three, to read and write. Their apps (`agents-apk`, version 2) ask for it, and
   `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
