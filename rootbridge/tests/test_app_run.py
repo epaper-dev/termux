@@ -20,6 +20,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAM = os.path.join(ROOT, "termux/lib/rootbridge-app-run.py")
 SESSION = os.path.join(ROOT, "agents-apk/guest/session.py")
+EXCHANGE = os.path.join(ROOT, "termux/lib/rootbridge_exchange.py")
 PACKAGE = "dev.epaper.rootbridge.agent.claude"
 SECRET = "5" * 64
 
@@ -62,6 +63,8 @@ if sys.argv[1] == "start":
 assert extra["secret"] == "%(secret)s"
 if extra["action"] == "info":
     end(0, b"o", b'{"guest":true}\\n')
+if extra["action"] == "remove":
+    end(0, b"o", b"")
 count = 0
 while True:
     kind, data = frame()
@@ -78,7 +81,10 @@ class AppRun(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         self.log = os.path.join(self.dir, "log")
-        self.am(AM % {"python": sys.executable, "log": self.log, "secret": SECRET, "session": SESSION})
+        for program in (SESSION, EXCHANGE):    # side by side, as in the guest
+            shutil.copy(program, self.dir)
+        self.am(AM % {"python": sys.executable, "log": self.log, "secret": SECRET, "session": os.path.join(self.dir, "session.py")})
+        self.termux, self.guest = os.path.join(self.dir, "termux"), os.path.join(self.dir, "guest")   # the exchange folders
         self.secret = os.path.join(self.dir, "apps", "claude")
         os.mkdir(os.path.dirname(self.secret))
         with open(self.secret, "w") as fh:
@@ -94,7 +100,7 @@ class AppRun(unittest.TestCase):
         return [sys.executable, "-I", PROGRAM, action, PACKAGE, self.secret, *rest]
 
     def env(self):
-        return dict(os.environ, RB_AM_CMD=self.stub)
+        return dict(os.environ, RB_AM_CMD=self.stub, RB_EXCHANGE=self.termux, RB_GUEST_EXCHANGE=self.guest)
 
     def ask(self, action, *rest, data=b""):
         return subprocess.run(self.command(action, *rest), input=data, capture_output=True, env=self.env(), timeout=60)
@@ -156,6 +162,90 @@ class AppRun(unittest.TestCase):
         self.assertEqual(unpack("head -c 3000000 /dev/zero"), (b"3000000", b"", 0))
         self.assertEqual(unpack("head -c 30000000 /dev/zero 2>&-"), (b"", b"no space\n", 125))   # the app gives up, its message still arrives
         self.assertEqual(unpack("head -c 3000 /dev/zero; exit 2"), (b"", b"cut off\n", 125))      # the app must not take that for the whole
+
+    def test_a_guest_goes(self):
+        self.assertEqual(self.ask("remove").returncode, 0)
+        with open(self.log) as fh:
+            self.assertIn(" --es action remove ", fh.read())
+
+    def write(self, folder, name, text):
+        with open(os.path.join(folder, name), "w") as fh:
+            fh.write(text)
+
+    def read(self, folder, name):
+        try:
+            with open(os.path.join(folder, name)) as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return None
+
+    def test_the_exchange_folders_are_the_same(self):
+        for folder in (self.termux, self.guest):
+            os.mkdir(folder)
+        self.write(self.termux, "speak-first", "")
+        self.write(self.guest, "speak-off", "")           # from an earlier session: Termux has switched it back since
+        self.write(self.guest, "open-1_1.url", "early")   # a request that waits stays
+        self.write(self.guest, "open-0_0.url", "old")     # for this one nobody waits any more
+        os.utime(os.path.join(self.guest, "open-0_0.url"), (1, 1))
+        sessions = [subprocess.Popen(self.command("run", "PATH=" + os.environ["PATH"], "--", "cat"), stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL, env=self.env()) for _ in range(2)]
+        try:
+            self.wait_for(lambda: self.read(self.termux, "open-1_1.url") == "early" and self.read(self.guest, "speak-first") == "")
+            self.assertIsNone(self.read(self.guest, "speak-off"))
+            self.write(self.guest, "open-2_2.url", "https://example.org")
+            self.wait_for(lambda: self.read(self.termux, "open-2_2.url") == "https://example.org")
+            self.wait_for(lambda: self.read(self.guest, "open-2_2.url") is None)    # Termux has it: no later session hands it in again
+            os.unlink(os.path.join(self.termux, "open-2_2.url"))     # the daemon takes it and answers
+            self.write(self.termux, "open-res-2_2", "0\n")
+            self.wait_for(lambda: self.read(self.guest, "open-res-2_2") == "0\n")
+            self.assertEqual(*(os.stat(os.path.join(folder, "open-res-2_2")).st_mtime_ns for folder in (self.termux, self.guest)))
+            os.unlink(os.path.join(self.guest, "open-res-2_2"))
+            self.wait_for(lambda: self.read(self.termux, "open-res-2_2") is None)
+            time.sleep(1.5)     # the second session waits: nothing comes back
+            self.assertIsNone(self.read(self.termux, "open-2_2.url"))
+            self.assertIsNone(self.read(self.termux, "open-0_0.url"))
+            self.write(self.guest, "open-3_3.url", "https://example.org")     # it leaves the guest only when it is here
+            self.wait_for(lambda: self.read(self.guest, "open-3_3.url") is None)
+            self.assertEqual(self.read(self.termux, "open-3_3.url"), "https://example.org")
+            for session in sessions:    # whichever has the folders: the other one goes on
+                session.stdin.close()
+                session.wait()
+                sessions = sessions[1:]
+                if sessions:
+                    self.write(self.termux, "later", "on")
+                    self.wait_for(lambda: self.read(self.guest, "later") == "on")
+        finally:
+            for session in sessions:
+                session.kill()
+                session.wait()
+
+    def test_a_short_command_sees_and_leaves_the_exchange(self):
+        os.mkdir(self.termux)
+        self.write(self.termux, "speak-off", "")
+        r = self.run_in_guest("sh", "-c", 'cd "$0" && ls && rm speak-off && echo x > prompt-clear', self.guest)
+        self.assertEqual((r.stdout, r.stderr, r.returncode), (b"speak-off\n", b"", 0))
+        self.assertEqual(sorted(os.listdir(self.termux)), ["prompt-clear"])
+
+    def test_the_exchange_takes_only_small_plain_files(self):
+        mirror = runpy.run_path(EXCHANGE)["Mirror"](self.termux, in_guest=False)
+        head = lambda name, changed=5: struct.pack(">qB", changed, len(name)) + name
+        secret = os.path.join(self.dir, "secret")
+        self.write(self.dir, "secret", "x")
+        os.symlink(secret, os.path.join(self.termux, "link"))
+        os.mkdir(os.path.join(self.termux, "folder"))
+        os.mkfifo(os.path.join(self.termux, "pipe"))
+        self.write(self.termux, "big", "x" * 70000)
+        os.utime(os.path.join(self.termux, "big"), (1, 1))
+        self.assertEqual(mirror.look(0), [])
+        for frame in (b"", b"short", head(b"../up") + b"x", head(b"..") + b"x", head(b"a/b") + b"x", head(b"~part") + b"x", head(b"a\nb") + b"x",
+                      head(b"large") + b"x" * 70000, head(b"folder") + b"x", head(b"../secret", -1), head(b"link", -1), head(b"big", -7)[:12]):
+            mirror.put(frame)
+        self.assertEqual(sorted(os.listdir(self.termux)), ["big", "folder", "link", "pipe"])
+        mirror.put(head(b"link") + b"new")     # in the place of the link, not through it
+        self.assertEqual((self.read(self.termux, "link"), self.read(self.dir, "secret")), ("new", "x"))
+        for number in range(400):
+            mirror.put(head(b"n%d" % number) + b"x")
+        self.assertLessEqual(len(os.listdir(self.termux)), 303)
 
     def test_the_session_ends_with_termux(self):
         mark = os.path.join(self.dir, "mark")   # the program does not read its input, more than fits on the way

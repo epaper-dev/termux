@@ -49,7 +49,7 @@ public final class SessionService extends Service {
         }
     };
     private int requests, lastStart;
-    /** Sessions that run; -1 while a new guest is unpacked. */
+    /** Sessions that run; -1 while the guest changes. */
     private int sessions;
 
     @Override
@@ -116,7 +116,10 @@ public final class SessionService extends Service {
                         link.end(0, Link.OUTPUT, info() + "\n");
                         break;
                     case "unpack":
-                        unpack(link, String.valueOf(intent.getStringExtra("part")));
+                        change(link, guest -> guest.unpack(link, String.valueOf(intent.getStringExtra("part"))));
+                        break;
+                    case "remove":
+                        change(link, Guest::remove);
                         break;
                     case "record":
                         record(link, intent.getIntExtra("seconds", 0));
@@ -150,13 +153,18 @@ public final class SessionService extends Service {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void unpack(Link link, String part) throws IOException, InterruptedException {
+    private interface Change {
+        void on(Guest guest) throws IOException, InterruptedException;
+    }
+
+    /** No session runs while the guest changes. */
+    private void change(Link link, Change change) throws IOException, InterruptedException {
         synchronized (this) {
             if (sessions != 0) throw new IOException("In der App läuft noch eine Sitzung");
             sessions = -1;
         }
         try {
-            new Guest(this).unpack(link, part);
+            change.on(new Guest(this));
         } finally {
             synchronized (this) {
                 sessions = 0;
@@ -168,7 +176,7 @@ public final class SessionService extends Service {
     /** A session: session.py in the guest connects to Termux itself. Returns why it failed, or null. */
     private String run(Intent intent) {
         synchronized (this) {
-            if (sessions < 0) return "Der Gast wird gerade erneuert";
+            if (sessions < 0) return "Der Gast wird gerade erneuert oder entfernt";
             sessions++;
         }
         File log = null;

@@ -25,6 +25,9 @@ import java.util.Map;
 final class Guest {
     /** The other end of rootbridge-app-run.py, in the guest (guest/session.py). */
     private static final String SESSION = "/usr/local/lib/termux-rootbridge/session.py";
+    private static final String EXCHANGE = "/usr/local/lib/termux-rootbridge/rootbridge_exchange.py";
+    /** The exchange folder has the path that it has in Termux; session.py keeps both the same. */
+    private static final String BRIDGE = "/data/data/com.termux/files/home/.rootbridge";
 
     /** What comes from Termux: the system, /root and /root/work. */
     private static final String[] PARTS = {"guest", "home", "work"};
@@ -94,23 +97,39 @@ final class Guest {
         }
     }
 
+    /** Everything that came from Termux or was made since: the system, the home with its logins, the work. */
+    void remove() throws IOException, InterruptedException {
+        for (String part : PARTS) {
+            for (String name : new String[]{part, part + ".part", part + ".old"}) delete(new File(files, name));
+        }
+        for (String name : new String[]{"tmp", "bridge", "proot"}) delete(new File(files, name));
+    }
+
     /** proot with session.py in the guest; it reads on its input where Termux waits. */
     ProcessBuilder session(File log) throws IOException {
         if (!complete()) throw new IOException("In der App ist noch kein vollständiger Gast");
         File home = new File(files, "home"), work = new File(files, "work"), tmp = folder("tmp"), proot = folder("proot");
         new File(home, "work").mkdirs();   // the place for the work folder
-        File place = new File(root, SESSION);
-        place.getParentFile().mkdirs();
-        if (!place.exists()) place.createNewFile();
+        new File(root, BRIDGE).mkdirs();
+        for (String program : new String[]{SESSION, EXCHANGE}) {
+            File place = new File(root, program);
+            place.getParentFile().mkdirs();
+            if (!place.exists()) place.createNewFile();
+        }
         List<String> args = new ArrayList<>(Arrays.asList(
                 lib("libproot.so"), "-0", "-L", "--link2symlink", "--kill-on-exit", "-r", root.getPath(),
                 // /proc before the bindings of /proc/self/fd (termux/bin/rootbridge, agent_run)
                 "-b", "/dev", "-b", "/proc", "-b", "/proc/self/fd:/dev/fd", "-b", "/proc/self/fd/0:/dev/stdin",
                 "-b", "/proc/self/fd/1:/dev/stdout", "-b", "/proc/self/fd/2:/dev/stderr", "-b", "/sys",
-                "-b", home + ":/root", "-b", work + ":/root/work", "-b", tmp + ":/tmp", "-b", lib("librbsession.so") + ":" + SESSION));
+                "-b", home + ":/root", "-b", work + ":/root/work", "-b", tmp + ":/tmp", "-b", folder("bridge") + ":" + BRIDGE,
+                "-b", lib("librbsession.so") + ":" + SESSION, "-b", lib("librbexchange.so") + ":" + EXCHANGE));
         if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
             String storage = Environment.getExternalStorageDirectory().getPath();
             args.addAll(Arrays.asList("-b", storage + ":/sdcard", "-b", storage));
+            // the folder that the agents share: no app can open its own files to another one, so it lies in the storage
+            File share = new File(storage, "rootbridge-share");
+            new File(home, "share").mkdirs();
+            if (share.isDirectory() || share.mkdirs()) args.addAll(Arrays.asList("-b", share + ":/root/share"));
         }
         args.addAll(Arrays.asList("-w", "/root", "/usr/bin/env", "-i", "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "/usr/bin/python3", "-I", SESSION));
         ProcessBuilder builder = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log);

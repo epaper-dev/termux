@@ -71,6 +71,7 @@ cp -L "$usr/lib/libtalloc.so.2" "$lib/libtalloc.so"
 cp -L "$usr/lib/libandroid-shmem.so" "$lib/"
 cp "$usr/libexec/proot/loader" "$lib/libproot-loader.so"
 cp "$here/guest/session.py" "$lib/librbsession.so"
+cp "$here/../termux/lib/rootbridge_exchange.py" "$lib/librbexchange.so"
 
 mapfile -t sources < <(find "$here/src" -name '*.java')
 javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$platform:$tools/core-lambda-stubs.jar" -d "$work/classes" "${sources[@]}"

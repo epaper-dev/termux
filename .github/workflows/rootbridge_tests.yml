@@ -68,6 +68,8 @@ jobs:
         run: bash tests/test_update.sh
       - name: The way back from the separation (off, work, remove; stub su / chown / chattr / stat)
         run: bash tests/test_separation_end.sh
+      - name: Separation without root, each agent in its app (setup, sessions, the way back; stub apps / proot-distro)
+        run: bash tests/test_separation_apps.sh
       - name: Daemon and the exchange folders of the agents of the separation (links, folders, answers; fake su / dialog)
         run: bash tests/test_daemon_exchange.sh
       - name: A phone without root (the su script of Termux does not count; installer, commands, microphone, root request; stubs)
@@ -93,6 +95,6 @@ jobs:
           sudo apt-get install -y shellcheck
           shellcheck -x -S warning \
             install.sh uninstall.sh \
-            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh termux/lib/rootbridge-separation.sh termux/lib/rootbridge-agent-start.sh termux/lib/rootbridge-protect.sh termux/lib/rootbridge-protect-check.sh termux/lib/rootbridge-guest-update.sh termux/lib/rootbridge-theme-edit.sh termux/lib/rootbridge-separation-end.sh \
+            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh termux/lib/rootbridge-separation.sh termux/lib/rootbridge-agent-home.sh termux/lib/rootbridge-app-export.sh termux/lib/rootbridge-apps.sh termux/lib/rootbridge-agent-start.sh termux/lib/rootbridge-protect.sh termux/lib/rootbridge-protect-check.sh termux/lib/rootbridge-guest-update.sh termux/lib/rootbridge-theme-edit.sh termux/lib/rootbridge-separation-end.sh \
             guest/bin/androidsu guest/bin/rootbridge-open guest/bin/rootbridge-claude guest/bin/rootbridge-codex guest/bin/rootbridge-update guest/bin/rootbridge-apt guest/bin/rootbridge-speak \
             guest/install-guest.sh guest/setup-guest.sh tests/*.sh

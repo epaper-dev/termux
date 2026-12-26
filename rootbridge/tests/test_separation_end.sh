@@ -40,7 +40,7 @@ echo "chattr $*" >> "$STUB_LOG"
 STUB
 cat > "$T/stubs/stat" <<STUB
 #!/bin/bash
-if [ "\$1" = -c ] && [ "\$2 \$3" = "%u $DEST" ]; then echo "\${STUB_TOP_UID:-0}"; exit 0; fi
+if [ "\$1" = -c ] && [ "\$2 \$3" = "%u $DEST" ]; then echo "\${STUB_TOP_UID:-$(id -u)}"; exit 0; fi
 exec "$(command -v stat)" "\$@"
 STUB
 cat > "$T/stubs/lsattr" <<'STUB'

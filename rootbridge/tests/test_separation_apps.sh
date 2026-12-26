@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Test: the separation without root (rootbridge-apps.sh): setup copies the old guest into the app of each agent, sessions start there, off
+# brings the homes and the work back, work, on and remove. Nothing real is touched: a stub of rootbridge-app-run.py stands for the apps
+# (their folders are $T/apps/<agent>/{guest,home,work}), a stub of proot-distro for the old guest.
+#   bash tests/test_separation_apps.sh
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+. "$ROOT/tests/lib.sh"
+
+make_tmp
+P="$T/prefix"; H="$T/home"; CFG="$H/.config/termux-rootbridge"; APPS="$T/apps"; LIB="$T/lib/termux-rootbridge"; LOG="$T/calls.log"
+OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
+mkdir -p "$T/bin" "$LIB" "$T/stubs" "$CFG" "$T/proc" "$APPS" "$OLD"/{etc/skel,usr/bin,tmp,proc,dev,.l2s,root/work/proj,root/.claude,root/.codex,root/.ssh}
+printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENCODE=off\n' > "$CFG/config"
+sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
+for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
+echo skel > "$OLD/etc/skel/.bashrc"
+echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
+mkdir -m 000 "$OLD/sdcard"; chmod 000 "$OLD/dev"      # places of bindings that Termux may not read
+echo one > "$OLD/root/work/proj/a"; ln "$OLD/root/work/proj/a" "$OLD/root/work/proj/b"
+
+# the app: info, pair, unpack, remove, and run with /root and /root/work in its folders
+cat > "$LIB/rootbridge-app-run.py" <<'PY'
+import json, os, shutil, subprocess, sys
+action, package, secret, *rest = sys.argv[1:]
+agent = package.rsplit(".", 1)[1]
+app = os.path.join(os.environ["APPS"], agent)
+with open(os.environ["LOG"], "a") as fh:
+    fh.write("%s %s %s\n" % (agent, action, " ".join(rest)[-300:].replace("\n", " ")))
+if os.path.exists(app + ".missing"):
+    sys.exit("no answer")
+part = lambda name: os.path.join(app, name)
+if action == "pair":
+    os.makedirs(os.path.dirname(secret), exist_ok=True)
+    for name in (secret, app + ".secret"):
+        open(name, "w").write("secret\n")
+elif not (os.path.exists(secret) and os.path.exists(app + ".secret")):
+    sys.exit("not paired")
+elif action == "info":
+    print(json.dumps({"guest": all(os.path.isdir(part(n)) for n in ("guest", "home", "work")), "sessions": int(os.path.exists(app + ".busy"))},
+                     separators=(",", ":")))
+elif action == "remove":
+    shutil.rmtree(app, ignore_errors=True)
+elif action == "unpack":
+    if os.path.exists(app + ".full") and rest[0] == "guest":
+        sys.exit("no space")
+    os.makedirs(part(rest[0]))
+    maker = subprocess.Popen(rest[2:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    status = subprocess.run(["tar", "-xf", "-", "-C", part(rest[0])], stdin=maker.stdout).returncode
+    sys.exit(maker.wait() or status)
+elif action == "run":
+    split = rest.index("--")
+    names = {"/root": part("home"), "/root/work": part("work")}
+    env = dict(item.split("=", 1) for item in rest[:split])
+    sys.exit(subprocess.run([names.get(a, a) for a in rest[split + 1:]], env=dict(env, PATH=os.environ["PATH"])).returncode)
+PY
+# proot-distro login debian --isolated -- <command>: the scripts take the old guest from GUEST_ROOT
+cat > "$T/stubs/proot-distro" <<EOF2
+#!/bin/bash
+[ "\$1 \$2 \$3 \$4" = "login debian --isolated --" ] || exit 9
+shift 4
+GUEST_ROOT="$OLD" exec "\$@"
+EOF2
+printf '#!/bin/bash\necho "su $*" >> "$LOG"\nexit 1\n' > "$T/stubs/su"
+printf '#!/bin/bash\nexit 1\n' > "$T/stubs/tmux"
+printf '#!/bin/bash\nexit 0\n' > "$T/stubs/codex"
+# the daemon: only notes where it looks for the exchange folders
+cat > "$T/bin/rootbridge-daemon" <<EOF2
+#!$(command -v bash)
+. "$LIB/rootbridge-lib.sh"
+echo "\$RB_SEPARATION_DIR" >> "$T/daemon.log"
+mkdir -p "\$BRIDGE_DIR/.lock"; echo \$\$ > "\$BRIDGE_DIR/.lock/pid"; : > "\$BRIDGE_DIR/.alive"
+exec sleep 100
+EOF2
+trap 'kill "$(cat "$H/.rootbridge/.lock/pid")" 2>/dev/null; rm -rf "${T:?}"' EXIT
+printf '%s\n' '#!/bin/bash' 'echo x' 'echo "x 9999999999 1 ${FREE:-99999999} 1 /"' > "$T/stubs/df"
+chmod +x "$T/bin/"* "$T/stubs/"*
+
+# rb <answer> <args...>
+rb() {
+    local answer="$1"; shift
+    : > "$LOG"
+    printf '%s\n' "$answer" | env HOME="$H" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" APPS="$APPS" LOG="$LOG" \
+        FREE="${FREE:-}" timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1
+    RC=$?
+}
+said() { grep -c -- "$1" "$T/out.txt"; }
+called() { grep -c -- "$1" "$LOG"; }
+there() { local f r=""; for f; do [ -e "$f" ] && r+="ja " || r+="nein "; done; echo "${r% }"; }
+
+# --- setup
+head -c 30000000 /dev/zero > "$OLD/root/other"; head -c 5500000 /dev/zero > "$OLD/root/work/big"
+FREE=3020000 rb n separation setup      # what no agent gets does not count, the work counts once
+check "Der Platz reicht: es wird gefragt"                  "0 1" "$RC $(said 'zusammen rund 5 MB')"
+rm "$OLD/root/other" "$OLD/root/work/big"
+FREE=1000 rb j separation setup
+check "Zu wenig Platz: Meldung, nichts kopiert"            "1 1 0" "$RC $(said 'Zu wenig Platz') $(called unpack)"
+rb n separation setup
+check "Nein: nichts kopiert, keine Markierung"             "0 1 0 nein" "$RC $(said 'Nichts geändert') $(called unpack) $(there "$CFG/separation-apps")"
+rb "" daemon-start
+rb j separation setup
+check "Ein Daemon, der lief, kennt danach die neuen Austauschordner" "$H/.rootbridge-agents" "$(tail -n 1 "$T/daemon.log")"
+check "Ja: Claude und Codex, OpenCode ist nicht installiert" "0 claude,codex" "$RC $(paste -sd, "$CFG/separation")"
+check "su wird nie gestartet"                              0 "$(called '^su')"
+check "Der Gast ohne /root, /tmp und die Links von proot"  "ja ja nein nein nein" \
+      "$(there "$APPS/codex/guest/usr/bin/tool" "$APPS/codex/guest/tmp" "$APPS/codex/guest/tmp/left" "$APPS/codex/guest/root/.claude" "$APPS/codex/guest/.l2s")"
+check "Was Termux nicht lesen darf, bleibt weg, /dev kommt leer neu" "nein 755 755 755" \
+      "$(there "$APPS/codex/guest/sdcard") $(cd "$APPS/codex/guest" && stat -c %a dev proc sys | paste -sd ' ')"
+check "Claude: Gespräche, Schlüssel, keine Shell-Historie, kein Codex-Login" "ja ja nein nein" \
+      "$(there "$APPS/claude/home/.claude/talk" "$APPS/claude/home/.ssh/id" "$APPS/claude/home/.bash_history" "$APPS/claude/home/.codex/auth.json")"
+check "Codex: sein Login, keine Schlüssel, nichts von Claude" "ja nein nein" \
+      "$(there "$APPS/codex/home/.codex/auth.json" "$APPS/codex/home/.ssh/id" "$APPS/codex/home/.claude")"
+check "Die Arbeit hat nur Claude, jeder Name eine eigene Datei" "one 1 0" \
+      "$(cat "$APPS/claude/work/proj/b") $(stat -c %h "$APPS/claude/work/proj/b") $(find "$APPS/codex/work" -mindepth 1 | wc -l)"
+check "Nichts bleibt in /tmp des alten Gastes"             0 "$(find "$OLD/tmp" -name 'rootbridge-home*' | wc -l)"
+check "Die Wahl steht in der Konfiguration"                on "$(sed -n 's/^SEPARATION=//p' "$CFG/config")"
+rb j separation setup
+check "Noch einmal: nichts zu tun"                         "0 1 0" "$RC $(said 'Nichts zu tun') $(called unpack)"
+
+# --- a session
+rb "" agent-run codex cat /root
+check "Eine Sitzung läuft in der App"                      "1 1" "$(called '^codex run HOME=/root .*TERM=.* -- cat /root') $(called '^codex run .* RB_SPEAK_PLAY=/bin/false ')"
+check "Der Austauschordner gehört nur Termux"              700 "$(stat -c %a "$H/.rootbridge-agents/bridge/codex")"
+rb "" agent-run opencode true
+check "Ein Agent ohne App: Meldung"                        "1 0" "$RC $(called ' run ')"
+rb "" status
+check "status nennt die Trennung ohne Root"                1 "$(said 'ohne Root: jeder hat seine Kopie')"
+
+echo 'REVIEWERS=opencode' > "$OLD/etc/termux-rootbridge.conf"; sleep 1
+rb "" codex-login --device-auth
+check "codex-login: auch für Claude, dessen App noch Codex zur Prüfung hat" "1 1" "$(called '^codex run .*--device-auth') $(called '^claude run .*--device-auth')"
+
+# --- the way back
+echo mine > "$OLD/root/work/old-guest"
+rb "" separation off --yes
+check "off ohne Arbeit in der App: kein Konflikt, /root/work bleibt" "0 1 mine" "$RC $(said 'seit dem letzten Mal unverändert') $(cat "$OLD/root/work/old-guest")"
+rb j separation on
+rb "" separation off --yes --take-work
+rb j separation on; sleep 1
+echo new > "$APPS/claude/work/proj/c"; echo later > "$APPS/claude/home/.claude/talk"; touch -d '+1 minute' "$APPS/claude/home/.claude/talk"
+touch "$APPS/codex.busy"
+rb "" separation off --yes
+check "Eine Sitzung läuft: off ändert nichts"              "1 1 ja" "$RC $(said 'läuft noch eine Sitzung von codex') $(there "$CFG/separation")"
+rm "$APPS/codex.busy"; touch "$APPS/codex.missing"
+rb "" separation off --yes
+check "Eine App antwortet nicht: off ändert nichts"        "1 ja" "$RC $(there "$CFG/separation")"
+rm "$APPS/codex.missing"
+rb "" separation off --yes
+check "off: Arbeit und Gespräche sind zurück"              "0 new later nein" "$RC $(cat "$OLD/root/work/proj/c") $(cat "$OLD/root/.claude/talk") $(there "$CFG/separation")"
+check "off: in Termux bleibt keine Kopie der Homes"        "nein nein" "$(there "$H/.rootbridge-agents/home" "$H/.rootbridge-agents/workdirs")"
+check "off: die Shell-Datei, die keiner änderte, kommt nicht mit" nein "$(there "$OLD/root/.bashrc-codex")"
+rb j separation setup
+check "Nach off: die Kopie ist veraltet, kein neues Einrichten" "1 1 0" "$RC $(said 'veraltet') $(called unpack)"
+rb j separation on
+check "on: beide laufen wieder in ihren Apps"              "0 claude,codex" "$RC $(paste -sd, "$CFG/separation")"
+rb j separation remove
+check "remove, solange sie getrennt laufen: abgelehnt"     "1 0" "$RC $(called ' remove ')"
+echo mine > "$APPS/codex/work/m"; touch "$APPS/codex.busy"
+rb "" separation work
+check "work, eine Sitzung läuft: nichts kopiert"           "1 nein" "$RC $(there "$OLD/root/work-from-claude")"
+rm "$APPS/codex.busy"
+rb "" separation work
+check "work: die Ordner beider Agenten im alten Gast"      "0 new mine" "$RC $(cat "$OLD/root/work-from-claude/proj/c") $(cat "$OLD/root/work-from-codex/m")"
+rb "" separation off --yes --take-work
+rb j separation remove
+check "remove mit Arbeit darin: abgelehnt"                 "1 1 ja" "$RC $(said 'discard-work') $(there "$APPS/codex/work/m")"
+rb j separation remove --discard-work
+check "remove --discard-work: Apps leer, Markierungen weg" "0 nein nein nein nein nein" \
+      "$RC $(there "$APPS/claude" "$APPS/codex" "$H/.rootbridge-agents" "$CFG/separation-apps" "$CFG/separation-copy")"
+
+# --- a copy that fails
+rm "$APPS/claude.secret"
+rb n separation setup
+check "Eine neu installierte App wird neu gekoppelt, die andere nicht" "0 1 0" "$RC $(called '^claude pair') $(called '^codex pair')"
+touch "$APPS/codex.missing"; rb j separation setup
+check "Eine App, die gekoppelt war, antwortet nicht: nichts kopiert" "1 1 0" "$RC $(said 'war gekoppelt und antwortet nicht') $(called unpack)"
+rm "$CFG/app-secrets/codex"; rb n separation setup
+check "Eine App, die nie gekoppelt war, antwortet nicht: übersprungen" "0 1 1" "$RC $(said 'codex: übersprungen') $(said 'Gastes (claude)')"
+rm "$APPS/codex.missing"
+touch "$APPS/codex.full"; echo old > "$T/daemon.log"
+rb j separation setup
+check "Codex passt nicht: der Daemon kennt trotzdem die Ordner von Claude" "$H/.rootbridge-agents" "$(tail -n 1 "$T/daemon.log")"
+check "Codex passt nicht: Claude läuft getrennt, in der App von Codex bleibt nichts" "1 claude nein" "$RC $(paste -sd, "$CFG/separation") $(there "$APPS/codex")"
+rm "$APPS/codex.full"
+rb j separation setup
+check "Der nächste Lauf holt Codex nach"                   "0 claude,codex 0" "$RC $(paste -sd, "$CFG/separation") $(called '^claude unpack')"
+
+# --- a copy of root is there
+rm "$CFG/separation-apps"
+rb j separation setup
+check "Eine Kopie von Root: ohne Root nichts"              "1 1 0" "$RC $(said 'Android-Root gehört') $(called unpack)"
+finish

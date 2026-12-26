@@ -6,9 +6,9 @@ name: Rootbridge agent apps
 # repository secrets as release_set.yml); with a release tag they are attached to that existing release as well.
 on:
   push:
-    paths: ['rootbridge/agents-apk/**', '.github/workflows/rootbridge_agents_apk.yml']
+    paths: ['rootbridge/agents-apk/**', 'rootbridge/termux/lib/rootbridge_exchange.py', '.github/workflows/rootbridge_agents_apk.yml']
   pull_request:
-    paths: ['rootbridge/agents-apk/**', '.github/workflows/rootbridge_agents_apk.yml']
+    paths: ['rootbridge/agents-apk/**', 'rootbridge/termux/lib/rootbridge_exchange.py', '.github/workflows/rootbridge_agents_apk.yml']
   workflow_dispatch:
     inputs:
       signing:
