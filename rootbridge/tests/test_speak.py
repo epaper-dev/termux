@@ -1255,6 +1255,30 @@ class TestPlayer(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.out_file("piper.in"), "alt")
 
+    def test_a_second_stop_does_not_cut_off_the_end_of_a_player(self):
+        # the second signal comes while the player removes speak.pid, before its ticket
+        player = """
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("speak", sys.argv[1])
+speak = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(speak)
+os.makedirs(speak.QUEUE)
+open(os.path.join(speak.QUEUE, "1.%d" % os.getpid()), "w").close()
+remove = os.remove
+
+def remove_after_stop(path):
+    os.kill(os.getpid(), signal.SIGTERM)
+    remove(path)
+
+speak.wait_turn = lambda *_: speak.write_pidfile(os.getpid())   # and nothing to read
+os.remove = remove_after_stop
+speak.run("1", "0")
+"""
+        job = json.dumps({"parts": ["Hallo."], "first": 0, "end": 1, "since": 1, "after": 0})
+        r = subprocess.run([sys.executable, "-I", "-c", player, SPEAK], input=job.encode(), env=self.env(), capture_output=True, timeout=20)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual((os.listdir(os.path.join(self.bridge, "speak-queue")), os.path.exists(self.pidfile())), ([], False))
+
     def test_a_ticket_of_a_dead_player_is_skipped_and_goes(self):
         dead = subprocess.Popen(["true"])
         dead.wait()

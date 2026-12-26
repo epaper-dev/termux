@@ -949,6 +949,7 @@ def run(ticket, mark):
     except (OSError, ValueError, KeyError, TypeError) as e:
         log("Abspielen ging nicht: %s" % e)
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a stop can come twice (stop, keep_fresh): the second one must not cut this off
         done.set()
         for path in (PIDFILE, READY):
             try:
