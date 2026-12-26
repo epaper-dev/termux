@@ -179,6 +179,25 @@ class AppRun(unittest.TestCase):
         except FileNotFoundError:
             return None
 
+    def test_the_configuration_comes_with_each_start(self):
+        sent, conf = os.path.join(self.dir, "sent.conf"), os.path.join(self.dir, "guest.conf")
+        text = 'WORKDIR=/root/work\nCLAUDE_ARGS="--name ü"\n'.encode()
+        with open(sent, "wb") as fh:
+            fh.write(text)
+        env = dict(self.env(), RB_GUEST_CONF=sent, RB_APP_VARIANTS="settings-codex-review,language-de", ROOTBRIDGE_CONF=conf)
+        # the agent may leave anything there: a link, a folder, a file
+        for leave in (lambda: os.symlink(sent + ".other", conf), lambda: (os.unlink(conf), os.mkdir(conf)), lambda: None):
+            leave()
+            r = subprocess.run(self.command("run", "PATH=" + os.environ["PATH"], "--", "cat", conf), stdin=subprocess.DEVNULL, capture_output=True,
+                               env=env, timeout=60)
+            self.assertEqual((r.returncode, r.stdout), (0, text), r.stderr)
+        self.assertFalse(os.path.exists(sent + ".other"))
+        with open(self.log) as fh:
+            self.assertIn("--es variants settings-codex-review,language-de", fh.read())
+        self.run_in_guest("true")
+        with open(self.log) as fh:
+            self.assertIn("--es variants settings-codex-review", fh.read())
+
     def test_the_exchange_folders_are_the_same(self):
         for folder in (self.termux, self.guest):
             os.mkdir(folder)

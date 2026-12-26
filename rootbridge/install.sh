@@ -955,9 +955,14 @@ put_data "$REPO/termux/lib/rootbridge_stream.py" "$PREFIX/lib/termux-rootbridge/
     || [ $? = 1 ] || die "rootbridge_stream.py ließ sich nicht schreiben"
 inst "$REPO/termux/lib/rootbridge-rootbackup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.py" python3
 inst "$REPO/termux/lib/rootbridge-apkcert.py" "$PREFIX/lib/termux-rootbridge/rootbridge-apkcert.py" python3
+inst "$REPO/termux/lib/rootbridge-own-policy.py" "$PREFIX/lib/termux-rootbridge/rootbridge-own-policy.py" python3
 inst "$REPO/termux/lib/rootbridge-app-run.py" "$PREFIX/lib/termux-rootbridge/rootbridge-app-run.py" python3
 for f in rootbridge_exchange.py rootbridge-apps.sh rootbridge-app-export.sh; do
     put_data "$REPO/termux/lib/$f" "$PREFIX/lib/termux-rootbridge/$f" 644 || [ $? = 1 ] || die "$f ließ sich nicht schreiben"
+done
+# what the managed settings of Rootbridge look like, for rootbridge-own-policy.py
+for f in "$REPO"/guest/claude/managed-settings*.template.json "$REPO/guest/claude/codex-requirements.template.toml"; do
+    put_data "$f" "$PREFIX/lib/termux-rootbridge/policy/${f##*/}" 644 || [ $? = 1 ] || die "${f##*/} ließ sich nicht schreiben"
 done
 # without it every root command that changes files is refused (1: already there, unchanged)
 put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.sh" 644 \

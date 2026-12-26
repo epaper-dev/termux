@@ -167,14 +167,65 @@ app_idle() {
     done
 }
 
+# app_variants <config of the guest>: which of the files in the app belong to a start (agents-apk/make-guest-files.sh): the settings of Claude
+# Code for the tools and switches of the config, and the language of reading aloud. Whether the commits are reviewed goes by RB_REVIEWERS, the
+# reviewers in the app: without any there was no Codex at the setup either, so its plugin has no program there
+app_variants() {
+    local conf="$1" settings=settings language
+    if [ -n "$RB_REVIEWERS" ]; then
+        if [ "$(app_conf TOOL_CODEX on)" = on ]; then settings+=-codex; fi
+        settings+=-review
+    fi
+    if [ "$(app_conf MODS off)" = on ]; then settings+=-mods; fi
+    if [ "${SPEAK:-$VOICE}" = on ]; then settings+=-speak; fi
+    language="$(head -c 2 "${conf%/etc/*}/usr/local/lib/termux-rootbridge/language" 2>/dev/null)"
+    [ "$language" = en ] || language=de
+    # without root no microphone gets there yet
+    echo "$settings,language-$language,no-microphone"
+}
+# app_conf <key> <value when it says nothing>: from $conf
+app_conf() {
+    local value
+    value="$(sed -n "s/^$1=//p" "$conf" | tail -n 1 | tr -d '\042\047')"
+    echo "${value:-$2}"
+}
+
+# app_reviewers <the old guest>: who reviews the commits there, separated by commas. install-guest.sh writes the ones that are installed into
+# REVIEWERS; nobody when there is no tool for it (then it leaves the line as it was)
+app_reviewers() {
+    local conf="$1/etc/termux-rootbridge.conf"
+    if [ "$(app_conf TOOL_CODEX on)" = on ] || [ "$(app_conf TOOL_OPENCODE off)" = on ]; then app_conf REVIEWERS codex; else echo; fi
+}
+
+# app_own_policy <the old guest>: stops when it has managed settings of your own. The ones of the app would silently take their place, and a file with
+# both could not lie where the agent cannot write
+app_own_policy() {
+    local own
+    own="$(python3 -I "$RB_LIB_DIR/rootbridge-own-policy.py" "$1" "$RB_LIB_DIR/policy")" || die "Die verwalteten Einstellungen des alten Gastes ließen sich nicht prüfen"
+    [ -z "$own" ] || die "Eigene verwaltete Einstellungen gelten in den Apps der Agenten nicht, dort stehen nur die von Rootbridge:
+$own
+Übertrage sie in deine Einstellungen (Claude: /root/.claude/settings.json, Codex: /root/.codex/config.toml) und nimm sie hier heraus."
+}
+
 # app_prepare <agent>: agent_prepare for that separation
 app_prepare() {
-    local info
+    local info conf
     info="$(app_ask "$1" info)" || exit 1
     [[ "$info" == *'"guest":true'* ]] || die "In der App von $1 ist kein vollständiger Gast (rootbridge separation setup)"
     ( umask 077; mkdir -p "$RB_SEPARATION_DIR/bridge/$1" "$RB_STAGE_DIR" ) || die "Der Austauschordner von $1 ließ sich nicht anlegen"
+    app_own_policy "$(guest_root)"
     # who reviews the commits of Claude in its app: separation setup wrote it down
-    RB_REVIEWERS="$(tr ',' ' ' < "$RB_SEPARATION_DIR/reviewers" 2>/dev/null)"
+    RB_REVIEWERS="$(cat "$RB_SEPARATION_DIR/reviewers" 2>/dev/null || app_reviewers "$(guest_root)")"
+    RB_REVIEWERS="${RB_REVIEWERS//,/ }"
+    # the configuration of the old guest, where install.sh writes it, counts from the next start on; but for the reviewers: only the
+    # ones of that time have their program and their login in the app. The arguments of the other agents can hold their tokens: they stay here,
+    # and so does everything that is no setting
+    conf="$(guest_root)/etc/termux-rootbridge.conf"
+    RB_GUEST_CONF="$RB_SEPARATION_DIR/guest-$1.conf"
+    ( umask 077; sed -n "/^${1^^}_ARGS=/p; /^[A-Z_]*_ARGS=/d; /^REVIEWERS=/d; /^[A-Z_]*=/p" "$conf" > "$RB_GUEST_CONF.$$" && echo "REVIEWERS=${RB_REVIEWERS// /,}" >> "$RB_GUEST_CONF.$$" \
+        && mv -f "$RB_GUEST_CONF.$$" "$RB_GUEST_CONF" ) 2>/dev/null \
+        || { rm -f "$RB_GUEST_CONF.$$"; die "Die Konfiguration des alten Gastes ($DISTRO) ließ sich nicht lesen: install.sh noch einmal ausführen"; }
+    RB_APP_VARIANTS="$(app_variants "$conf")"
     # reading aloud goes through the inputs of PulseAudio as with root; the microphone and the recorded voice do not get there yet
     RB_AUDIO=""
     if [ "${SPEAK:-$VOICE}" = on ] && rb_play_inputs_ok; then RB_AUDIO=play; fi
@@ -188,7 +239,7 @@ app_run() {
     shift 2
     [ "$RB_AUDIO" != play ] || play=/usr/local/bin/rootbridge-speak-play
     case $agent in claude|codex) env+=("RB_SPEAK_PLAY=$play") ;; esac
-    export RB_EXCHANGE="$RB_SEPARATION_DIR/bridge/$agent"
+    export RB_EXCHANGE="$RB_SEPARATION_DIR/bridge/$agent" RB_GUEST_CONF RB_APP_VARIANTS
     app_ask "$agent" run "${env[@]}" -- "$@"
     exit
 }

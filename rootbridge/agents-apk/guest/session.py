@@ -1,7 +1,8 @@
 """session.py: runs a program in the guest of an agent app and hands its input and output on as frames. The app starts it with proot and writes
 the port and the token of rootbridge-app-run.py in Termux to its standard input; it connects there.
 
-A frame: the kind (1 byte), the length (4 bytes), the data. From Termux: r the request (JSON: command, env, tty, errors_tty, rows, cols), i input, e its end,
+A frame: the kind (1 byte), the length (4 bytes), the data. From Termux: r the request (JSON: command, env, tty, errors_tty, rows, cols, and conf, the
+configuration of Rootbridge for this guest, which Termux sends fresh with each start), i input, e its end,
 w the size of the window, m the exchange folder in the guest: from now on it is kept as the one in Termux (with what is there now before the request). Both ways: f a change in that folder
 (rootbridge_exchange.py). To Termux: o output, x errors, a how much input the program has taken, q the exit status. When Termux hangs up, the program ends too."""
 import fcntl
@@ -11,10 +12,12 @@ import pty
 import queue
 import runpy
 import select
+import shutil
 import signal
 import socket
 import struct
 import sys
+import tempfile
 import termios
 import threading
 import time
@@ -22,6 +25,7 @@ import time
 # the file beside this one (not an import: the search path of Python stays as it is)
 Mirror = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rootbridge_exchange.py"))["Mirror"]
 BLOCK = 65536
+CONF = os.environ.get("ROOTBRIDGE_CONF", "/etc/termux-rootbridge.conf")    # another one only for the tests
 REST = 1 << 20    # no pipe holds more (/proc/sys/fs/pipe-max-size)
 ACKNOWLEDGE = 1 << 18    # after so much input a frame goes to Termux; less than WINDOW of rootbridge-app-run.py
 
@@ -48,6 +52,16 @@ def write_all(fd, data):
 
 def set_size(terminal, rows, cols):
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def write_conf(text):
+    """The agent may have changed the file, or have put a link or a folder in its place."""
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(CONF), delete=False) as fh:
+        fh.write(text)
+        os.fchmod(fh.fileno(), 0o644)
+    if os.path.isdir(CONF) and not os.path.islink(CONF):
+        shutil.rmtree(CONF)
+    os.replace(fh.name, CONF)
 
 
 def open_mirror(folder):
@@ -218,7 +232,10 @@ def main():
         elif kind == b"f" and mirror:
             mirror.put(data)
         kind, data = read_frame(link)
-    Session(link, json.loads(data), mirror).run()
+    request = json.loads(data)
+    if "conf" in request:
+        write_conf(request["conf"])
+    Session(link, request, mirror).run()
     # until Termux has read the last frame and hung up: closing with input unread would throw that frame away
     link.shutdown(socket.SHUT_WR)
     end = time.monotonic() + 10

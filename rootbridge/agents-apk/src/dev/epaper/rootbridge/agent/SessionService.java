@@ -26,6 +26,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Does what Termux asks for, each request on a connection of its own (Link): a session in the guest, a new guest, the state, a recording.
@@ -182,7 +183,11 @@ public final class SessionService extends Service {
         File log = null;
         try {
             log = File.createTempFile("session", ".log", getCacheDir());
-            Process session = new Guest(this).session(log).start();
+            String variants = intent.getStringExtra("variants");
+            // nothing starts in the guest without managed settings, whatever it is. This guards against a Termux that is too old, not against
+            // the agent: it has the number of this app, so it could start proot by itself (README.md)
+            if (variants == null || !variants.startsWith("settings")) return "Rootbridge in Termux ist älter als die App: install.sh noch einmal ausführen";
+            Process session = new Guest(this).session(log, Arrays.asList(variants.split(","))).start();
             try (OutputStream input = session.getOutputStream()) {   // not as an argument: every program of the guest sees those
                 input.write((Link.port(intent) + " " + Link.token(intent) + "\n").getBytes(StandardCharsets.UTF_8));
             }

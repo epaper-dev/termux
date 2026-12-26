@@ -762,26 +762,7 @@ if [ "$CODEX_ON" = yes ]; then
         content="$ROOT$REQ.content.$$"
         mkdir -p "$ROOT$REQ_DIR"
         req_src="$ROOT$REQ"; [ -e "$req_src" ] || req_src=/dev/null
-        cat > "$content" <<EOF
-# Hands the refusals of the Termux daemon (Android root) to Codex: install.sh of termux-rootbridge.
-[hooks]
-managed_dir = "$LIBDIR"
-
-[[hooks.PostToolUse]]
-matcher = "Bash"
-
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "$PYTHON -I $LIBDIR/rootbridge-hook.py"
-timeout = 15
-
-[[hooks.UserPromptSubmit]]
-
-[[hooks.UserPromptSubmit.hooks]]
-type = "command"
-command = "$PYTHON -I $LIBDIR/rootbridge-hook.py"
-timeout = 15
-EOF
+        sed "s|@PYTHON@|$PYTHON|g; s|@LIBDIR@|$LIBDIR|g" "$SRC/claude/codex-requirements.template.toml" > "$content"
         python3 -I "$SRC/lib/rbfile.py" set "$req_src" "$ROOT$REQ.new.$$" "$BEGIN" "$END" "$content"
         rm -f "$content"
         commit_file "$ROOT$REQ.new.$$" "$ROOT$REQ"
