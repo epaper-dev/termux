@@ -1421,10 +1421,14 @@ separation_end() {
                 if app_way; then
                     separation_lock
                     trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
+                    out=""
                     for t in $(app_paired); do
                         app_has_guest "$t" || continue
-                        app_idle check "$t" && app_fetch workdirs "$t" || die "Der Arbeitsordner von $t ließ sich nicht holen: nichts kopiert"
+                        app_idle check "$t" || die "Nichts kopiert"
+                        out+=" $t"
                     done
+                    # shellcheck disable=SC2086  # names of agents
+                    { app_room workdirs $out; app_fetch workdirs $out; } || die "Ein Arbeitsordner ließ sich nicht holen: nichts kopiert"
                 fi
                 out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" work "$src" "$owner" | separation_script "$script" 2>&1)" \
                     || { rb_audit SEPARATION-WORK 1 "$RB_SEPARATION_DIR"; die "$out"; }

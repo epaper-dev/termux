@@ -15,7 +15,7 @@ OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
 mkdir -p "$T/bin" "$LIB" "$T/stubs" "$CFG" "$T/proc" "$APPS" "$OLD"/{etc/skel,usr/bin,tmp,proc,dev,.l2s,root/work/proj,root/.claude,root/.codex,root/.ssh}
 printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENCODE=off\n' > "$CFG/config"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
 echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
@@ -54,8 +54,23 @@ elif action == "unpack":
 elif action == "run":
     split = rest.index("--")
     names = {"/root": part("home"), "/root/work": part("work")}
-    env = dict(item.split("=", 1) for item in rest[:split])
-    sys.exit(subprocess.run([names.get(a, a) for a in rest[split + 1:]], env=dict(env, PATH=os.environ["PATH"])).returncode)
+    env = dict((item.split("=", 1) for item in rest[:split]), PATH=os.environ["PATH"])
+    command = [names.get(a, a) for a in rest[split + 1:]]
+    helper = next((i for i, a in enumerate(command) if a.startswith("/usr/local/lib/termux-rootbridge/")), None)
+    if helper is None:
+        sys.exit(subprocess.run(command, env=env).returncode)
+    # a program of the backup: it finds the home and the work where the guest has them, below RB_FILES_ROOT
+    command[helper] = os.path.join(os.environ["GUEST_LIB"], os.path.basename(command[helper]))
+    os.makedirs(part("fs"), exist_ok=True)
+    os.rename(part("home"), part("fs/root"))
+    os.makedirs(part("fs/root/work"), exist_ok=True)
+    os.rename(part("work"), part("fs/root/work"))
+    try:
+        status = subprocess.run(command, env=dict(env, RB_FILES_ROOT=part("fs"))).returncode
+    finally:
+        os.rename(part("fs/root/work"), part("work"))
+        os.rename(part("fs/root"), part("home"))
+    sys.exit(status)
 PY
 # proot-distro login debian --isolated -- <command>: the scripts take the old guest from GUEST_ROOT
 cat > "$T/stubs/proot-distro" <<EOF2
@@ -83,7 +98,7 @@ chmod +x "$T/bin/"* "$T/stubs/"*
 rb() {
     local answer="$1"; shift
     : > "$LOG"
-    printf '%s\n' "$answer" | env HOME="$H" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" APPS="$APPS" LOG="$LOG" \
+    printf '%s\n' "$answer" | env HOME="$H" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" APPS="$APPS" LOG="$LOG" GUEST_LIB="$ROOT/guest/lib" \
         FREE="${FREE:-}" timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1
     RC=$?
 }
@@ -140,6 +155,32 @@ check "off ohne Arbeit in der App: kein Konflikt, /root/work bleibt" "0 1 mine" 
 rb j separation on
 rb "" separation off --yes --take-work
 rb j separation on; sleep 1
+# --- backup and restore: the programs of the backup run in the apps
+mkdir -p "$APPS/claude/home/.claude/projects/p" "$APPS/codex/home/.codex/sessions"
+echo '{"a": 1}' > "$APPS/claude/home/.claude/settings.json"; echo said > "$APPS/claude/home/.claude/projects/p/s.jsonl"
+echo said > "$APPS/codex/home/.codex/sessions/s.jsonl"; echo made > "$APPS/claude/work/proj/d"
+BKPW="test" rb "" backup "$T/backup" --chats --work
+check "backup über die Apps, ohne su"                      "0 0" "$RC $(called '^su')"
+check "Die Logins liegen nicht offen in der Sicherung"     0 "$(grep -rl login "$T/backup" | wc -l)"
+echo '{"a": 2}' > "$APPS/claude/home/.claude/settings.json"; echo other > "$APPS/codex/home/.codex/auth.json"
+rm "$APPS/claude/home/.claude/projects/p/s.jsonl" "$APPS/codex/home/.codex/sessions/s.jsonl"; rm -r "$APPS/claude/work/proj"
+touch "$APPS/codex.busy"
+BKPW="test" rb "" restore "$T/backup" --yes
+check "restore, eine Sitzung läuft: nichts zurückgespielt" "1 1 other" "$RC $(said 'läuft noch eine Sitzung von codex') $(cat "$APPS/codex/home/.codex/auth.json")"
+rm "$APPS/codex.busy"
+BKPW="test" rb "" restore "$T/backup" --yes
+check "restore: Einstellungen und Logins sind zurück"      '0 {"a": 1} login' \
+      "$RC $(cat "$APPS/claude/home/.claude/settings.json") $(cat "$APPS/codex/home/.codex/auth.json")"
+check "restore: Gespräche und Arbeit sind zurück"          "said said made" \
+      "$(cat "$APPS/claude/home/.claude/projects/p/s.jsonl" "$APPS/codex/home/.codex/sessions/s.jsonl" "$APPS/claude/work/proj/d" 2>&1 | paste -sd ' ')"
+check "Nach restore geht wieder eine Sitzung"              nein "$(there "$CFG/separation.lock")"
+
+head -c 5500000 /dev/zero > "$APPS/claude/work/big"
+mkdir -p "$APPS/claude/home/.local/share/claude" && head -c 5500000 /dev/zero > "$APPS/claude/home/.local/share/claude/program"     # does not count
+FREE=500000 rb "" separation off --yes
+check "off, zu wenig Platz: nichts geholt, die Trennung bleibt" "1 1 0 ja" \
+      "$RC $(said 'Zu wenig Platz für das Zurückholen: rund 5 MB') $(called ' tar ') $(there "$CFG/separation")"
+rm "$APPS/claude/work/big"
 echo new > "$APPS/claude/work/proj/c"; echo later > "$APPS/claude/home/.claude/talk"; touch -d '+1 minute' "$APPS/claude/home/.claude/talk"
 touch "$APPS/codex.busy"
 rb "" separation off --yes
@@ -150,6 +191,7 @@ check "Eine App antwortet nicht: off ändert nichts"        "1 ja" "$RC $(there 
 rm "$APPS/codex.missing"
 rb "" separation off --yes
 check "off: Arbeit und Gespräche sind zurück"              "0 new later nein" "$RC $(cat "$OLD/root/work/proj/c") $(cat "$OLD/root/.claude/talk") $(there "$CFG/separation")"
+check "off: die Programme des Agenten bleiben in der App"  nein "$(there "$OLD/root/.local/share/claude")"
 check "off: in Termux bleibt keine Kopie der Homes"        "nein nein" "$(there "$H/.rootbridge-agents/home" "$H/.rootbridge-agents/workdirs")"
 check "off: die Shell-Datei, die keiner änderte, kommt nicht mit" nein "$(there "$OLD/root/.bashrc-codex")"
 rb j separation setup
@@ -162,6 +204,8 @@ echo mine > "$APPS/codex/work/m"; touch "$APPS/codex.busy"
 rb "" separation work
 check "work, eine Sitzung läuft: nichts kopiert"           "1 nein" "$RC $(there "$OLD/root/work-from-claude")"
 rm "$APPS/codex.busy"
+FREE=500000 rb "" separation work
+check "work, zu wenig Platz: nichts kopiert"               "1 1 nein" "$RC $(said 'Zu wenig Platz') $(there "$OLD/root/work-from-claude")"
 rb "" separation work
 check "work: die Ordner beider Agenten im alten Gast"      "0 new mine" "$RC $(cat "$OLD/root/work-from-claude/proj/c") $(cat "$OLD/root/work-from-codex/m")"
 rb "" separation off --yes --take-work
