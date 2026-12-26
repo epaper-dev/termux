@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""rootbridge-app-run.py: asks the app of an agent (rootbridge/agents-apk) for something. Without root Termux cannot start a program under the
+number of another app, so the app starts it itself.
+
+  rootbridge-app-run.py pair   PACKAGE SECRET                         lets the user allow this Termux in the app; writes the file SECRET
+  rootbridge-app-run.py info   PACKAGE SECRET                         the state of the app, one line of JSON
+  rootbridge-app-run.py unpack PACKAGE SECRET guest|home|work -- COMMAND...   a part of the guest (its system without /root, /root, /root/work):
+                                                                      the tar that the command writes (inside the guest, --hard-dereference).
+                                                                      When it fails, the app keeps nothing; a home and a work folder stay
+  rootbridge-app-run.py record PACKAGE SECRET SECONDS                 raw sound of the microphone (16 bit, mono, 16000 a second)
+  rootbridge-app-run.py run    PACKAGE SECRET [NAME=VALUE ...] -- COMMAND...   the command in the guest, with this environment
+
+This program waits on a port of its own and tells the app the port, a token and the secret of the pairing; the app connects. Whoever connects
+without the token is turned away. Frames then go both ways: the kind (1 byte), the length (4 bytes), the data (agents-apk/guest/session.py)."""
+import hmac
+import json
+import os
+import secrets
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+import tty
+
+CODE = "dev.epaper.rootbridge.agent"    # the names in the app, whatever its package is called
+BLOCK = 65536
+WINDOW = 1 << 20    # so much input may be on its way to a program that does not read it; no frame is larger
+
+
+def fail(text, status=1):
+    print("rootbridge: " + text, file=sys.stderr)
+    sys.exit(status)
+
+
+def read_exactly(link, count, end=None):
+    """end: the time (monotonic) at which it gives up with a TimeoutError."""
+    data = b""
+    while len(data) < count:
+        if end:
+            link.settimeout(max(0.01, end - time.monotonic()))
+        part = link.recv(count - len(data))
+        if not part:
+            raise EOFError
+        data += part
+    return data
+
+
+def read_frame(link):
+    kind, length = struct.unpack(">cI", read_exactly(link, 5))
+    if length > WINDOW:     # the guest belongs to the agent: it must not fill the memory here
+        raise EOFError
+    return kind, read_exactly(link, length)
+
+
+def send(link, kind, data=b""):
+    link.sendall(struct.pack(">cI", kind, len(data)) + data)
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def accept(server, token, seconds):
+    """The connection that brings the token, within the seconds; else a TimeoutError."""
+    end = time.monotonic() + seconds
+    while True:
+        server.settimeout(max(0.01, end - time.monotonic()))
+        link, _ = server.accept()
+        try:
+            known = hmac.compare_digest(read_exactly(link, len(token) + 1, min(end, time.monotonic() + 2)), token.encode() + b"\n")
+        except (OSError, EOFError):
+            known = False
+        if known:
+            link.settimeout(None)
+            link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            return link
+        link.close()
+        if time.monotonic() >= end:
+            raise TimeoutError
+
+
+def call(am, package, seconds, late, secret=None):
+    """Tells the app where this program waits, and returns the connection."""
+    token = secrets.token_hex(32)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        extras = ["--ei", "port", str(server.getsockname()[1]), "--es", "token", token]
+        if secret:
+            extras += ["--es", "secret", secret]
+        else:
+            print("Bitte in der App erlauben. Sie zeigt die Nummer %04d." % (int(token[:8], 16) % 10000), flush=True)
+        started = subprocess.run([os.environ.get("RB_AM_CMD", "am"), *am, *extras], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        output = (started.stdout + started.stderr).strip()
+        if started.returncode or "Error" in output or "Exception" in output:
+            fail("Die App %s lässt sich nicht starten. Ist sie installiert?\n%s" % (package, output[-500:]))
+        try:
+            return accept(server, token, seconds)
+        except TimeoutError:
+            fail(late)
+
+
+def window_size():
+    columns, rows = os.get_terminal_size(0)
+    return rows, columns
+
+
+class Room:
+    """How much input may still go out; None: any amount."""
+
+    def __init__(self, size):
+        self.left = size
+        self.changed = threading.Condition()
+
+    def take(self, count):
+        with self.changed:
+            if self.left is not None:
+                self.changed.wait_for(lambda: self.left > 0)
+                self.left -= count
+
+    def give(self, count):
+        with self.changed:
+            self.left += count
+            self.changed.notify()
+
+
+def hand_in(link, resized, room, maker):
+    """The input for the app, up to its end: the standard input (with a terminal also its size, each time it changes), or what the program
+    maker writes. When that one fails, the app does not get to see an end."""
+    source = maker.stdout.fileno() if maker else 0
+    sources = [source] if resized is None else [source, resized]
+    try:
+        while sources:
+            ready = select.select(sources, [], [])[0]
+            if resized in ready:
+                os.read(resized, BLOCK)
+                send(link, b"w", struct.pack(">HH", *window_size()))
+            if source in ready:
+                data = os.read(source, BLOCK)
+                if not data and maker and maker.wait():
+                    link.shutdown(socket.SHUT_WR)
+                    return
+                room.take(len(data))
+                send(link, b"i" if data else b"e", data)
+                if not data:
+                    sources.remove(source)
+    except OSError:   # the app has ended the session; hand_out says so
+        pass
+
+
+def hand_out(link, room):
+    """The output of the app; returns the exit status."""
+    try:
+        while True:
+            kind, data = read_frame(link)
+            if kind == b"q":
+                return data[0]
+            if kind == b"a":
+                room.give(struct.unpack(">I", data)[0])
+                continue
+            write_all(2 if kind == b"x" else 1, data)
+    except (EOFError, ConnectionError):
+        print("rootbridge: Die Sitzung in der App ist abgebrochen.", file=sys.stderr)
+        return 1
+
+
+def ask(package, secret_file, extras, request=None, make=None):
+    """Asks the app and hands input and output on; returns the exit status. The request is for session.py, make the command that writes the input."""
+    try:
+        with open(secret_file) as fh:
+            secret = fh.read().strip()
+    except OSError:
+        fail("Die App %s ist noch nicht mit Termux gekoppelt" % package)
+    link = call(["startservice", "-n", "%s/%s.SessionService" % (package, CODE), *extras], package, 30,
+                "Die App %s hat sich nicht gemeldet. Ist sie noch mit diesem Termux gekoppelt, und darf sie im Hintergrund laufen (in der App: "
+                "Rechte erlauben)?" % package, secret)
+    before, resized, maker = None, None, None
+    room = Room(WINDOW if request else None)    # the app itself always reads
+    try:
+        if request and request["tty"]:
+            request["rows"], request["cols"] = window_size()
+            resized, changed = os.pipe()
+            signal.signal(signal.SIGWINCH, lambda *_: os.write(changed, b"w"))
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))    # so that the terminal gets its settings back
+            before = termios.tcgetattr(0)
+            tty.setraw(0, termios.TCSADRAIN)   # what was typed already stays
+        if request:
+            send(link, b"r", json.dumps(request).encode())
+        if make:
+            maker = subprocess.Popen(make, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        if request or make:
+            threading.Thread(target=hand_in, args=(link, resized, room, maker), daemon=True).start()
+        return hand_out(link, room)
+    finally:
+        if before:
+            termios.tcsetattr(0, termios.TCSADRAIN, before)
+
+
+def pair(package, secret_file):
+    link = call(["start", "-n", "%s/%s.MainActivity" % (package, CODE), "-a", CODE + ".PAIR"], package, 180,
+                "Die App wurde nicht erlaubt (oder es dauerte länger als drei Minuten).")
+    kind, secret = read_frame(link)
+    if kind != b"o" or len(secret) != 65 or read_frame(link) != (b"q", b"\0"):
+        fail("Die App hat unerwartet geantwortet")
+    os.makedirs(os.path.dirname(secret_file) or ".", mode=0o700, exist_ok=True)
+    part = secret_file + ".new"
+    with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
+        fh.write(secret)
+    os.replace(part, secret_file)
+    print("Gekoppelt.")
+    return 0
+
+
+def main(args):
+    if len(args) < 3:
+        fail(__doc__, 2)
+    action, package, secret_file, *rest = args
+    if action == "pair":
+        return pair(package, secret_file)
+    extras = ["--es", "action", action]
+    if action == "info":
+        return ask(package, secret_file, extras)
+    if action == "unpack" and len(rest) > 2 and rest[1] == "--":
+        return ask(package, secret_file, extras + ["--es", "part", rest[0]], make=rest[2:])
+    if action == "record" and len(rest) == 1:
+        return ask(package, secret_file, extras + ["--ei", "seconds", str(int(rest[0]))])
+    if action == "run" and "--" in rest[:-1]:
+        split = rest.index("--")
+        terminal = os.isatty(0) and os.isatty(1)
+        request = {"command": rest[split + 1:], "env": dict(item.split("=", 1) for item in rest[:split]),
+                   "tty": terminal, "errors_tty": terminal and os.isatty(2)}
+        return ask(package, secret_file, extras, request)
+    fail(__doc__, 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

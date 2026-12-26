@@ -9,6 +9,9 @@ without `rootbridge separation setup` everything works as in 2.1.2. Besides: Cla
 a push-to-talk stop; Termux without clang.
 
 ### Added
+* **The app of an agent can run a session itself**, the first step to separated agents without root (`agents-apk/README.md`): after a pairing that you
+  confirm in the app, Termux asks it for a session, and the window in Termux shows it. `rootbridge` does not use this yet, and the apps that the installer
+  uses are still the ones without it. With root everything stays as it is.
 * **The separated agents get the shared storage (`/sdcard`)**, all three, to read and write. Their apps (`agents-apk`, version 2) ask for it, and
   `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
   before, without the storage. The app of Claude also declares the microphone (not granted, nothing uses it yet). `SECURITY.md` says what the

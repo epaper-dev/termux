@@ -1,0 +1,46 @@
+# The apps of the agents
+
+One small app each for Claude Code, Codex and OpenCode (`dev.epaper.rootbridge.agent.<name>`). Android gives every app a user number of its own,
+and an agent that runs under it cannot touch what belongs to another one.
+
+- **With root** the app only lends its number and its permissions. Rootbridge starts the agent under that number (`agent_run` in
+  `../termux/bin/rootbridge`).
+- **Without root** nobody but the app can start a program under its number. So the app keeps a guest of its own and starts it with proot. Termux
+  asks for a session, and its window shows it. This way is still being built, see the end; the apps in `prebuilt/` (version 2) do not have it.
+
+## A session without root
+
+1. **Pairing, once:** `rootbridge-app-run.py pair` opens the app. It shows a number, Termux the same one, and after your yes Termux gets a
+   secret. The app does nothing for a caller without it. The agent can read the secret (it has the number of the app), but it only opens
+   the app that the agent is in already.
+2. **A request:** `../termux/lib/rootbridge-app-run.py` waits on a port of `127.0.0.1` and starts the service of the app with the port, a
+   token for this one connection, and the secret. Without the right secret the app does nothing, not even answer. Whoever connects shows the token.
+3. **The guest:** its system, the home and the work folder come from Termux, each as a tar (`unpack`). A new system takes the place of the old one;
+   a home and a work folder that are there belong to the agent and stay. The tar has to be made inside the guest and with
+   `tar --hard-dereference`, and when it fails the app keeps nothing: outside, a hard link of proot is a link into a folder of Termux, and an app may not make hard links.
+4. **The session:** the app starts proot with `guest/session.py`, which connects to Termux and runs the program, in a terminal of its own when
+   Termux has one. Input, output, errors, the size of the window and the exit status go through as frames. When Termux ends, the session ends.
+
+`proot` and `session.py` lie in the folder of the app that belongs to Android (`lib/`), where the agent can only read them. The rest of the guest
+belongs to the agent. The app takes no wake lock: whether the phone stays awake is up to Termux, as with root.
+
+| File | What it is |
+| --- | --- |
+| `src/…/MainActivity.java` | the question before the pairing, and the permissions |
+| `src/…/SessionService.java` | answers the requests: a session, a new guest, the state, a recording |
+| `src/…/Guest.java` | the guest below the files of the app, and proot |
+| `src/…/Link.java`, `Pairing.java` | the connection to Termux, and the secret |
+| `guest/session.py` | the other end of `rootbridge-app-run.py`, in the guest |
+| `prebuilt/` | the signed apps that the installer uses |
+
+## Build
+
+`bash build.sh <folder>` (what it needs stands at its top; the workflow `rootbridge_agents_apk` runs it). To try the apps on a phone beside the real
+ones, build them under another name, `PACKAGE=dev.epaper.rootbridge.agenttest LABEL="Rootbridge Test" bash build.sh <folder>`, and set
+`RB_AGENT_PACKAGE` to that name in Termux. proot, libtalloc and libandroid-shmem come from the packages of Termux
+(GPL-2.0, GPL-3.0 and BSD-3-Clause; the sources are at <https://github.com/termux/proot> and <https://github.com/termux/termux-packages>).
+
+## What is still missing without root
+
+`rootbridge` does not use this way yet. Before it does, it needs: the transfer of the guest (`rootbridge separation setup`), the exchange folder of each agent
+(login links, reading aloud, notes for the agent), the hooks in the app, and the microphone and the sound for the guest.

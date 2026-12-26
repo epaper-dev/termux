@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# build.sh <output folder> - the three agent apps for the user separation (step 2, prototype).
+# build.sh <output folder> - the three agent apps for the user separation (README.md).
 #
 # A process on Android gets network only if its user number belongs to an installed app that holds the INTERNET
 # permission: a bare number, even with the group inet, gets "Connection refused". So Claude Code, Codex and OpenCode
-# each get an app without code and screen, and the agent runs under the number of its app. The app also holds the
-# permission for the shared storage, the one of Claude the microphone (AndroidManifest.xml.in).
+# each get an app, and the agent runs under the number of its app. The app also holds the permission for the shared storage,
+# the one of Claude the microphone (AndroidManifest.xml.in). Without root it runs the sessions itself, with the proot of Termux:
+# three packages are loaded for it, each checked against its sum below. Only for arm64.
 #
-# Needs the Android SDK (ANDROID_HOME: build-tools with aapt2, zipalign and apksigner, one platform with android.jar)
-# and keytool; all of it is on the GitHub runners.
+# Needs the Android SDK (ANDROID_HOME: build-tools with aapt2, zipalign and apksigner, one platform with android.jar),
+# a JDK, python3, curl and dpkg-deb; all of it is on the GitHub runners.
 #
+# PACKAGE=<name> and LABEL=<text>: another name than dev.epaper.rootbridge.agent and "Rootbridge", for apps that are tried out beside
+# the real ones (RB_AGENT_PACKAGE in Termux names them).
 # SIGNING=ephemeral-key (default): a key made here, good for this build only (do not distribute these apps: the next build
 #   would be another app for Android and could not update this one).
 # SIGNING=release-key: the key of the release set (make_signing_key.sh), from the same four secrets:
@@ -42,15 +45,47 @@ case "${SIGNING:-ephemeral-key}" in
     *) echo "SIGNING must be ephemeral-key or release-key" >&2; exit 1 ;;
 esac
 export KS_PASS KEY_PASS
+package=${PACKAGE:-dev.epaper.rootbridge.agent}
+
+# load <sum> <path in the package archive of Termux>: unpacked to $work/deb
+load() {
+    curl -fsSL --retry 3 -o "$work/load.deb" "https://packages.termux.dev/apt/termux-main/pool/main/$2"
+    echo "$1  $work/load.deb" | sha256sum -c --quiet
+    dpkg-deb -x "$work/load.deb" "$work/deb"
+}
+load da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439 p/proot/proot_5.1.107.105_aarch64.deb
+load 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d libt/libtalloc/libtalloc_2.6.0_aarch64.deb
+load 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb
+
+# Android only unpacks lib*.so. proot asks for libtalloc.so.2: the name in the file is cut to libtalloc.so.
+mkdir -p "$work"/app/lib/arm64-v8a "$work/classes"
+lib="$work/app/lib/arm64-v8a" usr="$work/deb/data/data/com.termux/files/usr"
+python3 - "$usr/bin/proot" "$lib/libproot.so" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+if data.count(b"\0libtalloc.so.2\0") != 1:
+    sys.exit("proot does not name libtalloc.so.2 exactly once")
+open(sys.argv[2], "wb").write(data.replace(b"\0libtalloc.so.2\0", b"\0libtalloc.so\0\0\0"))
+PY
+cp -L "$usr/lib/libtalloc.so.2" "$lib/libtalloc.so"
+cp -L "$usr/lib/libandroid-shmem.so" "$lib/"
+cp "$usr/libexec/proot/loader" "$lib/libproot-loader.so"
+cp "$here/guest/session.py" "$lib/librbsession.so"
+
+mapfile -t sources < <(find "$here/src" -name '*.java')
+javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$platform:$tools/core-lambda-stubs.jar" -d "$work/classes" "${sources[@]}"
+mapfile -t classes < <(find "$work/classes" -name '*.class')
+java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$platform" --output "$work/app" "${classes[@]}"
 
 for name in claude codex opencode; do
     apk="$out/rootbridge-agent-$name.apk"
-    permissions="INTERNET READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE"
+    permissions="FOREGROUND_SERVICE INTERNET READ_EXTERNAL_STORAGE REQUEST_IGNORE_BATTERY_OPTIMIZATIONS WRITE_EXTERNAL_STORAGE"
     drop='/RECORD_AUDIO/d'
-    if [ "$name" = claude ]; then permissions="INTERNET READ_EXTERNAL_STORAGE RECORD_AUDIO WRITE_EXTERNAL_STORAGE" drop=; fi
-    sed -e "s/@NAME@/$name/g" -e "$drop" "$here/AndroidManifest.xml.in" > "$work/AndroidManifest.xml"
+    if [ "$name" = claude ]; then permissions="${permissions/REQUEST_/RECORD_AUDIO REQUEST_}" drop=; fi
+    sed -e "s/@NAME@/$name/g" -e "s/@PACKAGE@/$package/" -e "s/@LABEL@/${LABEL:-Rootbridge}/" -e "$drop" "$here/AndroidManifest.xml.in" > "$work/AndroidManifest.xml"
     "$tools/aapt2" link --manifest "$work/AndroidManifest.xml" -I "$platform" \
-        --min-sdk-version 26 --target-sdk-version 28 -o "$work/$name.apk"
+        --min-sdk-version 26 --target-sdk-version 28 -o "$work/$name.apk"   # 28: a newer target may not run programs from its own files
+    ( cd "$work/app" && zip -qrX "$work/$name.apk" classes.dex lib )
     "$tools/zipalign" -f 4 "$work/$name.apk" "$work/$name-aligned.apk"
     "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$ks_alias" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
         --out "$apk" "$work/$name-aligned.apk"
