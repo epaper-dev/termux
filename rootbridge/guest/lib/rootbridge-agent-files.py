@@ -33,7 +33,7 @@ KEPT = os.path.join(HOME, ".rootbridge-vor-wiederherstellung")
 LIST = ".rootbridge-liste"   # in the folder of a load: what it put in place
 DONE = ".rootbridge-fertig"
 GIT_USER = ".rootbridge-git-user"
-PATH_LINE = 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"\n'   # as rootbridge-agent-start.sh writes it
+PATH_LINE = 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"\n'   # as rootbridge-agent-home.sh writes it
 
 
 def matches(rel, patterns):

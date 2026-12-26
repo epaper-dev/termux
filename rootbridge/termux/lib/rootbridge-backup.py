@@ -130,7 +130,7 @@ AGENTS = os.environ.get("RB_SEPARATED", "").split()
 AGENT_FILES = ["python3", "-I", "/usr/local/lib/termux-rootbridge/rootbridge-agent-files.py"]
 AGENT_DONE = ".rootbridge-fertig"   # the last thing the helper sends: what came before is complete
 AGENT_GIT_USER = ".rootbridge-git-user"   # what git_user found and GIT_LOGIN, for every agent but Claude
-# the login for git over https, as rootbridge-agent-start.sh writes it
+# the login for git over https, as rootbridge-agent-home.sh writes it
 GIT_LOGIN = b'''[credential]
 \thelper = "!f() { test \\"$1\\" = get && git credential-store get; }; f"
 \thelper = !command -v gh >/dev/null && gh auth git-credential
@@ -148,10 +148,10 @@ OWN_NAMES = {agent: {p: p + "-" + agent for p in OWN_PATHS} for agent in AGENT_P
 OWN_NAMES["claude"] = {p: p + "-claude" if p == ".bashrc" else p.replace("/opencode", "/claude-reviewer/opencode") for p in CLAUDE_OWN_PATHS}
 AGENT_PATHS = {agent: paths + tuple(OWN_NAMES[agent].values()) for agent, paths in AGENT_PATHS.items()}
 # what every agent gets a copy of: the logins of git and GitHub, no settings; and the rules of Codex, which its reviews for
-# Claude follow too (as rootbridge-agent-start.sh fills it)
+# Claude follow too (as rootbridge-agent-home.sh fills it)
 SHARED_PATHS = (".git-credentials", ".config/git/credentials", ".config/gh/hosts.yml")
 REVIEW_PATHS = (".codex/AGENTS.md",)
-# what else a home of an agent has (as rootbridge-agent-start.sh fills it). The rest of /root stays in the old guest when the agents are
+# what else a home of an agent has (as rootbridge-agent-home.sh fills it). The rest of /root stays in the old guest when the agents are
 # separated: keys that only your own list names, the ones of adb
 HOME_PATHS = (".claude", ".claude.json", ".local/share/claude", ".local/state/claude", ".local/bin/claude", ".config/gh", ".local/share/rootbridge",
               ".profile", ".bash_logout", "work", "share") + OWN_PATHS + SHARED_PATHS + tuple(OWN_NAMES["claude"].values())

@@ -18,7 +18,7 @@ mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/home/.rootbri
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
 printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" \
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-home.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" \
     "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$ROOT/termux/lib/rootbridge-theme-edit.sh" "$T/lib/termux-rootbridge/"
 printf 'proot' > "$DEST/bin/proot"; chmod +x "$DEST/bin/proot"
 printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"

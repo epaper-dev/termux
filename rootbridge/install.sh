@@ -960,6 +960,8 @@ put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-rootbackup.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-separation.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-home.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-home.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-home.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-renew.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-renew.sh" 644 \

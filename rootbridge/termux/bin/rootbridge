@@ -170,7 +170,7 @@ agent_prepare() {
     need_agent "$agent"
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     need_root "ohne Root lässt sich nichts unter der Nummer des Agenten starten"
-    script="$(cat "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
+    script="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
     read -r -a su_args <<< "$SU_ARGS"
     # one start at a time per agent (the first one fills the home); the lock goes away with the process
     mkdir -p "$HOME/.cache" && { exec 8>"$HOME/.cache/rootbridge-agent-$agent.lock"; } 2>/dev/null && flock 8 \
