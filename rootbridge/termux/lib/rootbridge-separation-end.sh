@@ -157,8 +157,9 @@ if [ "$action" = work ] || [ "$action" = back ]; then
             { if [ -f "$top/.claude-newest" ]; then rmdir "$stage" && mv "$c" "$stage"; else cp -a "$c/." "$stage/"; fi; } && chown -hR "$owner" "$stage" || { finish_bak; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
         fi
         # merge <from> <to> <find expression that prunes>: one batch of paths at a time goes to the helper. In the old guest nothing
-        # is followed: a name that is not a plain file or folder is left alone, and each file is written only where readlink -f
-        # says that its folder is the path it seems to be (no link on the way)
+        # is followed: a name that is not a plain file or folder is left alone, and each file is written only where cd -P
+        # says that its folder is the path it seems to be (no link on the way). Most files are the same on both sides: for those no
+        # program starts (on a phone each one costs some 30 ms, and there are thousands of files)
         cat > "$helper" <<'MERGE'
 from=$1; to=$2; rto=$3; owner=$4; bak=$5; new=$6; saved=$7; shift 7
 rc=0
@@ -198,7 +199,7 @@ for p; do
     rel=${p#"$from"/}
     [ "$rel" != "$p" ] || continue
     d="$to/$rel"; pd=${d%/*}
-    [ "$(readlink -f "$pd" 2>/dev/null)" = "$rto${pd#"$to"}" ] || { echo "übersprungen (Link im Weg): $rel" >&2; continue; }
+    { cd -P "$pd" 2>/dev/null && [ "$PWD" = "$rto${pd#"$to"}" ]; } || { echo "übersprungen (Link im Weg): $rel" >&2; continue; }
     if [ -d "$p" ] && [ ! -L "$p" ]; then
         if [ -d "$d" ] && [ ! -L "$d" ]; then continue; fi
         if [ -e "$d" ] || [ -L "$d" ]; then echo "übersprungen (dort liegt kein Ordner): $rel" >&2; continue; fi
@@ -228,8 +229,8 @@ for p; do
             done
             [ "$newer" = 1 ] || continue
         else
-            cmp -s "$p" "$d" && continue
             [ "$p" -nt "$d" ] || continue                  # the file of the old guest is newer or as new: it stays
+            cmp -s "$p" "$d" && continue
             # saved once: a second home with the same path does not take the first backup (the original) away
             mkdir -p "$bak/$(parent "$rel")" 2>/dev/null && { [ -e "$bak/$rel" ] || cp -p "$d" "$bak/$rel"; } || { echo "Sicherung nicht angelegt: $rel" >&2; rc=1; continue; }
         fi
