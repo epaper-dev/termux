@@ -66,6 +66,10 @@ final class Link implements Closeable {
         return data;
     }
 
+    void waitForEnd() throws IOException {
+        while (in.read() >= 0) ;
+    }
+
     void send(char kind, byte[] data, int length) throws IOException {
         out.write(ByteBuffer.allocate(5 + length).put((byte) kind).putInt(length).put(data, 0, length).array());
     }

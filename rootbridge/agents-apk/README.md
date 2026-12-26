@@ -33,9 +33,11 @@ belongs to the agent. The app takes no wake lock: whether the phone stays awake 
 | File | What it is |
 | --- | --- |
 | `src/…/MainActivity.java` | the question before the pairing, and the permissions |
-| `src/…/SessionService.java` | answers the requests: a session, a new guest, the state, a recording |
+| `src/…/SessionService.java` | answers the requests: a session, a new guest, the state, the sound |
+| `src/…/Sound.java` | the loudspeaker and the microphone for the agent |
 | `src/…/Guest.java` | the guest below the files of the app, and proot |
 | `src/…/Link.java`, `Pairing.java` | the connection to Termux, and the secret |
+| `src/…/RootPairing.java` | the pairing without a question, only for root |
 | `guest/session.py` | the other end of `rootbridge-app-run.py`, in the guest |
 | `../termux/lib/rootbridge_exchange.py` | keeps the exchange folders the same, used by both ends |
 | `prebuilt/` | the signed apps that the installer uses |
@@ -73,4 +75,21 @@ of its own guest, and `rootbridge protect check` tries in each app to change the
 The files in `prebuilt/` are made for a release, with its key. The ones there now start no guest yet: until the next ones are made, `agents-renew` and `update guest`
 say so and leave the installed app alone, and `agents-install` refuses them without root.
 
-Still missing: the installer does not offer it, and the guest gets no microphone and no recorded voice.
+Still missing: the installer does not offer it.
+
+## Sound
+
+The app plays for Claude and Codex, and records for Claude (`/voice`), with root and without. At each start `rootbridge` asks for it (`rootbridge-app-run.py sound`)
+and hands the way to it to the session (`RB_SOUND`, `../guest/lib/rbsound.py`); `rootbridge-speak-play`, `rootbridge-ptt-watch` and `../guest/lib/rec` connect there. The app lets in
+only its own user number, so no other app hears or records anything, and it records only with `VOICE=on` and with the permission of Android. The name of
+the socket is random. Another app may still see it and take it while the app does not run, so the app proves itself first, with a second random word that only Termux, the app and the
+session know. Like everything else this needs the pairing. With root
+nobody is asked for it: at the first start root brings the app a secret itself (`RootPairing.java`, a provider, because Android tells it who calls), and the app gives its sound
+from the next start on.
+
+`rootbridge voice stop` ends the sound of the sessions that run, and returns when no app records any more; `voice start` brings it back.
+
+With root an app or a guest from before goes on through PulseAudio in Termux: `rootbridge update guest` brings the programs, `agents-renew` the app. Root allows
+Claude's app the microphone with `VOICE=on` and takes it away with `VOICE=off`, each at the next start. What you have decided in the settings of Android stays; without the
+permission Claude records through Termux. Without root you allow it in the app, and only you can take it away: Rootbridge does not use it with `VOICE=off`, but
+the agent has the number of the app, and with it the permission. An app from before has no microphone.

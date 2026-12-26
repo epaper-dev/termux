@@ -580,9 +580,12 @@ fi
 # the beeps of push to talk in a separated session (rootbridge-claude starts it with RB_PTT_BEEP=on; in the old guest ptt beeps from Termux)
 if [ "$VOICE_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
     put "$SRC/bin/rootbridge-ptt-watch" "$BINDIR/rootbridge-ptt-watch"
+    put "$SRC/lib/rec" "$LIBDIR/rec"    # the microphone of the agent's app, only there (rootbridge-claude)
 else
-    rm -f "$ROOT$BINDIR/rootbridge-ptt-watch"
+    rm -f "$ROOT$BINDIR/rootbridge-ptt-watch" "$ROOT$LIBDIR/rec"
 fi
+# the sound of the agent's app, for the programs that play and record
+if { [ "$VOICE_ON" = yes ] || [ "$SPEAK_ON" = yes ]; } && [ "$CLAUDE_ON" = yes ]; then put "$SRC/lib/rbsound.py" "$LIBDIR/rbsound.py"; else rm -f "$ROOT$LIBDIR/rbsound.py"; fi
 # speech output (--speak, Claude Code only): reads Claude's answers aloud (Piper or Articulino with speak-server.py, both
 # installed by setup-guest.sh)
 if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then

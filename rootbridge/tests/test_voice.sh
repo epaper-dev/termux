@@ -230,6 +230,7 @@ check "Spracheingabe wieder an: neuer Server mit Nachladen, die Datei weg" "1 ne
 
 rb bash "$T/bin/rootbridge" voice stop
 check "voice stop: pulseaudio --kill"                     1 "$(calls '^pulseaudio --kill$')"
+check "voice stop: auch die Apps der Agenten"              off "$(cat "$T/home/.cache/rootbridge-sound")"
 # also a server without a pid file (--check does not know it) ends
 reset_pa; spawn_pa; P1=$LAST_PA
 rb bash "$T/bin/rootbridge" voice stop

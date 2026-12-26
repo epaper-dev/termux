@@ -11,13 +11,9 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.PowerManager;
-import android.os.SystemClock;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -29,11 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
- * Does what Termux asks for, each request on a connection of its own (Link): a session in the guest, a new guest, the state, a recording.
+ * Does what Termux asks for, each request on a connection of its own (Link): a session in the guest, a new guest, the state, the sound.
  * It runs while a request runs. It takes no wake lock: whether the phone stays awake is up to Termux.
  */
 public final class SessionService extends Service {
-    private static final int RATE = 16000;
     private static final int FAILED = 125;
 
     /**
@@ -122,8 +117,8 @@ public final class SessionService extends Service {
                     case "remove":
                         change(link, Guest::remove);
                         break;
-                    case "record":
-                        record(link, intent.getIntExtra("seconds", 0));
+                    case "sound":
+                        sound(link, intent);
                         break;
                     default:
                         throw new IOException("Die App kennt diesen Auftrag nicht: neue Fassung nötig");
@@ -131,6 +126,16 @@ public final class SessionService extends Service {
             } catch (IOException | JSONException | InterruptedException | RuntimeException e) {
                 link.end(FAILED, Link.ERROR, e.getMessage() + "\n");
             }
+        }
+    }
+
+    /** The loudspeaker and, where Termux allows it as well as Android, the microphone, until Termux hangs up. */
+    private void sound(Link link, Intent intent) throws IOException, JSONException {
+        boolean microphone = intent.getBooleanExtra("microphone", false) && allowed(Manifest.permission.RECORD_AUDIO);
+        try (Sound ignored = new Sound(Link.token(intent), microphone)) {
+            byte[] answer = new JSONObject().put("microphone", microphone).toString().getBytes(StandardCharsets.UTF_8);
+            link.send(Link.OUTPUT, answer, answer.length);
+            link.waitForEnd();
         }
     }
 
@@ -200,25 +205,5 @@ public final class SessionService extends Service {
                 sessions--;
             }
         }
-    }
-
-    /** What the microphone hears: raw sound, 16 bit, mono, 16000 a second. It ends after the seconds, or when Termux hangs up. */
-    private void record(Link link, int seconds) throws IOException {
-        if (!allowed(Manifest.permission.RECORD_AUDIO)) throw new IOException("Die App darf das Mikrofon nicht benutzen");
-        byte[] sound = new byte[RATE / 10 * 2];
-        int size = Math.max(sound.length * 4, AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
-        AudioRecord microphone = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, size);
-        try {
-            microphone.startRecording();
-            for (long end = SystemClock.elapsedRealtime() + seconds * 1000L; SystemClock.elapsedRealtime() < end; ) {
-                int count = microphone.read(sound, 0, sound.length);
-                if (count <= 0) throw new IOException("Das Mikrofon liefert nichts (" + count + ")");
-                link.send(Link.OUTPUT, sound, count);
-            }
-        } finally {
-            microphone.release();
-        }
-        link.end(0, Link.OUTPUT, "");
     }
 }

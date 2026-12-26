@@ -34,7 +34,7 @@ if os.fork():
 null = os.open(os.devnull, os.O_RDWR)
 for fd in (1, 2):
     os.dup2(null, fd)
-extra = {sys.argv[i + 1]: sys.argv[i + 2] for i, a in enumerate(sys.argv) if a in ("--ei", "--es")}
+extra = {sys.argv[i + 1]: sys.argv[i + 2] for i, a in enumerate(sys.argv) if a in ("--ei", "--es", "--ez")}
 address = ("127.0.0.1", int(extra["port"]))
 with socket.create_connection(address) as stranger:
     stranger.sendall(b"x" * 64 + b"\\n")
@@ -61,6 +61,13 @@ def frame():
 if sys.argv[1] == "start":
     end(0, b"o", b"%(secret)s\\n")
 assert extra["secret"] == "%(secret)s"
+if extra["action"] == "sound":
+    answer = b'{"microphone":%%s}' %% extra["microphone"].encode()
+    link.sendall(struct.pack(">cI", b"o", len(answer)) + answer)
+    link.recv(1)
+    with open(%(log)r, "a") as fh:
+        fh.write("sound ended\\n")
+    sys.exit()
 if extra["action"] == "info":
     end(0, b"o", b'{"guest":true}\\n')
 if extra["action"] == "remove":
@@ -100,7 +107,7 @@ class AppRun(unittest.TestCase):
         return [sys.executable, "-I", PROGRAM, action, PACKAGE, self.secret, *rest]
 
     def env(self):
-        return dict(os.environ, RB_AM_CMD=self.stub, RB_EXCHANGE=self.termux, RB_GUEST_EXCHANGE=self.guest)
+        return dict(os.environ, HOME=self.dir, RB_AM_CMD=self.stub, RB_EXCHANGE=self.termux, RB_GUEST_EXCHANGE=self.guest)
 
     def ask(self, action, *rest, data=b""):
         return subprocess.run(self.command(action, *rest), input=data, capture_output=True, env=self.env(), timeout=60)
@@ -124,6 +131,58 @@ class AppRun(unittest.TestCase):
         self.assertEqual((json.loads(r.stdout), r.returncode), ({"guest": True}, 0))
         with open(self.log) as fh:
             self.assertRegex(fh.read(), "^startservice -n %s/dev.epaper.rootbridge.agent.SessionService " % PACKAGE)
+
+    def session(self):
+        session = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(session.wait)
+        self.addCleanup(session.kill)
+        return session
+
+    def sound(self, microphone, pid):
+        return subprocess.run([sys.executable, "-I", PROGRAM, "sound", PACKAGE, self.secret, microphone, str(pid)], capture_output=True, env=self.env(), timeout=20)
+
+    def test_the_sound_follows_the_switch_of_termux(self):
+        def switch(state):    # app_sound_set in rootbridge
+            with open(state_file, "w") as fh:
+                fh.write(state + "\n")
+
+        def log():
+            with open(self.log) as fh:
+                return [line for line in fh.read().splitlines() if "startservice" in line or line == "sound ended"]
+
+        state_file = os.path.join(self.dir, ".cache", "rootbridge-sound")
+        session = self.session()
+        token = self.sound("on", session.pid).stdout.split()[0].decode()
+        switch("off")
+        subprocess.run(["flock", "-w", "15", state_file + ".lock", "true"], check=True)
+        self.assertEqual(log()[1:], ["sound ended"], "voice stop returned before the recording was over")
+        self.assertEqual(self.sound("on", session.pid).returncode, 3)
+        switch("play")
+        self.wait_for(lambda: len(log()) == 3)
+        self.assertRegex(log()[2], "--ez microphone false .*--es token " + token)
+        switch("on")
+        self.wait_for(lambda: len(log()) == 5)
+        self.assertRegex(log()[4], "--ez microphone true ")
+
+    def test_the_sound_stays_as_long_as_the_session(self):
+        def log():
+            with open(self.log) as fh:
+                return fh.read()
+
+        session = self.session()
+        for microphone in ("on", "off"):
+            r = self.sound(microphone, session.pid)
+            self.assertRegex(r.stdout.decode(), r"^[0-9a-f]{64} %s\n$" % microphone, r.stderr)
+        time.sleep(3)
+        self.assertNotIn("sound ended", log())
+        session.kill()
+        session.wait()
+        self.wait_for(lambda: log().count("sound ended") == 2)
+
+    def test_an_app_without_sound(self):
+        self.am("#!/bin/sh\necho 'Error: Not found; no service started.'\n")
+        r = self.sound("on", os.getpid())
+        self.assertEqual((r.returncode, r.stdout), (1, b""))
 
     def test_without_a_pairing(self):
         os.unlink(self.secret)
