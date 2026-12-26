@@ -66,5 +66,11 @@ folders around them, and change the configuration until the next start. And it h
 read the secret of the pairing and start proot by itself, with other files in their places. Android does not tell a service who sent a request, so the app cannot
 tell this from Termux. So the hooks here hold an agent that makes a mistake, not one that wants to get past them; for that, use the separation with root.
 
-Still missing: the installer does not offer it, Termux does not notice yet that the hooks in an app are old, `rootbridge protect`, `update` and
-`agents-install` are for root only, and the guest gets no microphone and no recorded voice.
+`rootbridge agents-install`, `agents-renew` and `update guest` hand an app to Android, which asks in its own window; Termux checks the certificate before and the
+installed file after. Every app may read the file of another one, so Termux sees by itself which app is old. `rootbridge update apt` lets each agent update the packages
+of its own guest, and `rootbridge protect check` tries in each app to change the protected files.
+
+The files in `prebuilt/` are made for a release, with its key. The ones there now start no guest yet: until the next ones are made, `agents-renew` and `update guest`
+say so and leave the installed app alone, and `agents-install` refuses them without root.
+
+Still missing: the installer does not offer it, and the guest gets no microphone and no recorded voice.

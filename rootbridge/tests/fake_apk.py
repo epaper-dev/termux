@@ -35,6 +35,14 @@ def signed_apk(content, cert):
     return apk(content, [(V2, scheme(cert)), (V3, scheme(cert))])
 
 
+def signed_zip(data, cert):
+    """The zip with that block in it, before its central directory: zipfile reads it like any other."""
+    end = data.rindex(b"PK\x05\x06")
+    start = struct.unpack("<I", data[end + 16:end + 20])[0]
+    sign = block([(V2, scheme(cert)), (V3, scheme(cert))])
+    return data[:start] + sign + data[start:end + 16] + struct.pack("<I", start + len(sign)) + data[end + 20:]
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], "wb") as out:
         out.write(signed_apk(sys.argv[2].encode(), sys.argv[3].encode()))

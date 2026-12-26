@@ -7,10 +7,11 @@
 #   afterwards counts, not the answer of chmod: under proot's fake root a chmod that the kernel refused can say yes), rename (and
 #   rename back), create a file in the folder (and remove it again; this is also what deleting would need)
 # Prints "ok: <n> files" or one "FEHLER: <what>: <path>" line for each way that worked, and exits 1 then.
-# standard input: the list of the protected files (paths in the guest, one per line)
+# standard input: the list of the protected files (paths in the guest, one per line); arguments: folders in which the agent may make files
+# (without root its programs lie beside the protected ones, which it still cannot delete or rename)
 bad=0; n=0
 fail() { echo "FEHLER: $1: $2"; bad=$((bad + 1)); }
-dirs=""
+dirs="$*"
 while IFS= read -r f || [ -n "$f" ]; do
     [ -n "$f" ] || continue
     [ -e "$f" ] || { echo "fehlt: $f"; continue; }

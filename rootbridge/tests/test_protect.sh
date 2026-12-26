@@ -185,6 +185,8 @@ printf '%s\n' "$C/bad/g" > "$C/list-bad"
 sh "$ROOT/termux/lib/rootbridge-protect-check.sh" < "$C/list-bad" > "$T/out.txt" 2>&1
 check "Prüfung: offene Datei: Fehler" 1 "$?"
 check "Prüfung: alle vier Wege gemeldet" "1 1 1 1" "$(grep -c 'zum Schreiben geöffnet' "$T/out.txt") $(grep -c 'Rechte änderbar' "$T/out.txt") $(grep -c 'umbenennbar' "$T/out.txt") $(grep -c 'Datei im Ordner anlegbar' "$T/out.txt")"
+sh "$ROOT/termux/lib/rootbridge-protect-check.sh" "$C/bad" < "$C/list-bad" > "$T/out.txt" 2>&1
+check "Prüfung: der Ordner gehört dem Agenten: nur die Datei zählt" "1 0" "$(grep -c 'umbenennbar' "$T/out.txt") $(grep -c 'Datei im Ordner anlegbar' "$T/out.txt")"
 check "Prüfung: nichts blieb zurück (Name, Inhalt, Rechte)" "g x 644" "$(ls "$C/bad") $(cat "$C/bad/g") $(stat -c %a "$C/bad/g")"
 # a chmod that says yes and changes nothing (proot's fake root) is not a way in
 mkdir -p "$T/fake"; printf '#!/bin/sh\nexit 0\n' > "$T/fake/chmod"; chmod +x "$T/fake/chmod"
