@@ -24,9 +24,16 @@ app_new_agents() {
     for agent in claude codex opencode; do
         tool="TOOL_${agent^^}"
         [ "${!tool}" = on ] || continue
-        if [ ! -s "$RB_APP_SECRETS/$agent" ]; then
+        # an app that was installed again does not know the pairing of before: it does not answer, so it is asked anew
+        echo "$agent: warte auf die App (bis zu 30 Sekunden)"
+        if ! app_ask "$agent" info > /dev/null 2>&1; then
             echo "$agent: die App fragt gleich, ob dieses Termux sie benutzen darf. Dort auch die Rechte erlauben, dann hierher zurück."
-            app_ask "$agent" pair || { echo "$agent: übersprungen"; continue; }
+            app_ask "$agent" pair || {
+                # one that was paired before may hold a guest, and separation remove asks it
+                [ ! -s "$RB_APP_SECRETS/$agent" ] || die "Die App von $agent war gekoppelt und antwortet nicht (gelöscht?): nichts geändert"
+                echo "$agent: übersprungen"
+                continue
+            }
         fi
         if app_has_guest "$agent"; then
             separated "$agent" || die "In der App von $agent liegt schon ein Gast, in dem der Agent nicht läuft: er ist veraltet. Zurück in ihn: rootbridge separation on. Für einen neuen erst rootbridge separation remove"

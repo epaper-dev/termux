@@ -35,7 +35,10 @@ if os.path.exists(app + ".missing"):
 part = lambda name: os.path.join(app, name)
 if action == "pair":
     os.makedirs(os.path.dirname(secret), exist_ok=True)
-    open(secret, "w").write("secret\n")
+    for name in (secret, app + ".secret"):
+        open(name, "w").write("secret\n")
+elif not (os.path.exists(secret) and os.path.exists(app + ".secret")):
+    sys.exit("not paired")
 elif action == "info":
     print(json.dumps({"guest": all(os.path.isdir(part(n)) for n in ("guest", "home", "work")), "sessions": int(os.path.exists(app + ".busy"))},
                      separators=(",", ":")))
@@ -168,6 +171,14 @@ check "remove --discard-work: Apps leer, Markierungen weg" "0 nein nein nein nei
       "$RC $(there "$APPS/claude" "$APPS/codex" "$H/.rootbridge-agents" "$CFG/separation-apps" "$CFG/separation-copy")"
 
 # --- a copy that fails
+rm "$APPS/claude.secret"
+rb n separation setup
+check "Eine neu installierte App wird neu gekoppelt, die andere nicht" "0 1 0" "$RC $(called '^claude pair') $(called '^codex pair')"
+touch "$APPS/codex.missing"; rb j separation setup
+check "Eine App, die gekoppelt war, antwortet nicht: nichts kopiert" "1 1 0" "$RC $(said 'war gekoppelt und antwortet nicht') $(called unpack)"
+rm "$CFG/app-secrets/codex"; rb n separation setup
+check "Eine App, die nie gekoppelt war, antwortet nicht: übersprungen" "0 1 1" "$RC $(said 'codex: übersprungen') $(said 'Gastes (claude)')"
+rm "$APPS/codex.missing"
 touch "$APPS/codex.full"; echo old > "$T/daemon.log"
 rb j separation setup
 check "Codex passt nicht: der Daemon kennt trotzdem die Ordner von Claude" "$H/.rootbridge-agents" "$(tail -n 1 "$T/daemon.log")"
