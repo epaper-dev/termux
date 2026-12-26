@@ -7,14 +7,19 @@ number of another app, so the app starts it itself.
   rootbridge-app-run.py unpack PACKAGE SECRET guest|home|work -- COMMAND...   a part of the guest (its system without /root, /root, /root/work):
                                                                       the tar that the command writes (inside the guest, --hard-dereference).
                                                                       When it fails, the app keeps nothing; a home and a work folder stay
+  rootbridge-app-run.py remove PACKAGE SECRET                         deletes the guest in the app, with the home and the work of the agent
   rootbridge-app-run.py record PACKAGE SECRET SECONDS                 raw sound of the microphone (16 bit, mono, 16000 a second)
   rootbridge-app-run.py run    PACKAGE SECRET [NAME=VALUE ...] -- COMMAND...   the command in the guest, with this environment
 
 This program waits on a port of its own and tells the app the port, a token and the secret of the pairing; the app connects. Whoever connects
-without the token is turned away. Frames then go both ways: the kind (1 byte), the length (4 bytes), the data (agents-apk/guest/session.py)."""
+without the token is turned away. Frames then go both ways: the kind (1 byte), the length (4 bytes), the data (agents-apk/guest/session.py).
+
+RB_EXCHANGE names the exchange folder of the agent in Termux: while a session runs, the one in the guest is kept the same (rootbridge_exchange.py)."""
+import fcntl
 import hmac
 import json
 import os
+import runpy
 import secrets
 import select
 import signal
@@ -28,8 +33,12 @@ import time
 import tty
 
 CODE = "dev.epaper.rootbridge.agent"    # the names in the app, whatever its package is called
+GUEST_EXCHANGE = os.environ.get("RB_GUEST_EXCHANGE", "/data/data/com.termux/files/home/.rootbridge")
+# the file beside this one (not an import: the search path of Python stays as it is)
+Mirror = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rootbridge_exchange.py"))["Mirror"]
 BLOCK = 65536
 WINDOW = 1 << 20    # so much input may be on its way to a program that does not read it; no frame is larger
+sending = threading.Lock()
 
 
 def fail(text, status=1):
@@ -58,7 +67,8 @@ def read_frame(link):
 
 
 def send(link, kind, data=b""):
-    link.sendall(struct.pack(">cI", kind, len(data)) + data)
+    with sending:
+        link.sendall(struct.pack(">cI", kind, len(data)) + data)
 
 
 def write_all(fd, data):
@@ -152,7 +162,37 @@ def hand_in(link, resized, room, maker):
         pass
 
 
-def hand_out(link, room):
+def start_exchange(link, mirror):
+    """One session of the agent keeps the exchange folders the same, two would hand in a request twice; the next one waits for its turn. When
+    this returns, the folder in the guest is as here (or another session sees to it)."""
+    def send_change(frame):
+        send(link, b"f", frame)
+
+    def begin():
+        send(link, b"m", GUEST_EXCHANGE.encode())
+        mirror.pass_on(send_change)
+
+    def go_on(waiting):
+        with lock:
+            try:
+                if waiting:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    begin()
+                mirror.run(send_change)
+            except OSError:    # the session has ended
+                pass
+
+    lock = open(mirror.folder + b".lock", "w")
+    waiting = False
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        begin()
+    except BlockingIOError:
+        waiting = True
+    threading.Thread(target=go_on, args=(waiting,), daemon=True).start()
+
+
+def hand_out(link, room, mirror):
     """The output of the app; returns the exit status."""
     try:
         while True:
@@ -161,6 +201,11 @@ def hand_out(link, room):
                 return data[0]
             if kind == b"a":
                 room.give(struct.unpack(">I", data)[0])
+                continue
+            if kind == b"f":
+                received = mirror and mirror.put(data)
+                if received:
+                    send(link, b"f", received)
                 continue
             write_all(2 if kind == b"x" else 1, data)
     except (EOFError, ConnectionError):
@@ -178,7 +223,7 @@ def ask(package, secret_file, extras, request=None, make=None):
     link = call(["startservice", "-n", "%s/%s.SessionService" % (package, CODE), *extras], package, 30,
                 "Die App %s hat sich nicht gemeldet. Ist sie noch mit diesem Termux gekoppelt, und darf sie im Hintergrund laufen (in der App: "
                 "Rechte erlauben)?" % package, secret)
-    before, resized, maker = None, None, None
+    before, resized, maker, mirror = None, None, None, None
     room = Room(WINDOW if request else None)    # the app itself always reads
     try:
         if request and request["tty"]:
@@ -189,12 +234,15 @@ def ask(package, secret_file, extras, request=None, make=None):
             before = termios.tcgetattr(0)
             tty.setraw(0, termios.TCSADRAIN)   # what was typed already stays
         if request:
+            if os.environ.get("RB_EXCHANGE"):
+                mirror = Mirror(os.environ["RB_EXCHANGE"], in_guest=False)
+                start_exchange(link, mirror)
             send(link, b"r", json.dumps(request).encode())
         if make:
             maker = subprocess.Popen(make, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         if request or make:
             threading.Thread(target=hand_in, args=(link, resized, room, maker), daemon=True).start()
-        return hand_out(link, room)
+        return hand_out(link, room, mirror)
     finally:
         if before:
             termios.tcsetattr(0, termios.TCSADRAIN, before)
@@ -222,7 +270,7 @@ def main(args):
     if action == "pair":
         return pair(package, secret_file)
     extras = ["--es", "action", action]
-    if action == "info":
+    if action in ("info", "remove") and not rest:
         return ask(package, secret_file, extras)
     if action == "unpack" and len(rest) > 2 and rest[1] == "--":
         return ask(package, secret_file, extras + ["--es", "part", rest[0]], make=rest[2:])

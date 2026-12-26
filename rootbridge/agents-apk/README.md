@@ -20,8 +20,14 @@ and an agent that runs under it cannot touch what belongs to another one.
    `tar --hard-dereference`, and when it fails the app keeps nothing: outside, a hard link of proot is a link into a folder of Termux, and an app may not make hard links.
 4. **The session:** the app starts proot with `guest/session.py`, which connects to Termux and runs the program, in a terminal of its own when
    Termux has one. Input, output, errors, the size of the window and the exit status go through as frames. When Termux ends, the session ends.
+5. **The exchange folder** (login links, the switches of reading aloud, notes for the agent): Termux cannot see a folder of the app, so there is one on
+   each side, and one session of the agent keeps both the same (`../termux/lib/rootbridge_exchange.py`). Only small ordinary files with plain names
+   travel; what Termux gets is as little trusted as with root.
+6. **The shared folder** `/root/share` is `rootbridge-share` in the storage of the phone. Every app with the permission for the storage can read it.
 
-`proot` and `session.py` lie in the folder of the app that belongs to Android (`lib/`), where the agent can only read them. The rest of the guest
+`remove` deletes the guest with the home and the work of the agent; Termux has to ask the user before.
+
+`proot`, `session.py` and `rootbridge_exchange.py` lie in the folder of the app that belongs to Android (`lib/`), where the agent can only read them. The rest of the guest
 belongs to the agent. The app takes no wake lock: whether the phone stays awake is up to Termux, as with root.
 
 | File | What it is |
@@ -31,6 +37,7 @@ belongs to the agent. The app takes no wake lock: whether the phone stays awake 
 | `src/…/Guest.java` | the guest below the files of the app, and proot |
 | `src/…/Link.java`, `Pairing.java` | the connection to Termux, and the secret |
 | `guest/session.py` | the other end of `rootbridge-app-run.py`, in the guest |
+| `../termux/lib/rootbridge_exchange.py` | keeps the exchange folders the same, used by both ends |
 | `prebuilt/` | the signed apps that the installer uses |
 
 ## Build
@@ -42,5 +49,5 @@ ones, build them under another name, `PACKAGE=dev.epaper.rootbridge.agenttest LA
 
 ## What is still missing without root
 
-`rootbridge` does not use this way yet. Before it does, it needs: the transfer of the guest (`rootbridge separation setup`), the exchange folder of each agent
-(login links, reading aloud, notes for the agent), the hooks in the app, and the microphone and the sound for the guest.
+`rootbridge` does not use this way yet. Before it does, it needs: the transfer of the guest (`rootbridge separation setup`), the hooks in the app, and the
+microphone and the sound for the guest.
