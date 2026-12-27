@@ -1,12 +1,17 @@
 # Changelog
 
-## 2.2.0-dev (unreleased; was 2.1.2-dev)
+## 3.0.0-dev (unreleased; was 2.1.2-dev, in between 2.2.0-dev)
 
-**New: the separation of the agents.** Claude Code, Codex and OpenCode can run under their own Android user numbers, so that no agent can
-change the hooks or other important files (`rootbridge agents-install`, `separation setup|on|off|work|remove`, `protect`, `update`, the
-sound relay, the microphone and push to talk for Claude, the backup before root changes). The version goes up from 2.1.2 to 2.2.0 for it;
-without `rootbridge separation setup` everything works as in 2.1.2. Besides: Claude reads its answers aloud; the microphone goes off after
-a push-to-talk stop; Termux without clang.
+**New: the separation of the agents, with and without root.** Claude Code, Codex and OpenCode can run under their own Android user numbers,
+so that no agent can change the hooks or other important files. Each one has a home, a login and a work folder of its own, and a small app
+that Android knows it by. With root the agents share one guest that root owns; without root each app holds a guest of its own. Microphone and sound go
+through the apps as well (`rootbridge agents-install`, `separation setup|on|off|work|remove`, `protect`, `update`, `backup`, `restore`).
+
+The version goes up from 2.1.2 to 3.0.0 because the structure is a new one, not because something old stops working: without the
+separation everything works as in 2.1.2, and `--no-separation` leads back. Besides: Claude reads its answers aloud; the microphone goes off
+after a push-to-talk stop; root commands save the files they change; Termux without clang.
+
+Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
 * **Separated agents without root** (`install.sh --separation`; `agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
