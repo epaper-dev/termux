@@ -595,8 +595,14 @@ Abspielen, und Androids Sprachsuche startete); Kurz- und Doppeldruck sowie laute
 („rootbridge headset“) bei Android an. Endet der Leser, gehört das Gerät wieder Android.
 
 **Ohne Root** übernimmt die Termux-App dieses Repositorys die Sprachsuche, die Android bei einem Langdruck auf die Headset-Taste startet. Beim ersten Langdruck
-fragt Android nach der App: „Termux push to talk“ und „Immer“ wählen, einmal bei entsperrtem und einmal bei gesperrtem Handy. Mit der
-zweiten Wahl kannst du mit Claude Code sprechen, während das Handy gesperrt ist, und jeder andere mit dem Headset auch ([SECURITY.md](SECURITY.md)); willst du das nicht, lass sie weg. Danach lösen auch
+fragt Android nach der App: „Termux push to talk“ und „Immer“ wählen. Für das gesperrte Handy und den dunklen
+Bildschirm fragt Android ein zweites Mal, zeigt die Frage auf dem Sperrbildschirm aber nicht. Ruf sie deshalb bei entsperrtem Handy in Termux auf und wähle dasselbe (dabei startet eine Aufnahme, ein Langdruck beendet sie):
+
+```bash
+am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+```
+
+Mit dieser zweiten Wahl kannst du mit Claude Code sprechen, während das Handy gesperrt ist, und jeder andere mit dem Headset auch ([SECURITY.md](SECURITY.md)); willst du das nicht, lass sie weg. Danach lösen auch
 andere Knöpfe, die diese Sprachsuche starten (etwa das Mikrofon einer Suchleiste), Push to Talk aus; zurück geht es in den
 Android-Einstellungen unter Apps, Termux, „Standardmäßig öffnen“.
 

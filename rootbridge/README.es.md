@@ -569,8 +569,14 @@ pausaba y reanudaba mientras se mantenía la tecla, y se iniciaba la búsqueda p
 el volumen llegan a Android a través de un dispositivo virtual («rootbridge headset»). Cuando el lector termina, el dispositivo vuelve a Android.
 
 **Sin root**, la app Termux de este repositorio recibe la búsqueda por voz que Android inicia con una pulsación larga de la tecla del auricular. En la primera
-pulsación larga Android pregunta por la app: elige «Termux push to talk» y «Siempre», una vez con el teléfono desbloqueado y otra con él bloqueado. Con la
-segunda elección puedes hablar con Claude Code mientras el teléfono está bloqueado, y también quien tenga el auricular ([SECURITY.md](SECURITY.md)); si no lo quieres, no la hagas. Desde entonces
+pulsación larga Android pregunta por la app: elige «Termux push to talk» y «Siempre». Para el teléfono bloqueado y la
+pantalla apagada Android pregunta otra vez, pero la pregunta no se ve en la pantalla de bloqueo. Por eso, ábrela en Termux con el teléfono desbloqueado y elige lo mismo (así empieza una grabación, una pulsación larga la termina):
+
+```bash
+am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+```
+
+Con esta segunda elección puedes hablar con Claude Code mientras el teléfono está bloqueado, y también quien tenga el auricular ([SECURITY.md](SECURITY.md)); si no lo quieres, no la hagas. Desde entonces
 otros botones que inician esa búsqueda por voz (por ejemplo, el micrófono de una barra de búsqueda) también activan push to talk; la elección se
 deshace en los ajustes de Android, Aplicaciones, Termux, «Abrir de forma predeterminada».
 

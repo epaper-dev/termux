@@ -85,7 +85,7 @@ check "Spracheingabe aus: führt zum Zurücknehmen der Home-Taste" "0 1 1" "$RC 
 inst --no-voice --no-speak
 check "Spracheingabe aus, noch einmal: kein Hinweis mehr" "0 0" "$RC $(said 'Assistenten-Rolle')"
 inst --voice --no-speak
-check "Spracheingabe an: sagt, wie die Headset-Taste ohne Root geht" "0 1 0" "$RC $(said "^Headset-Taste: .*'Termux push to talk' und 'Immer'") $(called '^su')"
+check "Spracheingabe an: sagt, wie die Headset-Taste ohne Root geht" "0 1 0" "$RC $(said "^Headset-Taste: .*'Termux push to talk' und 'Immer'.*VOICE_SEARCH_HANDS_FREE") $(called '^su')"
 rm -f "$T/granted"   # the installer has asked for the microphone; "voice grant" below asks anew
 
 # --- the commands
