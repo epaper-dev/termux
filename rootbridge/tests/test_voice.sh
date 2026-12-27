@@ -95,6 +95,7 @@ cat > "$T/vstubs/pactl" <<'EOF'
 echo "pactl $*" >> "$STUB_LOG"
 case "$1 $2" in
     "list short") [ -z "${STUB_LIST_FAIL:-}" ] || exit 1; [ -e "$STUB_STATE/source" ] && printf '1\tOpenSL_ES_source\tmodule-sles-source.c\ts16le 2ch 44100Hz\tIDLE\n'; exit 0 ;;
+    "unload-module module-sles-source") rm -f "$STUB_STATE/source" ;;
     "load-module module-sles-source") [ -e "$STUB_STATE/perm" ] || { echo "Failure: Module initialization failed" >&2; exit 1; }; touch "$STUB_STATE/source"; exit 0 ;;
 esac
 exit 0
@@ -201,6 +202,15 @@ rb bash "$T/bin/rootbridge" voice status
 check "Frage von Android: danach ist das Mikrofon ok"     1 "$(count "$T/out.txt" 'Mikrofon: *ok')"
 rb bash "$T/bin/rootbridge" voice start
 check "voice start mit Quelle: lädt nichts nach"          0 "$(calls '^pactl load-module')"
+# Claude records through its own app (voice_leave_source wrote it down): PulseAudio leaves the microphone alone, as long as Claude is separated
+mkdir -p "$T/home/.cache"; : > "$T/home/.cache/rootbridge-app-microphone"; echo claude > "${RBC%/*}/separation"
+rb bash "$T/bin/rootbridge" voice start
+check "Claude nimmt über seine App auf: voice start gibt das Mikrofon frei" "1 0 1" \
+    "$(calls '^pactl unload-module module-sles-source$') $(calls '^pactl load-module') $(count "$T/out.txt" 'Mikrofon: *über die App von Claude')"
+rm "${RBC%/*}/separation"
+rb bash "$T/bin/rootbridge" voice start
+check "ohne Trennung nimmt wieder PulseAudio auf"         "1 1" "$(calls '^pactl load-module module-sles-source$') $(count "$T/out.txt" 'Mikrofon: *ok')"
+rm "$T/home/.cache/rootbridge-app-microphone"
 printf 'VOICE=off\nSPEAK=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" voice start
 check "nur Vorlesen: der Server mit Mikrofon startet neu, ohne Nachladen von Modulen" "1 1 0" \

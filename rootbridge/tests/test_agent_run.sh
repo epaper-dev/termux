@@ -148,6 +148,7 @@ STUB
 cat > "$T/stubs/pactl" <<'STUB'
 #!/bin/bash
 [ "$*" = "list short modules" ] && cat "$T_MODULES"
+case $1 in *load-module) echo "pactl $*" >> "$STUB_LOG" ;; esac
 exit 0
 STUB
 export T_PA_DOWN="$T/pa-down" T_MODULES="$T/modules.txt"
@@ -563,7 +564,9 @@ call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "App-Ton: ein Gast ohne rec spielt über die App und behält für das Mikrofon den Cookie" "1 0 1" \
     "$(has "$call" " RB_SOUND=rootbridge.sound.claude ") $(has "$call" "RB_SOUND_MIC") $(has "$call" " PULSE_COOKIE=$guestcookie ")"
 mkdir -p "${rec%/*}"; printf '#!/bin/sh\n' > "$rec"; chmod +x "$rec"; : > "$T/pa-down"
-run agent-run claude /bin/true
+: > "$STUB_LOG"; run agent-run claude /bin/true
+check "App-Ton: nimmt Claude über die App auf, lässt PulseAudio das Mikrofon los" "1 0" \
+    "$(grep -c '^pactl unload-module module-sles-source$' "$STUB_LOG") $(grep -c '^pactl load-module' "$STUB_LOG")"
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "App-Ton: Claude spielt und nimmt über die App auf, auch ohne PulseAudio; kein Cookie, auch keine Kopie" "1 1 1 1 0 nein" \
     "$(has "$call" " RB_SOUND=rootbridge.sound.claude ") $(has "$call" " RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play") $(has "$call" " RB_SOUND_MIC=on RB_PTT_WATCH=on ") $(has "$call" " RB_PTT_BEEP=on ") $(has "$call" "cookie") $(exists "$DEST/audio/cookie-claude")"
@@ -574,6 +577,8 @@ rm -f "$T/pa-down"
 printf 'print("rootbridge.sound.x off")\n' > "$sound"
 : > "$STUB_LOG"; run agent-run claude /bin/true
 check "App-Ton: eine App von vorher bekommt kein Mikrofonrecht, auch mit neuem Gast" 0 "$(grep -c '^pm grant' "$STUB_LOG")"
+check "App-Ton: ohne Mikrofon der App nimmt PulseAudio wieder auf" "1 0" \
+    "$(grep -c '^pactl load-module module-sles-source$' "$STUB_LOG") $(grep -c '^pactl unload-module' "$STUB_LOG")"
 STUB_PROVIDER=1 run agent-run claude /bin/true
 call="$(grep '^su-agent' "$STUB_LOG" | tail -n 1)"
 check "App-Ton: darf die App noch nicht aufnehmen, bleibt es beim Cookie, und sie bekommt das Recht" "1 0 1 1" \

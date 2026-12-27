@@ -225,6 +225,9 @@ a push-to-talk stop; Termux without clang.
   apps. Seen on a phone with 2.8 GB free.
 * **Separated agents without root on Android 8 to 10.** The copy of the guest into the app ended with `chown 0:0 ... Operation not permitted`: the `tar` of
   these versions always sets the owner. The files now belong to the number of the app from the start. No new apps are needed.
+* **Dictation of a separated Claude on Android 8 and 9.** It ended with "lost the microphone": there only one app can record, and PulseAudio held the
+  microphone all the time. It now lets go of it while Claude records through its own app.
+* **`rootbridge protect check` without root** no longer reports the file `no-microphone` as missing.
 * **Separated agents without root need less room.** The copies have to leave 1.5 GB free, no longer 3 GB: too much to ask of a phone with 22 GB.
 * **The installer names the agents that are not separated yet**, for example after an app was not paired in time.
 * **The backup of a file of the guest keeps the old values.** When one run of the installer changed a file more than once, each change overwrote the backup of the one before.
