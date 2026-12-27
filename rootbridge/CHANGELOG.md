@@ -223,6 +223,9 @@ a push-to-talk stop; Termux without clang.
 * **The installer says when the separation of the agents was not done.** Too little room was reported as open windows, and the last lines said
   "Fertig". Now the last line names the reason, and a lack of room says how much is missing (with and without root). Without root the room is checked before Android asks for the
   apps. Seen on a phone with 2.8 GB free.
+* **Separated agents without root on Android 8 to 10.** The copy of the guest into the app ended with `chown 0:0 ... Operation not permitted`: the `tar` of
+  these versions always sets the owner. The files now belong to the number of the app from the start. No new apps are needed.
+* **The installer names the agents that are not separated yet**, for example after an app was not paired in time.
 * **The backup of a file of the guest keeps the old values.** When one run of the installer changed a file more than once, each change overwrote the backup of the one before.
 * **The watcher of push to talk needs less of the processor** (`rootbridge-ptt-watch`, only in a separated session): it read the command line
   of every process twenty times a second, about 16 % of a core on the A9 all the time. A process that it knows is not read again.

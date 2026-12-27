@@ -138,6 +138,8 @@ H="$T/h8"; mkdir -p "$H"
 STUB_NOROOT=1 dinst $'j\n' --no-root
 check "ohne Root, Frage mit ja: erst der Platz, dann dieselben Schritte" "0 on separation setup --check|agents-install --yes|stop|separation setup --yes" \
       "$IRC $(cget SEPARATION) $(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|')"
+STUB_NOROOT=1 dinst '' --codex
+check "ohne Root, Codex wurde nicht gekoppelt: Fehler, in der letzten Zeile" "1 WICHTIG: Noch nicht getrennt: codex (siehe oben). Noch einmal: bash install.sh" "$IRC $(tail -n 1 "$T/install.log")"
 STUB_NOROOT=1 dinst ''
 check "ohne Root, danach: Codex und OpenCode sind nicht dabei und fehlen nicht" "0 0 1" "$IRC $(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log")"
 check "ohne Root, danach: was agents-renew sagt, ist gleich zu sehen" "1 1" "$(calls '^rootbridge agents-renew --update$') $(grep -c '^claude: erneuert$' "$T/install.log")"

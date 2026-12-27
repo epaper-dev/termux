@@ -1795,7 +1795,15 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
                      done; true; } \
                 && "$PREFIX/bin/rootbridge" separation setup --yes; } 2> "$SEP_ERR"; then
             cat "$SEP_ERR" >&2
-            say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
+            # setup goes on without an agent whose app was not paired
+            for n in $SEP_MISSING; do grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_NOTE="$SEP_NOTE $n"; done
+            if [ -z "$SEP_NOTE" ]; then
+                say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
+            else
+                SEP_NOTE="Noch nicht getrennt:$SEP_NOTE (siehe oben). Noch einmal: bash install.sh"
+                say "$SEP_NOTE"
+                SEP_RC=1
+            fi
         else
             cat "$SEP_ERR" >&2
             SEP_NOTE="$(tail -n 1 "$SEP_ERR" | sed 's/^rootbridge: //')"

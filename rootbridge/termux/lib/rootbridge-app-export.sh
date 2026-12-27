@@ -5,13 +5,15 @@
 #   $1  guest: the system without /root (and without what belongs to a session: /tmp, /proc, ...), home: the home of the agent, as the list
 #       of rootbridge-agent-home.sh says, work: /root/work for Claude, an empty folder for the others
 #   $2  the agent
+#   $3  the user number of its app, the owner of all files in the tar: up to Android 10 the tar of the phone always sets the owner, and an app
+#       may only name itself
 # GUEST_ROOT: another folder than / (only for the tests)
 umask 077
 die() { echo "$*" >&2; exit 1; }
-part=$1; name=$2; guest=${GUEST_ROOT:-}; tpl=$guest/root
+part=$1; name=$2; owner=$3; guest=${GUEST_ROOT:-}; tpl=$guest/root
 new=$(mktemp -d "$guest/tmp/rootbridge-home.XXXXXX") || die "Der Zwischenordner ließ sich nicht anlegen"
 trap 'rm -rf "${new:?}"' EXIT
-pack() { tar --hard-dereference -cf - "$@"; }
+pack() { tar --hard-dereference --numeric-owner --owner="$owner" --group="$owner" -cf - "$@"; }
 
 case $part in
     guest)
