@@ -441,7 +441,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `rootbridge update [guest\|apt\|all]` | the separated guest: `guest` brings the new programs, hooks and settings (`install.sh` puts them into the old guest, the list is `guest-sync.list`) into the copy, with the `protect` flag taken off for it and set again; `apt` runs `rootbridge-apt` in the copy as Android root, now (asks first: the scripts of the packages run as root under proot, no container; only a few devices and `/proc` are in it); without a word both (root; no session may run; the tools of the agents update themselves at the start of a session, in their own home) |
 | `rootbridge agent-run <agent> <command>` | internal: what a tmux window runs after `rootbridge separation setup`. Root gets the home and the exchange folder of the agent ready, then `su` starts the guest under the agent's user number (see `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
-| `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser) |
+| `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser). Separated agents: one login for Codex and one for the review of Claude's commits; it asks before it repeats a stored one |
 | `rootbridge stop` | stop session and daemon, and wait until the sessions are gone |
 | `rootbridge guard-off` / `guard-on` | emergency switch for the hooks |
 | `opencode` / `rootbridge attach opencode` | attach to the OpenCode session `ubuntu-opencode` (widget **OpenCode**; with `--opencode`) |

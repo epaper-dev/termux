@@ -407,6 +407,18 @@ check "codex-login: Erfolg" 0 "$RC"
 check "codex-login: zuerst als codex, dann als claude" "10210 10209" "$(grep '^su-agent' "$STUB_LOG" | sed 's/^su-agent -g \([0-9]*\) .*/\1/' | tr '\n' ' ' | sed 's/ $//')"
 check "codex-login: beide mit dem Befehl codex login" 2 "$(grep -c 'codex\\ login' "$STUB_LOG")"
 check "codex-login: der Hinweis auf das Home von Claude" 1 "$(grep -c 'Prüfung der Commits' "$T/out.txt")"
+check "codex-login: sagt am Anfang, dass es zwei sind" 1 "$(grep -c '^Codex-Anmeldung 1 von 2: für Codex selbst' "$T/out.txt")"
+# the command in the guest itself, with a codex that is logged in or not
+mkdir -p "$T/loginhome/.local/bin"
+printf '#!/bin/bash\n[ "$*" != "login status" ] || exit "$LOGGED_OUT"\necho "codex $*"\n' > "$T/loginhome/.local/bin/codex"; chmod +x "$T/loginhome/.local/bin/codex"
+login_as() {   # <0 logged in, 1 not> <answer>
+    ( eval "$(sed -n '/^codex_login_as()/,/^}/p' "$T/bin/rootbridge")"
+      guest_login() { shift; env HOME="$T/loginhome" LOGGED_OUT="$logged_out" "$@"; }
+      # shellcheck disable=SC2034   # codex_login_as reads them
+      logged_out="$1" ask=1 withkey=0; codex_login_as codex --device-auth <<< "$2" 2>/dev/null )
+}
+check "codex-login im Gast: eine gespeicherte Anmeldung bleibt nur mit deinem Nein" \
+    "Die Anmeldung bleibt.|codex login --device-auth|codex login --device-auth" "$(login_as 0 "")|$(login_as 0 j)|$(login_as 1 "")"
 : > "$STUB_LOG"
 printf 'sk-secret-key\n' | env STUB_READ_STDIN=1 HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" \
     RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 timeout 60 bash "$T/bin/rootbridge" codex-login --with-api-key > "$T/out.txt" 2>&1

@@ -1033,9 +1033,11 @@ cmd_login() {
 # codex-login [args]: `codex login` with the browser hand-off (the link opens in Android's browser; the
 # redirect to localhost reaches the guest because proot shares the phone's network). On a device without
 # a usable browser: rootbridge codex-login --device-auth
+# With the separation each home that needs a login gets its own; where one is stored already, you are asked
 cmd_codex_login() {
     [ "$TOOL_CODEX" = on ] || die "Codex ist in dieser Installation abgeschaltet (install.sh --no-codex)"
-    local a withkey=0 key=""
+    local a withkey=0 key="" ask=0 n=0
+    local -a homes=()
     for a in "$@"; do
         [[ "$a" =~ ^--?[A-Za-z0-9-]+$ ]] || die "Aufruf: rootbridge codex-login [--device-auth] [--with-api-key]"
         [ "$a" != --with-api-key ] || withkey=1
@@ -1047,30 +1049,39 @@ cmd_codex_login() {
     fi
     if ! separated; then codex_login_as codex "$@"; return; fi
     # each home has a login of its own: Codex's, and Claude's (its review hook calls Codex from there)
-    local did=0
-    if separated codex; then codex_login_as codex "$@" || return; did=1; fi
+    if separated codex; then homes+=(codex); fi
     if separated claude && [ "$TOOL_CLAUDE" = on ]; then
         # REVIEWERS of the guest, as root reads it: the key goes to Claude's home only when Codex reviews the commits
         agent_prepare claude
         case " $RB_REVIEWERS " in
-            *" codex "*)
-                echo "Für die Prüfung der Commits in Claude Code (sein Home hat ein eigenes Codex-Login):"
-                codex_login_as claude "$@" || return
-                did=1 ;;
+            *" codex "*) homes+=(claude) ;;
             *) echo "Codex prüft die Commits in Claude Code nicht (REVIEWERS): dort ist kein Login nötig." ;;
         esac
     fi
-    [ "$did" = 1 ] || die "Kein Home braucht ein Codex-Login: es gibt keine App für Codex, und Claude ruft Codex nicht auf (rootbridge agents-install; REVIEWERS)"
+    [ "${#homes[@]}" -gt 0 ] || die "Kein Home braucht ein Codex-Login: es gibt keine App für Codex, und Claude ruft Codex nicht auf (rootbridge agents-install; REVIEWERS)"
+    if [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; then ask=1; fi    # not when a key comes on the standard input
+    for a in "${homes[@]}"; do
+        n=$((n + 1))
+        if [ "$a" = codex ]; then echo "Codex-Anmeldung $n von ${#homes[@]}: für Codex selbst"
+        else echo "Codex-Anmeldung $n von ${#homes[@]}: für die Prüfung der Commits in Claude Code (sein Home hat ein eigenes Login)"; fi
+        codex_login_as "$a" "$@" || return
+    done
 }
 
-# codex_login_as <agent> [args]: `codex login` as that agent (withkey and key are those of cmd_codex_login)
+# codex_login_as <agent> [args]: `codex login` as that agent (withkey, key and ask are those of cmd_codex_login). Codex only knows
+# that a login is stored, not whether OpenAI still takes it: so it is you who decides
 codex_login_as() {
-    local agent="$1"
+    local agent="$1" script='export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; '
     shift
+    [ "$ask" = 0 ] || script+='if codex login status >/dev/null 2>&1; then
+        read -r -p "Hier ist schon eine Anmeldung gespeichert. Neu anmelden, zum Beispiel weil sie nicht mehr gilt? [j/N] " answer
+        case $answer in [jJyY]*) ;; *) echo "Die Anmeldung bleibt."; exit 0 ;; esac
+    fi; '
+    script+='codex login "$@"'
     if [ "$withkey" = 1 ]; then
-        printf '%s\n' "$key" | guest_login "$agent" bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+        printf '%s\n' "$key" | guest_login "$agent" bash -lc "$script" _ "$@"
     else
-        guest_login "$agent" bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+        guest_login "$agent" bash -lc "$script" _ "$@"
     fi
 }
 
