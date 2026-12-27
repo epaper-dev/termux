@@ -99,7 +99,8 @@ Un solo instalador para ambos: busca root por sí mismo y solo pregunta por lo q
 | Dictado, pulsar para hablar (widget, barra de teclas), lectura en voz alta | sí, Android pide el micrófono | sí |
 | Pulsación larga en Inicio | eliges Termux como asistente en los ajustes | lo pone el instalador |
 | Android termina procesos en segundo plano | un interruptor en las opciones de desarrollador | lo pone el instalador |
-| Tecla lateral, tecla del auricular | no | sí |
+| Tecla del auricular (pulsación larga) | eliges Termux para la búsqueda por voz de Android | leída como root, la configura el instalador |
+| Tecla lateral | no | sí |
 | Órdenes root con tu confirmación, y su copia | no, código 127 al instante | sí |
 | Agentes con su propio número de usuario (`--separation`) | sí, cada uno en su propia app; confirmas cada app en Android | sí, instaladas por root |
 | Hooks que ningún agente puede cambiar | con `--separation`: están en las apps; frena errores, no la intención | con `--separation`: pertenecen a root |
@@ -566,6 +567,12 @@ cortocircuita el micrófono mientras se mantiene; una pulsación corta sigue rep
 también con el teléfono bloqueado. Toma el dispositivo para sí, de modo que Android ya no ve una pulsación larga (antes la música se
 pausaba y reanudaba mientras se mantenía la tecla, y se iniciaba la búsqueda por voz); las pulsaciones cortas y dobles y subir/bajar
 el volumen llegan a Android a través de un dispositivo virtual («rootbridge headset»). Cuando el lector termina, el dispositivo vuelve a Android.
+
+**Sin root**, la app Termux de este repositorio recibe la búsqueda por voz que Android inicia con una pulsación larga de la tecla del auricular. En la primera
+pulsación larga Android pregunta por la app: elige «Termux push to talk» y «Siempre», una vez con el teléfono desbloqueado y otra con él bloqueado. Con la
+segunda elección puedes hablar con Claude Code mientras el teléfono está bloqueado, y también quien tenga el auricular ([SECURITY.md](SECURITY.md)); si no lo quieres, no la hagas. Desde entonces
+otros botones que inician esa búsqueda por voz (por ejemplo, el micrófono de una barra de búsqueda) también activan push to talk; la elección se
+deshace en los ajustes de Android, Aplicaciones, Termux, «Abrir de forma predeterminada».
 
 ## Inicios de sesión y enlaces MCP
 
