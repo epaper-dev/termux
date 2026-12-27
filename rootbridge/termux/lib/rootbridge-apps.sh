@@ -41,7 +41,8 @@ app_protected() {
     python3 -I - "$1" 2>/dev/null <<'PY'
 import sys, zipfile
 index = zipfile.ZipFile(sys.argv[1]).read("lib/arm64-v8a/librbfiles.so").decode()
-print("\n".join(sorted({line.split(" ")[1] for line in index.splitlines()})))
+files = [line.split(" ") for line in index.splitlines()]
+print("\n".join(sorted({path for _, path, variant in files if variant != "no-microphone"})))    # that one is not there while the app records
 PY
 }
 

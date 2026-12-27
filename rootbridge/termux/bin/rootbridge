@@ -378,6 +378,7 @@ agent_run() {
     local -a groups=(-G 3003 -G "$RB_AGENT_GROUP")
     shift
     agent_prepare "$agent"
+    if [ "$agent" = claude ]; then voice_leave_source; fi
     [[ "$term" =~ ^[A-Za-z0-9._-]+$ ]] || term=xterm-256color
     if app_way; then app_run "$agent" "$term" "$@"; fi
     # umask 007: what an agent leaves in /root/share is writable for the others (the group), and for nobody else
@@ -659,6 +660,21 @@ voice_source() { pactl list short sources 2>/dev/null | grep -q "$VOICE_SOURCE";
 voice_load_source() {
     pactl load-module module-sles-source >/dev/null 2>&1 && pactl set-source-volume "$VOICE_SOURCE" 131072 >/dev/null 2>&1
 }
+# Up to Android 9 only one app can record, and the source of PulseAudio holds the microphone all the time. So it goes while Claude records through
+# its own app (RB_SOUND_MIC). The file says so to voice_start, which another session may call meanwhile.
+VOICE_APP_MIC="$HOME/.cache/rootbridge-app-microphone"
+voice_in_app() { [ -e "$VOICE_APP_MIC" ] && separated claude; }
+voice_unload_source() { pactl unload-module module-sles-source >/dev/null 2>&1; }
+# voice_leave_source: at each start of Claude, when it is known who records
+voice_leave_source() {
+    if [ "$RB_SOUND_MIC" = on ]; then
+        mkdir -p "${VOICE_APP_MIC%/*}" && : > "$VOICE_APP_MIC"
+        voice_unload_source || true
+    elif [ -e "$VOICE_APP_MIC" ]; then
+        rm -f "$VOICE_APP_MIC"
+        if [ "$VOICE" = on ] && voice_running && ! voice_source; then voice_load_source || true; fi
+    fi
+}
 # mic_state: 0 a source for recording is loaded (any source but the monitors of the outputs), 1 none, 2 PulseAudio could
 # not be asked
 mic_state() { local l; l="$(pactl list short sources 2>/dev/null)" || return 2; cut -f2 <<< "$l" | grep -qv '\.monitor$'; }
@@ -754,6 +770,8 @@ voice_start() {
             fi
             return 1
         fi
+    elif voice_in_app; then
+        voice_unload_source || true   # a server that has just started loaded it (default.pa)
     elif ! voice_source; then
         # the source is missing when Android's microphone permission was not there at the first start (a server that cannot
         # load modules, from reading aloud only, the installer restarts when it switches dictation on)
@@ -854,7 +872,9 @@ voice_status() {
     fi
     if [ "$n" -gt 1 ]; then echo "  WARNUNG:     $n PulseAudio-Server laufen, das hält das Mikrofon an (rootbridge voice start räumt auf)"; fi
     voice_running || return 0
-    if voice_source; then echo "Mikrofon:      ok ($VOICE_SOURCE)"; else echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"; fi
+    if voice_source; then echo "Mikrofon:      ok ($VOICE_SOURCE)"
+    elif voice_in_app; then echo "Mikrofon:      über die App von Claude"
+    else echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"; fi
 }
 
 # voice_speak <on|off|toggle|stop|status>: the switch for reading aloud is the file speak-off in the bridge directory

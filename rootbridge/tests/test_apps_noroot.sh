@@ -30,7 +30,7 @@ with zipfile.ZipFile(data, "w") as made:
     made.writestr("AndroidManifest.xml", ("manifest\0dev.epaper.rootbridge.agent.%s\0" % sys.argv[3].split()[-1]).encode("utf-16-le"))
     made.writestr("content", sys.argv[3])
     if not sys.argv[3].startswith("empty"):
-        made.writestr("lib/arm64-v8a/librbfiles.so", "a /etc/x v1\nb /etc/x v2\nc /usr/local/bin/y -\n")
+        made.writestr("lib/arm64-v8a/librbfiles.so", "a /etc/x v1\nb /etc/x v2\nc /usr/local/bin/y -\nd /usr/local/lib/no-microphone no-microphone\n")
 open(sys.argv[2], "wb").write(fake_apk.signed_zip(data.getvalue(), sys.argv[4].encode()))
 PY
 }
