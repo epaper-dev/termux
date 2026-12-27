@@ -109,7 +109,14 @@ hold back: [SECURITY.md](SECURITY.md).
 
 ## Install
 
-In a **Termux** shell (not inside proot):
+In a **Termux** shell (not inside proot), first update all Termux packages; if it asks about a configuration file, press Enter. Without this, the new `git` can
+fail to start with `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Then load the repository and start the installer:
 
 ```bash
 pkg install -y git

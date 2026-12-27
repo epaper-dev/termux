@@ -112,7 +112,14 @@ frena: [SECURITY.md](SECURITY.md).
 
 ## Instalación
 
-En una shell de **Termux** (no dentro de proot):
+En una shell de **Termux** (no dentro de proot), actualiza primero todos los paquetes; si pregunta por un archivo de configuración, pulsa Enter. Si no, es posible
+que el nuevo `git` no arranque y muestre `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Después descarga el repositorio e inicia el instalador:
 
 ```bash
 pkg install -y git
