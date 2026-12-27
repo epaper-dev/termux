@@ -861,7 +861,7 @@ voice_assistant() {
 
 voice_status() {
     command -v pulseaudio >/dev/null 2>&1 || { echo "PulseAudio:    nicht installiert (pkg install pulseaudio)"; return 0; }
-    local pids n=0
+    local pids n=0 trouble
     if pids="$(voice_pids)"; then n="$(printf '%s' "$pids" | grep -c .)"; else echo "  WARNUNG:     pgrep -x pulseaudio schlug fehl"; fi
     if voice_running; then
         echo "PulseAudio:    läuft"
@@ -873,7 +873,11 @@ voice_status() {
     if [ "$n" -gt 1 ]; then echo "  WARNUNG:     $n PulseAudio-Server laufen, das hält das Mikrofon an (rootbridge voice start räumt auf)"; fi
     voice_running || return 0
     if voice_source; then echo "Mikrofon:      ok ($VOICE_SOURCE)"
-    elif voice_in_app; then echo "Mikrofon:      über die App von Claude"
+    elif voice_in_app; then
+        echo "Mikrofon:      über die App von Claude"
+        # when and why it failed the last time (version 5 of the app); an app that does not answer leaves the line out
+        trouble="$(app_ask claude info 2>/dev/null | sed -n 's/.*"microphoneTrouble":"\([^"]*\)".*/\1/p')"
+        [ -z "$trouble" ] || echo "  letzter Ausfall: $trouble"
     else echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"; fi
 }
 

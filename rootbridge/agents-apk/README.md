@@ -84,6 +84,9 @@ session know. Like everything else this needs the pairing. With root
 nobody is asked for it: at the first start root brings the app a secret itself (`RootPairing.java`, a provider, because Android tells it who calls), and the app gives its sound
 from the next start on.
 
+Android may refuse the microphone for a moment: up to version 9 it does while any other recording runs, also the one before of this app. So the app tries again
+for two seconds, at the start and in the middle of a recording. `rootbridge voice status` names when and why it failed the last time, also when it went on after that.
+
 `rootbridge voice stop` ends the sound of the sessions that run, and returns when no app records any more; `voice start` brings it back.
 
 With root an app or a guest from before goes on through PulseAudio in Termux: `rootbridge update guest` brings the programs, `agents-renew` the app. Root allows
