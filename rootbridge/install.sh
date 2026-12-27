@@ -941,6 +941,7 @@ elif [ "$DO_GUEST" = 1 ]; then
     ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no "$SEP_QUESTION"
 fi
 SEP_RC=0     # 1 when the separation was asked for (or its way back) and did not get done: the installer does the rest and ends with it
+SEP_NOTE=""  # and says this last
 # the way back is stored only when it has been made (below): a refusal (a session runs) leaves the choice as it was
 if [ "$USE_SEPARATION_SET" = 1 ] && { [ "$SEPARATION_OFF_OPT" != 1 ] || [ ! -s "$SEP_FLAG" ]; }; then
     cfg_set SEPARATION "$(onoff "$USE_SEPARATION")" "Trennung der Agenten: $USE_SEPARATION"
@@ -1766,7 +1767,7 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
     if [ -z "$SEP_MISSING" ]; then
         say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
         # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
-        "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { say "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; SEP_RC=1; }
+        "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { SEP_NOTE="Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; say "$SEP_NOTE"; SEP_RC=1; }
         if [ "$SEP_IN_APPS" = yes ]; then
             # Android asks for each new app: what the command says has to be seen now
             "$PREFIX/bin/rootbridge" agents-renew --update || say "Nicht alle Apps der Agenten ließen sich erneuern (siehe oben). Noch einmal, wenn keine Sitzung läuft: rootbridge agents-renew --update"
@@ -1783,18 +1784,26 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
         say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
         # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
-        # setup does not copy a guest in use
-        if "$PREFIX/bin/rootbridge" agents-install --yes && "$PREFIX/bin/rootbridge" stop \
+        # setup does not copy a guest in use. The last error is said again at the end. Through a file: a
+        # pipe would stay open as long as the daemon that setup starts
+        SEP_ERR="$(mktemp)" || die "kein temporärer Ordner"
+        if { { [ "$SEP_IN_APPS" = no ] || "$PREFIX/bin/rootbridge" separation setup --check; } \
+                && "$PREFIX/bin/rootbridge" agents-install --yes && "$PREFIX/bin/rootbridge" stop \
                 && { n=0; while tmux has-session -t "=ubuntu-apt" 2>/dev/null && [ "$n" -lt 120 ]; do
                          [ "$n" -ne 0 ] || say "Das Paket-Update des Gastes läuft noch: ich warte darauf (höchstens 20 Minuten) ..."
                          sleep 10; n=$((n + 1))
                      done; true; } \
-                && "$PREFIX/bin/rootbridge" separation setup --yes; then
+                && "$PREFIX/bin/rootbridge" separation setup --yes; } 2> "$SEP_ERR"; then
+            cat "$SEP_ERR" >&2
             say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
         else
-            say "Trennung nicht abgeschlossen (siehe oben; Sitzungen und Fenster im Gast schließen). Noch einmal: bash install.sh"
+            cat "$SEP_ERR" >&2
+            SEP_NOTE="$(tail -n 1 "$SEP_ERR" | sed 's/^rootbridge: //')"
+            SEP_NOTE="Trennung nicht abgeschlossen${SEP_NOTE:+: $SEP_NOTE}. Noch einmal: bash install.sh"
+            say "$SEP_NOTE"
             SEP_RC=1
         fi
+        rm -f "$SEP_ERR"
     fi
 fi
 if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then
@@ -1803,7 +1812,8 @@ if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then
     if "$PREFIX/bin/rootbridge" separation off --yes; then
         cfg_set SEPARATION off "Trennung der Agenten: no"
     else
-        say "Die Agenten laufen noch getrennt (rootbridge separation off, wenn keine Sitzung mehr läuft)."
+        SEP_NOTE="Die Agenten laufen noch getrennt (rootbridge separation off, wenn keine Sitzung mehr läuft)."
+        say "$SEP_NOTE"
         SEP_RC=1
     fi
 fi
@@ -1816,7 +1826,7 @@ else
 fi
 
 say
-say "Fertig. Weiter:"
+if [ "$SEP_RC" = 0 ]; then say "Fertig. Weiter:"; else say "Fertig, aber nicht alles hat geklappt (siehe WICHTIG am Ende). Weiter:"; fi
 say "  rootbridge status        # Zustand prüfen"
 say "  source ~/.bashrc         # Kurzbefehle in dieser Termux-Shell laden (oder ein neues Fenster öffnen)"
 say "  $GUEST_ALIAS                   # $GUEST_WIDGET-Shell öffnen (auch Widget '$GUEST_WIDGET')"
@@ -1899,5 +1909,6 @@ if [ -n "$DEV_SRC" ] && [ "$(cfg_get APP_FREEZE "$DEV_SRC")" = boox ]; then
     say "die Schalter für Termux und Termux:API (auch Termux:Boot und Termux:Widget, falls benutzt) auf OFF stellen."
     say "Sonst erscheint die Root-Rückfrage nicht. Nach einer Neuinstallation einer dieser Apps erneut prüfen."
 fi
+[ "$SEP_RC" = 0 ] || { say ""; say "WICHTIG: $SEP_NOTE"; }
 
 exit "$SEP_RC"

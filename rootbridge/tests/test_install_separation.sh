@@ -33,7 +33,11 @@ case "\${2:-}" in
             agents-renew) printf 'claude: erneuert\ncodex: veraltet\nopencode: veraltet\n' ;;
             agents-install) [ -z "\${STUB_APPS_FAIL:-}" ] ;;
             separation) case "\${3:-}" in
-                setup) [ -n "\${STUB_SETUP_FAIL:-}" ] && exit 1
+                setup) if [ "\${4:-}" = --check ]; then
+                           [ -z "\${STUB_ROOM_FAIL:-}" ] || { echo 'rootbridge: Zu wenig Platz: es fehlen rund 7 MB' >&2; exit 1; }
+                           exit 0
+                       fi
+                       [ -n "\${STUB_SETUP_FAIL:-}" ] && { printf 'rootbridge: Gast: 9 MB\nZu wenig Platz: es fehlen rund 7 MB\n' >&2; exit 1; }
                        if [ -n "\${STUB_NOROOT:-}" ]; then echo claude > "\$HOME/.config/termux-rootbridge/separation"; : > "\$HOME/.config/termux-rootbridge/separation-apps"; exit 0; fi
                        printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
                 off) [ -n "\${STUB_OFF_FAIL:-}" ] && exit 1; rm -f "\$HOME/.config/termux-rootbridge/separation" ;;
@@ -81,6 +85,7 @@ check "Frage mit ja: erst die Apps ohne zweite Frage, dann die Sitzungen beenden
       "agents-install --yes|stop|separation setup --yes" \
       "$(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|')"
 check "Frage mit ja: getrennt, gemeldet"            "ja 1" "$(separated_now) $(grep -c 'Trennung eingerichtet' "$T/install.log")"
+check "Frage mit ja: am Ende einfach fertig"        "1 0" "$(grep -c '^Fertig\. Weiter' "$T/install.log") $(grep -c WICHTIG "$T/install.log")"
 dinst ''
 check "danach ohne Option: schon getrennt, keine Apps mehr, Schutz noch einmal gesetzt" "0 1 1" "$(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log") $(calls 'protect on')"
 check "danach ohne Option: erneuert Apps mit gleichem Schlüssel und nennt die anderen" "1 1 1" "$(calls '^rootbridge agents-renew --update$') $(grep -c 'Apps der Agenten erneuert: claude$' "$T/install.log") $(grep -c 'Neue Apps gibt es für: codex opencode\.' "$T/install.log")"
@@ -97,21 +102,24 @@ check "nur claude getrennt: danach alle drei in der Liste" "claude codex opencod
 H="$T/h3"; mkdir -p "$H"
 STUB_SETUP_FAIL=1 dinst '' --separation
 check "--separation, Umzug scheitert: Installer macht weiter und endet mit Fehler" "1 nein" "$IRC $(separated_now)"
-check "--separation: keine Frage, Meldung, gespeichert" "0 1 on" "$(grep -c 'getrennt laufen lassen' "$T/install.log") $(grep -c 'Trennung nicht abgeschlossen' "$T/install.log") $(cget SEPARATION)"
+check "--separation: keine Frage, Meldung, gespeichert" "0 1 on" "$(grep -c 'getrennt laufen lassen' "$T/install.log") $(grep -c '^Trennung nicht abgeschlossen' "$T/install.log") $(cget SEPARATION)"
+check "--separation, Umzug scheitert: kein bloßes Fertig, der Grund steht in der letzten Zeile" \
+      "0 1 WICHTIG: Trennung nicht abgeschlossen: Zu wenig Platz: es fehlen rund 7 MB. Noch einmal: bash install.sh" \
+      "$(grep -c '^Fertig\. Weiter' "$T/install.log") $(grep -c '^Fertig, aber nicht alles' "$T/install.log") $(tail -n 1 "$T/install.log")"
 dinst ''
 check "nächster Lauf ohne Option: macht weiter" "1 ja" "$(calls 'separation setup --yes') $(separated_now)"
 
 # --- the apps cannot be installed: no move
 H="$T/h4"; mkdir -p "$H"
 STUB_APPS_FAIL=1 dinst '' --separation
-check "Apps scheitern: kein Umzug, Meldung, Fehlerstatus" "0 1 nein 1" "$(calls 'separation setup') $(grep -c 'Trennung nicht abgeschlossen' "$T/install.log") $(separated_now) $IRC"
+check "Apps scheitern: kein Umzug, Meldung, Fehlerstatus" "0 1 nein 1" "$(calls 'separation setup') $(grep -c '^Trennung nicht abgeschlossen' "$T/install.log") $(separated_now) $IRC"
 
 # --- --no-separation: the way back, once; without separation nothing is called
 H="$T/h6"; mkdir -p "$H"
 dinst '' --separation
 check "vor dem Zurück: getrennt" ja "$(separated_now)"
 STUB_OFF_FAIL=1 dinst '' --no-separation
-check "--no-separation, Rückweg scheitert (Sitzung läuft): Fehler, noch getrennt, an bleibt gespeichert, Meldung" "1 ja on 1" "$IRC $(separated_now) $(cget SEPARATION) $(grep -c 'laufen noch getrennt' "$T/install.log")"
+check "--no-separation, Rückweg scheitert (Sitzung läuft): Fehler, noch getrennt, an bleibt gespeichert, Meldung" "1 ja on 1" "$IRC $(separated_now) $(cget SEPARATION) $(grep -c '^Die Agenten laufen noch getrennt' "$T/install.log")"
 dinst '' --no-separation
 check "--no-separation: separation off --yes aufgerufen, nicht mehr getrennt, aus gespeichert, Erfolg" "1 nein off 0" "$(calls 'separation off --yes') $(separated_now) $(cget SEPARATION) $IRC"
 dinst '' --no-separation
@@ -122,9 +130,13 @@ H="$T/h7"; mkdir -p "$H"
 dinst $'n\n' --no-root
 check "ohne Root, Frage mit nein: eigene Frage, nichts aufgerufen, aus gespeichert" "0 1 0 0 off" \
       "$IRC $(grep -c 'Android fragt bei jeder App' "$T/install.log") $(grep -c 'getrennt laufen lassen.*Braucht Root' "$T/install.log") $(calls 'agents-install') $(cget SEPARATION)"
+H="$T/h8a"; mkdir -p "$H"
+STUB_ROOM_FAIL=1 dinst '' --no-root --separation
+check "ohne Root, zu wenig Platz: keine App, der Grund steht in der letzten Zeile" "1 0 0 WICHTIG: Trennung nicht abgeschlossen: Zu wenig Platz: es fehlen rund 7 MB. Noch einmal: bash install.sh" \
+      "$IRC $(calls 'agents-install') $(calls 'separation setup --yes') $(tail -n 1 "$T/install.log")"
 H="$T/h8"; mkdir -p "$H"
 STUB_NOROOT=1 dinst $'j\n' --no-root
-check "ohne Root, Frage mit ja: dieselben Schritte" "0 on agents-install --yes|stop|separation setup --yes" \
+check "ohne Root, Frage mit ja: erst der Platz, dann dieselben Schritte" "0 on separation setup --check|agents-install --yes|stop|separation setup --yes" \
       "$IRC $(cget SEPARATION) $(grep -E 'agents-install|^rootbridge stop|separation setup' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|')"
 STUB_NOROOT=1 dinst ''
 check "ohne Root, danach: Codex und OpenCode sind nicht dabei und fehlen nicht" "0 0 1" "$IRC $(calls 'agents-install') $(grep -c 'laufen schon getrennt' "$T/install.log")"

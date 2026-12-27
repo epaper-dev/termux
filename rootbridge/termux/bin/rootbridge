@@ -1622,8 +1622,13 @@ cmd_separation() {
     case "${1:-}" in off|on|work|remove) separation_end "$@"; return ;; esac
     [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup [--yes]|off|on|work|remove"
     shift
-    case "${1:-}" in '') ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge separation setup [--yes]" ;; esac
-    [ $# -le 1 ] || die "Aufruf: rootbridge separation setup [--yes]"
+    # --check (install.sh, before Android asks for the apps): without root only whether there is room; with root the script of setup looks
+    case "${1:-}" in ''|--check) ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge separation setup [--yes|--check]" ;; esac
+    [ $# -le 1 ] || die "Aufruf: rootbridge separation setup [--yes|--check]"
+    if [ "${1:-}" = --check ]; then
+        if app_way || ! rb_have_root; then app_copy_room_first; fi
+        return
+    fi
     [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
     src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
     # a copy of a guest in use would have files that are half written

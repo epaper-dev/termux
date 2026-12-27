@@ -196,9 +196,41 @@ app_home_kb() (
     cd "$tpl" && du -skc $paths 2>/dev/null | tail -n 1 | cut -f1
 )
 
+# app_copy_room <the old guest> <agent...>: says how much their copies need, and ends the command when there is not enough room
+app_copy_room() {
+    local src="$1" agent system home need=0 most=0 free short
+    shift
+    system=$(($(app_kb "$src") - $(app_kb "$src/root")))
+    for agent in "$@"; do
+        home="$(app_home_kb "$agent" "$src")"
+        need=$((need + system + home))
+        [ "$agent" != claude ] || need=$((need + $(app_kb "$src/root/work")))
+        [ "$home" -le "$most" ] || most="$home"
+    done
+    need=$((need + most))      # a home is put together in /tmp of the old guest first
+    free="$(app_free_kb)"
+    echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes ($*): zusammen rund $((need / 1024)) MB, frei sind $((free / 1024)) MB."
+    short=$((need + RB_APPS_RESERVE_KB - free))
+    [ "$short" -lt 0 ] || die "Zu wenig Platz: es fehlen rund $((short / 1024 + 1)) MB ($((RB_APPS_RESERVE_KB / 1024)) MB müssen frei bleiben)"
+}
+
+# app_copy_room_first (separation setup --check): the same before Android asks for the apps, for the agents that do not run in one yet. Not after separation off: their guests
+# are in the apps already
+app_copy_room_first() {
+    local agent tool src
+    local -a new=()
+    separated || [ ! -e "$RB_SEPARATION_COPY" ] || return 0
+    src="$(guest_root)" || return 0
+    for agent in claude codex opencode; do
+        tool="TOOL_${agent^^}"
+        [ "${!tool}" != on ] || separated "$agent" || new+=("$agent")
+    done
+    [ ${#new[@]} -eq 0 ] || app_copy_room "$src" "${new[@]}"
+}
+
 # app_setup <the old guest> <1: do not ask>
 app_setup() {
-    local src="$1" yes="$2" agent system home need=0 most=0 free answer
+    local src="$1" yes="$2" agent answer
     local -a NEW
     app_way || { ! separated && [ ! -e "$RB_SEPARATION_COPY" ]; } \
         || die "Es gibt schon eine Kopie des Gastes, die Android-Root gehört: ohne Root lässt sich daran nichts ändern"
@@ -208,18 +240,8 @@ app_setup() {
         echo "Nichts zu tun."; return 0
     fi
     app_own_policy "$src"
-    system=$(($(app_kb "$src") - $(app_kb "$src/root")))
-    for agent in "${NEW[@]}"; do
-        home="$(app_home_kb "$agent" "$src")"
-        need=$((need + system + home))
-        [ "$agent" != claude ] || need=$((need + $(app_kb "$src/root/work")))
-        [ "$home" -le "$most" ] || most="$home"
-    done
-    need=$((need + most))      # a home is put together in /tmp of the old guest first
-    free="$(app_free_kb)"
-    echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes (${NEW[*]}): zusammen rund $((need / 1024)) MB, frei sind $((free / 1024)) MB."
+    app_copy_room "$src" "${NEW[@]}"
     echo "Claude übernimmt den Arbeitsordner, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
-    [ "$free" -gt $((need + RB_APPS_RESERVE_KB)) ] || die "Zu wenig Platz (es müssen $((RB_APPS_RESERVE_KB / 1024)) MB frei bleiben)"
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt umziehen? [j/N] " answer || answer=""
         case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac

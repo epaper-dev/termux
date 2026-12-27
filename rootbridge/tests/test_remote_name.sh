@@ -55,6 +55,12 @@ S="$T/g2"; pre "$S" 'CLAUDE_ARGS="--remote-control old --verbose"'
 ginstall "$S" --remote-name android
 check "Andere Argumente bleiben, Name ersetzt"        'CLAUDE_ARGS="--remote-control android --verbose"' "$(gline "$S")"
 check "Andere Schlüssel bleiben (WORKDIR)"            "WORKDIR=/srv/mine" "$(grep '^WORKDIR=' "$(gconf "$S")")"
+S="$T/g2b"; pre "$S" 'CLAUDE_ARGS="--remote-control old --verbose"'; printf 'MODS=off\nCROSS_SESSION=off\n' >> "$(gconf "$S")"
+ginstall "$S" --remote-name android --mods yes --cross-session yes
+check "mehrere Änderungen in einem Lauf: alle da"     "--remote-control android --verbose on on" \
+      "$(sed -n 's/^CLAUDE_ARGS="\(.*\)"$/\1/p; s/^MODS=//p; s/^CROSS_SESSION=//p' "$(gconf "$S")" | paste -sd' ')"
+check "mehrere Änderungen in einem Lauf: die Sicherung hat alle alten Werte" "1 --remote-control old --verbose off off" \
+      "$(baks) $(sed -n 's/^CLAUDE_ARGS="\(.*\)"$/\1/p; s/^MODS=//p; s/^CROSS_SESSION=//p' "$(gconf "$S")".bak-* | paste -sd' ')"
 
 S="$T/g3"; pre "$S" 'CLAUDE_ARGS=--continue'
 ginstall "$S" --remote-name android
