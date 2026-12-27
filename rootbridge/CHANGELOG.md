@@ -16,7 +16,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 ### Added
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
   Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
-  It works with the phone locked as well, once you choose Termux there too; `SECURITY.md` says what that means.
+  It works with the phone locked as well, after a second choice that the README explains; `SECURITY.md` says what that means. Confirmed on an Xperia (Android 9).
   Tests: `PttAssistActivityTest`, `tests/test_noroot.sh`.
 * **Separated agents without root** (`install.sh --separation`; `agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
   sessions after a pairing that you confirm. The window in Termux shows them; login links and the switches of reading aloud go over the same

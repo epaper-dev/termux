@@ -1898,7 +1898,7 @@ if [ "$VOICE_ON" = yes ]; then
     if [ "$USE_HEADSET" = yes ]; then
         say "Headset-Taste: Langdruck startet, loslassen und sprechen, der nächste Langdruck schickt ab. Das Headset vor dem Start der Sitzung einstecken."
     elif [ "$HAVE_ROOT" = no ]; then
-        say "Headset-Taste: Beim ersten Langdruck fragt Android nach der App: 'Termux push to talk' und 'Immer' wählen (braucht den E-Paper-Termux). Danach startet ein Langdruck die Aufnahme, der nächste schickt ab."
+        say "Headset-Taste: Beim ersten Langdruck fragt Android nach der App: 'Termux push to talk' und 'Immer' wählen (braucht den E-Paper-Termux). Danach startet ein Langdruck die Aufnahme, der nächste schickt ab. Soll das auch bei gesperrtem Handy gehen, bei entsperrtem in Termux ausführen und dasselbe wählen: am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE"
     fi
 fi
 if [ "$DO_EXTRAKEYS" = 1 ]; then

@@ -566,8 +566,14 @@ was held, and Android's voice search started); short and double presses and loud
 device ("rootbridge headset"). When the reader ends, the device is Android's again.
 
 **Without root** the Termux app of this repository takes the voice search that Android starts on a long press of the headset key. At the first long press
-Android asks for the app: choose "Termux push to talk" and "Always", once with the phone unlocked and once with it locked. With the
-second choice you can talk to Claude Code while the phone is locked, and so can whoever holds the headset ([SECURITY.md](SECURITY.md)); leave it out if you do not want that. From then on other
+Android asks for the app: choose "Termux push to talk" and "Always". For the locked phone and the dark
+screen Android asks a second time, but its question does not show on the lock screen. So bring it up in Termux with the phone unlocked, and choose the same (this starts a recording, a long press ends it):
+
+```bash
+am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+```
+
+With this second choice you can talk to Claude Code while the phone is locked, and so can whoever holds the headset ([SECURITY.md](SECURITY.md)); leave it out if you do not want that. From then on other
 buttons that start this voice search (the microphone of a search bar, for example) do push to talk as well; Android's settings, Apps, Termux,
 "Open by default" takes the choice back.
 
