@@ -4,7 +4,8 @@
 
 [English](README.md) · [Deutsch](README.de.md) · [Comparación con otros proyectos](docs/COMPARISON.md) · [Inicio de sesión y MCP](docs/LOGIN.md) · [Seguridad](SECURITY.md)
 
-> **Estado: v2.2.0-dev.** Las pruebas unitarias y de integración pasan (hook de guardia, hook de inicio de sesión,
+> **Estado: v3.0.0-dev.** Nuevo: cada agente puede ejecutarse con su propio número de usuario de Android, [con y sin root](#con-y-sin-root).
+> Las pruebas unitarias y de integración pasan (hook de guardia, hook de inicio de sesión,
 > daemon, instaladores). Confirmado en un dispositivo (Hisense A9): la confirmación de root también en modo bypass, un
 > inicio de sesión completo con la redirección automática a `localhost`, la apertura del navegador desde el invitado y
 > la copia de enlaces al portapapeles de Android (mediante el daemon y con la tecla `c` a través de tmux). Pendiente de
@@ -616,6 +617,10 @@ Confirmado en un dispositivo (Hisense A9, 04/11/2026): instalador, colores y tem
 se ejecutó tras la respuesta), un `/login` completo con la redirección automática a `localhost` (sin código que pegar), apertura del navegador desde
 el invitado y copia de enlaces al portapapeles de Android (`--copy-only` mediante el daemon y la tecla `c` a través de
 tmux).
+
+Confirmado en un teléfono sin root (Sony Xperia, Android 9, 27/12/2026, Claude Code y Codex): agentes separados, cada uno en su propia app,
+`rootbridge protect check`, la revisión de commits con Codex (un commit aceptado, uno defectuoso bloqueado), la lectura en voz alta y `rootbridge update apt`. El dictado
+funciona; de vez en cuando Claude Code terminó allí una grabación con «lost the microphone», y la causa aún no se conoce.
 
 Ejecutar las pruebas: `python3 -I -m unittest discover -s tests && bash tests/test_daemon.sh`.
 

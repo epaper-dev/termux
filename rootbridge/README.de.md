@@ -4,7 +4,8 @@
 
 [English](README.md) · [Español](README.es.md) · [Vergleich mit anderen Projekten](docs/COMPARISON.md) · [Login & MCP](docs/LOGIN.md) · [Sicherheit](SECURITY.md)
 
-> **Stand: v2.2.0-dev.** Unit- und Integrationstests laufen (Guard-Hook, Login-Hook, Daemon, Installer).
+> **Stand: v3.0.0-dev.** Neu: Jeder Agent kann unter einer eigenen Android-Benutzernummer laufen, [mit und ohne Root](#mit-und-ohne-root).
+> Unit- und Integrationstests laufen (Guard-Hook, Login-Hook, Daemon, Installer).
 > Auf einem Gerät bestätigt (Hisense A9): die Root-Rückfrage auch im Bypass-Modus, ein vollständiger Login mit
 > automatischem `localhost`-Redirect, Browser-Öffnen aus dem Gast und Kopieren von Links in die Android-Zwischenablage
 > (über den Daemon und mit der Taste `c` durch tmux). Noch zu prüfen: das genaue `tool_response`-Format der
@@ -618,6 +619,10 @@ Auf einem Gerät bestätigt (Hisense A9, 04.11.2026): Installer, Farben und Them
 Dateideskriptor-Limit, Widgets, Sitzungsende mit `/exit`, die Root-Rückfrage im Bypass-Modus (der Hook fragte in Claude Code, `androidsu` lief erst nach
 der Antwort), ein vollständiger `/login` mit automatischem `localhost`-Redirect (ohne Code einzufügen), Browser-Öffnen aus dem Gast und Kopieren von Links in die
 Android-Zwischenablage (`--copy-only` über den Daemon und die Taste `c` durch tmux).
+
+Auf einem Telefon ohne Root bestätigt (Sony Xperia, Android 9, 27.12.2026, Claude Code und Codex): getrennte Agenten, jeder in seiner eigenen App,
+`rootbridge protect check`, die Commit-Prüfung durch Codex (ein Commit durchgelassen, ein fehlerhafter blockiert), Vorlesen, `rootbridge update apt`. Das Diktat
+funktioniert; ab und zu beendete Claude Code dort eine Aufnahme mit „lost the microphone“, die Ursache ist noch nicht bekannt.
 
 Tests starten: `python3 -I -m unittest discover -s tests && bash tests/test_daemon.sh`.
 

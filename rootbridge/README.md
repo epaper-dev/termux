@@ -4,7 +4,8 @@
 
 [Deutsch](README.de.md) · [Español](README.es.md) · [Comparison with other projects](docs/COMPARISON.md) · [Login & MCP details](docs/LOGIN.md) · [Security](SECURITY.md)
 
-> **Status: v2.2.0-dev.** Unit and integration tests pass (notice hook, login hook, daemon, installers).
+> **Status: v3.0.0-dev.** New: each agent can run under its own Android user number, [with and without root](#with-and-without-root).
+> Unit and integration tests pass (notice hook, login hook, daemon, installers).
 > Confirmed on a device (Hisense A9): the root prompt also in bypass mode, a complete `/login` including the automatic
 > `localhost` redirect, opening the browser from the guest and copying links into the Android clipboard (through the
 > daemon and with the `c` key through tmux). Still to check: the exact `tool_response` format of MCP login tools.
@@ -608,6 +609,10 @@ out for `-p`, `--version` and `--help`.
 Confirmed on a device (Hisense A9, 2026-11-04): installer, colours and theme, apt upgrade, `claude update`, the
 file-descriptor limit, widgets, ending the session with `/exit`, the root prompt in bypass mode (the hook asked inside Claude Code and `androidsu` ran only
 after the answer), a complete `/login` with the automatic `localhost` redirect (no code to paste), opening the browser from the guest and copying links into the Android clipboard (`--copy-only` through the daemon, and the `c` key through tmux).
+
+Confirmed on a phone without root (Sony Xperia, Android 9, 2026-12-27, Claude Code and Codex): separated agents, each in its own app, `rootbridge protect check`,
+the commit review by Codex (one commit let through, a faulty one blocked), reading aloud, `rootbridge update apt`. Dictation works; now and
+then Claude Code ended a recording there with "lost the microphone", and the cause is not known yet.
 
 Run the tests: `python3 -I -m unittest discover -s tests && bash tests/test_daemon.sh`.
 
