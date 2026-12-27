@@ -67,8 +67,7 @@ check "Installer ohne Root: läuft durch"                 0 "$RC"
 check "Installer: sagt, was entfällt"                    1 "$(said 'Root: keins gefunden')"
 check "Installer: keine Frage, die Root braucht"         "0 0 0 0" "$(said 'Phantom Process Killer von Android abschalten') $(said 'Seitentaste als Push') $(said 'Kabel-Headsets') $(said 'getrennt laufen lassen')"
 check "Installer: su nie gestartet"                      0 "$(called '^su')"
-inst --no-voice --no-speak --separation
-check "--separation ohne Root: abgelehnt mit Grund"      "1 1" "$RC $(said 'separation braucht Root')"
+check "Installer: die Trennung entfällt nicht (test_install_separation.sh)" 0 "$(said 'Es entfallen .*Trennung')"
 # a config that comes from a phone with root
 printf 'SEPARATION=on\nPHANTOM_KILLER=off\nSIDEKEY=on\nHEADSET=on\n' >> "$CONF"
 inst --no-voice --no-speak

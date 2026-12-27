@@ -80,6 +80,9 @@ rb agents-install "$T/dl"
 check "agents-install: eine App, die da ist, bleibt"        "0 1 0" "$RC $(said 'claude: bereits installiert') $(called '^open')"
 rm "$INST/$PKG.claude"; touch "$INST/no"; rb agents-install "$T/dl"; rm "$INST/no"
 check "agents-install, in Android abgelehnt: Meldung"       "1 1" "$RC $(said 'nicht installiert worden')"
+rm -f "$INST/$PKG.codex"; rb agents-install --yes
+check "agents-install ohne Ordner: nur die Apps der eingeschalteten Agenten" "0 ja ja 0" "$RC $(new claude) $(new codex) $(said opencode)"
+rm "$INST/$PKG.claude"
 termux_apk Other; rb agents-install "$T/dl"
 check "Ein anderes Termux: nennt das richtige, nichts liegt offen" "1 0 1 0" \
       "$RC $(called '^open') $(said 'Nötig ist das Termux aus') $(find "$SD" "$H/.cache" -name '*.apk' | wc -l)"

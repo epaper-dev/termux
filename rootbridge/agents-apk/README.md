@@ -6,7 +6,7 @@ and an agent that runs under it cannot touch what belongs to another one.
 - **With root** the app only lends its number and its permissions. Rootbridge starts the agent under that number (`agent_run` in
   `../termux/bin/rootbridge`).
 - **Without root** nobody but the app can start a program under its number. So the app keeps a guest of its own and starts it with proot. Termux
-  asks for a session, and its window shows it. The installer does not offer this way yet.
+  asks for a session, and its window shows it.
 
 ## A session without root
 
@@ -51,7 +51,7 @@ ones, build them under another name, `PACKAGE=dev.epaper.rootbridge.agenttest LA
 
 ## The separation without root
 
-`rootbridge separation setup` pairs the apps and copies the old guest into each (`../termux/lib/rootbridge-apps.sh`): the system for all, the home as with
+`install.sh --separation` offers it. `rootbridge separation setup` pairs the apps and copies the old guest into each (`../termux/lib/rootbridge-apps.sh`): the system for all, the home as with
 root (`rootbridge-agent-home.sh`), the work folder for Claude. From then on the sessions run in the apps. `separation off` brings the homes and the work of
 Claude back, `work` copies the work folders, `on` goes into the apps again, `remove` deletes the guests in them.
 What comes back lies in Termux for a moment, so `off` and `work` ask the apps for the sizes first and stop when there is no room. `rootbridge backup` and
@@ -73,8 +73,6 @@ installed file after. Every app may read the file of another one, so Termux sees
 of its own guest, and `rootbridge protect check` tries in each app to change the protected files.
 
 The apps that `prebuilt/` names are made for a release, with its key, not at each change of a hook.
-
-Still missing: the installer does not offer it.
 
 ## Sound
 

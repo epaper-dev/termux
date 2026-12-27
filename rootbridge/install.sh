@@ -17,10 +17,11 @@
 #                   [--root | --no-root]
 #
 # --root / --no-root: whether the phone has root (PHONE_ROOT in the config). Without the option the installer looks for su itself. Without root
-# everything works but the root commands, the side key and headset key, and the separation of the agents.
-# --separation: the agents run under their own Android user numbers (root): the installer loads the three small apps from the release that
-# agents-apk/prebuilt names, installs the ones that are missing, copies the guest and protects the hooks. --no-separation brings it
-# all back (rootbridge separation off). The uninstaller does that too, and asks about the apps.
+# everything works but the root commands, the side key and headset key.
+# --separation: the agents run under their own Android user numbers: the installer loads the small apps from the release that
+# agents-apk/prebuilt names, installs the ones that are missing and copies the guest. With root one copy for all, whose hooks root protects;
+# without root each agent has its copy in its app, and Android asks before it installs an app. --no-separation brings it all back
+# (rootbridge separation off). The uninstaller does that too, and asks about the apps.
 #
 # Questions: all of them come first, before anything is installed; then the installation runs through. On a terminal each
 # one is asked once (Claude Code, Codex, the language, reading aloud, dictation, the device name for Claude Remote Control,
@@ -190,7 +191,7 @@ HOMEKEY_OFF_OPT=0   # --no-home-key given: the assistant role is taken back in a
 USE_BYPASS=yes; USE_BYPASS_SET=0   # Codex without its own sandbox
 USE_GUIDE=yes; USE_GUIDE_SET=0     # code quality guidelines in CLAUDE.md / AGENTS.md
 USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=0   # switch Android's phantom process killer off (root)
-USE_SEPARATION=no; USE_SEPARATION_SET=0; SEPARATION_OFF_OPT=0   # the agents under their own Android user numbers (root; --no-separation takes it back)
+USE_SEPARATION=no; USE_SEPARATION_SET=0; SEPARATION_OFF_OPT=0   # the agents under their own Android user numbers (--no-separation takes it back)
 USE_ROOT=""                        # on | off: --root / --no-root; empty: as stored, else looked for
 DEVICE=""; DEVICE_SET=0            # the device file in devices/ (its id) or none
 DISTRO=""; DISTRO_SET=0            # the guest: ubuntu | debian
@@ -676,10 +677,9 @@ if ( export ROOTBRIDGE_CONFIG="$CFG"; . "$REPO/termux/lib/rootbridge-lib.sh" && 
     HAVE_ROOT=yes
 else
     HAVE_ROOT=no
-    say "  Root: keins gefunden. Es entfallen Root-Befehle, Seiten- und Headset-Taste und die Trennung der Agenten; alles andere läuft."
+    say "  Root: keins gefunden. Es entfallen Root-Befehle, Seiten- und Headset-Taste; alles andere läuft."
     say "        Android beendet viele Prozesse im Hintergrund? Einmal  rootbridge phantom-killer off  (öffnet die Entwickleroptionen)"
     say "        Das Telefon ist doch gerootet:  bash install.sh --root"
-    if [ "$USE_SEPARATION" = yes ]; then die "--separation braucht Root"; fi
 fi
 # Android's phantom process killer (switched later, as root): a stored choice counts, else asked once. restore: it was off
 # and is to go on again, which has not worked yet (no terminal, root refused): tried again on the next run.
@@ -933,11 +933,12 @@ command -v python3 >/dev/null 2>&1 || die "python3 fehlt (pkg install python)"
 # the separation of the agents, the last question (it is the one that takes long; default off; a choice that was made stays: the installer then carries it on when it was cut off)
 SEP_FLAG="$(dirname "${ROOTBRIDGE_CONFIG:-$CFG}")/separation"
 if [ "$USE_SEPARATION_SET" != 1 ] && [ "$(cfg_get SEPARATION)" = on ]; then USE_SEPARATION=yes; fi
-if [ "$HAVE_ROOT" = no ]; then
-    USE_SEPARATION=no   # also one that a restored config asks for; the stored choice stays
+SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+[ "$HAVE_ROOT" = yes ] || SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder in einer eigenen kleinen App unter eigener Android-Benutzernummer? Die Hooks liegen dann in den Apps, wo kein Agent sie ändern kann. Android fragt bei jeder App, ob sie installiert werden soll; danach fragt sie, ob dieses Termux sie benutzen darf, und du erlaubst ihr den gemeinsamen Speicher und bei Claude das Mikrofon. Jeder Agent bekommt eine eigene Kopie des Gastes (je etwa ein GB), laufende Sitzungen werden beendet. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht das Termux aus https://github.com/epaper-dev/termux"
+if [ "$HAVE_ROOT" = no ] && [ -s "$SEP_FLAG" ] && [ ! -e "$SEP_FLAG-apps" ]; then
+    USE_SEPARATION=no   # it was made with root, and without it nothing here can be changed; the stored choice stays
 elif [ "$DO_GUEST" = 1 ]; then
-    ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no \
-        "Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+    ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no "$SEP_QUESTION"
 fi
 SEP_RC=0     # 1 when the separation was asked for (or its way back) and did not get done: the installer does the rest and ends with it
 # the way back is stored only when it has been made (below): a refusal (a session runs) leaves the choice as it was
@@ -1750,23 +1751,34 @@ if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
     cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
-# the separation, in one go: the apps that are missing (root, with the checksums shown), the move of
+# the separation, in one go: the apps that are missing (with root the checksums are shown, without it Android asks), the move of
 # the guest, the protection. A run that is cut off is carried on by the next one (the choice is stored). Nothing here ends the installer.
 if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
     # an agent that has no number yet (a separation made when only one app was there) gets its app and a second run of setup
     SEP_MISSING=""
-    for n in claude codex opencode; do grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_MISSING="$SEP_MISSING $n"; done
+    SEP_IN_APPS=no      # the variant without root, also when the phone got root after it
+    if [ "$HAVE_ROOT" = no ] || [ -e "$SEP_FLAG-apps" ]; then SEP_IN_APPS=yes; fi
+    for n in claude codex opencode; do
+        use="USE_${n^^}"
+        [ "$SEP_IN_APPS" = no ] || [ "${!use}" = yes ] || continue      # there only the tools of this installation get an app
+        grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_MISSING="$SEP_MISSING $n"
+    done
     if [ -z "$SEP_MISSING" ]; then
         say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
         # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
         "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { say "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; SEP_RC=1; }
-        # an app with the same signing key is updated in place; with another one its number would change: only at the user's word
-        APPS="$("$PREFIX/bin/rootbridge" agents-renew --update 2>&1)" || say "Die Apps der Agenten ließen sich nicht prüfen: $APPS"
-        NEW_APPS="$(sed -n 's/: erneuert$//p' <<< "$APPS" | paste -sd' ')"
-        [ -z "$NEW_APPS" ] || say "Apps der Agenten erneuert: $NEW_APPS"
-        grep ': nicht erneuert: ' <<< "$APPS" || true
-        OLD_APPS="$(sed -n 's/: veraltet$//p' <<< "$APPS" | paste -sd' ')"
-        [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
+        if [ "$SEP_IN_APPS" = yes ]; then
+            # Android asks for each new app: what the command says has to be seen now
+            "$PREFIX/bin/rootbridge" agents-renew --update || say "Nicht alle Apps der Agenten ließen sich erneuern (siehe oben). Noch einmal, wenn keine Sitzung läuft: rootbridge agents-renew --update"
+        else
+            # an app with the same signing key is updated in place; with another one its number would change: only at the user's word
+            APPS="$("$PREFIX/bin/rootbridge" agents-renew --update 2>&1)" || say "Die Apps der Agenten ließen sich nicht prüfen: $APPS"
+            NEW_APPS="$(sed -n 's/: erneuert$//p' <<< "$APPS" | paste -sd' ')"
+            [ -z "$NEW_APPS" ] || say "Apps der Agenten erneuert: $NEW_APPS"
+            grep ': nicht erneuert: ' <<< "$APPS" || true
+            OLD_APPS="$(sed -n 's/: veraltet$//p' <<< "$APPS" | paste -sd' ')"
+            [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
+        fi
     else
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
         say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."

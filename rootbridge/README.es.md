@@ -100,7 +100,15 @@ Un solo instalador para ambos: busca root por sí mismo y solo pregunta por lo q
 | Android termina procesos en segundo plano | un interruptor en las opciones de desarrollador | lo pone el instalador |
 | Tecla lateral, tecla del auricular | no | sí |
 | Órdenes root con tu confirmación, y su copia | no, código 127 al instante | sí |
-| Agentes con su propio número de usuario, hooks protegidos | no | sí |
+| Agentes con su propio número de usuario (`--separation`) | sí, cada uno en su propia app; confirmas cada app en Android | sí, instaladas por root |
+| Hooks que ningún agente puede cambiar | con `--separation`: están en las apps; frena errores, no la intención | con `--separation`: pertenecen a root |
+
+**Agentes separados sin root.** `bash install.sh --separation` descarga una pequeña app para cada agente instalado, y Android pregunta si se instala
+(hace falta la app Termux de este repositorio). Después cada app pregunta una vez si este Termux puede usarla; ahí también permites el
+almacenamiento compartido, la ejecución en segundo plano y, para Claude, el micrófono. Cada agente recibe una copia del invitado en su app, de 1 GB aproximadamente; el invitado
+antiguo se queda, y `--no-separation` devuelve tus conversaciones y tu trabajo. La carpeta común `/root/share` está en el almacenamiento compartido, donde otras apps pueden
+leerla. Una versión nueva de los hooks es una versión nueva de las apps: el instalador la ofrece y tú la confirmas en Android. Lo que esto no
+frena: [SECURITY.md](SECURITY.md).
 
 ## Instalación
 
@@ -422,10 +430,10 @@ root te siguen preguntando.
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |
 | `rootbridge status` | daemon, sesión, instalación en el invitado, últimas líneas de auditoría |
 | `rootbridge root-restore [ID]` | archivos guardados antes de un comando root: listarlos, o ver una copia y recuperarla |
-| `rootbridge agents-install [--yes] [CARPETA]` | las pequeñas apps (`rootbridge-agent-<nombre>.apk`, firmadas con la clave del conjunto de versiones; sin `CARPETA` descarga las de esta versión (`agents-apk/prebuilt`)) que dan a Claude Code, Codex y OpenCode un número de usuario con red y almacenamiento compartido: pregunta (con `--yes` no) e instala como root las que faltan |
+| `rootbridge agents-install [--yes] [CARPETA]` | las pequeñas apps (`rootbridge-agent-<nombre>.apk`, firmadas con la clave del conjunto de versiones; sin `CARPETA` descarga las de esta versión (`agents-apk/prebuilt`)) que dan a Claude Code, Codex y OpenCode un número de usuario con red y almacenamiento compartido: pregunta (con `--yes` no) e instala como root las que faltan. Sin root Android pregunta por cada una, y solo la reciben los agentes de esta instalación |
 | `rootbridge agents-renew NOMBRE\|--check\|--update` | pone la app actual en lugar de la instalada de un agente separado y pasa sus archivos al nuevo número de usuario que Android asigna cuando cambia la clave de firma (pregunta, root; un agente por llamada; sin sesiones abiertas; antes, una copia de seguridad). Una ejecución interrumpida continúa en la siguiente. `--check` solo dice qué apps están anticuadas. `--update` instala encima las apps más nuevas con la misma clave de firma; el número y los archivos se quedan (el instalador también lo hace) |
 | `rootbridge agents-uninstall NOMBRE\|--all` | quita las pequeñas apps de los agentes del teléfono (pregunta, root; se rechaza para un agente que aún corre separado: antes `separation off`) |
-| `rootbridge separation setup` | copia el invitado a `/data/local/rootbridge`, donde lo posee el root de Android: allí ningún agente puede cambiar un programa, un hook ni un ajuste. La carpeta de trabajo antigua `/root/work` pasa a Claude en su primer arranque, cada agente recibe un home y una carpeta de trabajo propios con su número de usuario (todos comparten `/root/share`), y se copian proot y sus bibliotecas. Pregunta antes, exige que no haya sesiones; el invitado antiguo queda como vuelta atrás (root; se repite tras instalar más apps) |
+| `rootbridge separation setup` | copia el invitado a `/data/local/rootbridge`, donde lo posee el root de Android: allí ningún agente puede cambiar un programa, un hook ni un ajuste. La carpeta de trabajo antigua `/root/work` pasa a Claude en su primer arranque, cada agente recibe un home y una carpeta de trabajo propios con su número de usuario (todos comparten `/root/share`), y se copian proot y sus bibliotecas. Pregunta antes, exige que no haya sesiones; el invitado antiguo queda como vuelta atrás (se repite tras instalar más apps). Sin root cada agente recibe su propia copia, en su app |
 | `rootbridge agent-run <agente> <comando>` | interno: lo que ejecuta una ventana de tmux tras `rootbridge separation setup`. Root prepara el home y la carpeta de intercambio del agente, y `su` arranca el invitado con el número de usuario del agente (véase `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` con traspaso al navegador |
 | `rootbridge codex-login` | `codex login` con traspaso al navegador (`--device-auth` sin navegador) |
@@ -629,4 +637,5 @@ root, el arranque y los inicios de sesión* por encima de ella:
 
 ## Licencia
 
-[MIT](LICENSE).
+[MIT](LICENSE). Las apps de los agentes contienen además proot (GPL, versión 2 o posterior), libtalloc (LGPL, versión 3 o posterior) y libandroid-shmem (BSD) de
+los paquetes de Termux; las versiones y las fuentes están en [agents-apk/prebuilt/CONTENTS.md](agents-apk/prebuilt/CONTENTS.md).

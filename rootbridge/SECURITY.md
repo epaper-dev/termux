@@ -48,8 +48,10 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 * **The separation does not separate all logins.** Every separated agent has a copy of your GitHub login and can use it, and Claude has your
   SSH keys (Codex and OpenCode get none): it can log in wherever a key without a password opens a server. A home that was filled before
   this rule still has its copy of the keys.
-* **Without root the hooks are not protected.** The separation of the agents and `rootbridge protect` need root. On a phone without it an
-  agent can change its own hooks and settings in the guest, and the pre-commit review with them. The isolation from Termux works the same.
+* **Without root the hooks hold mistakes, not intent.** Without the separation an agent can change its own hooks and settings in the guest, and the pre-commit
+  review with them. With it (`install.sh --separation`) they lie in the app of the agent, where it cannot change them. But the rest of the guest is its own, and so is the
+  user number of the app: it can replace the Python that runs the hooks, or start proot by itself without them. Only with root somebody else owns the guest.
+  The shared folder of the agents (`/root/share`) lies on the shared storage there, open to every app that may read it. The isolation from Termux works the same.
 * **The dialog protects `androidsu`, the isolation protects the rest.** Without the isolation (`GUEST_ISOLATE=off`, or a
   session you opened by hand with plain `proot-distro login`) the guest runs as the Termux user and sees the Termux home and
   `usr`: an agent could overwrite the daemon, call the `su` wrapper of Termux directly, or plant files Termux runs later,

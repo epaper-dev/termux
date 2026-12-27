@@ -1280,7 +1280,7 @@ load_agent_app() {
 # (the installer asked before, naming this); the checksums are shown and checked all the same.
 # Without root Android asks in its own window for each app, and you allow the permissions in the app (rootbridge-apps.sh).
 cmd_agents_install() {
-    local yes=0 dir apk name pkg out answer script
+    local yes=0 dir apk name tool pkg out answer script
     local -a apks=() su_args
     local -A sums=()
     [ "${1:-}" != --yes ] || { yes=1; shift; }
@@ -1305,6 +1305,9 @@ case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
         apps_lib
         dir="$RB_LIB_DIR/agents-apk"
         for name in claude codex opencode; do
+            # without root Android asks for each app, and separation setup only takes the ones of the installed tools
+            tool="TOOL_${name^^}"
+            rb_have_root || [ "${!tool}" = on ] || continue
             # an app that is installed stays and only gets the battery exception: its file is not needed
             [ -n "$(app_file "$RB_AGENT_PACKAGE.$name")" ] || load_agent_app "$name"
             apks+=("$dir/rootbridge-agent-$name.apk")
