@@ -125,7 +125,7 @@ there() { local f r=""; for f; do [ -e "$f" ] && r+="ja " || r+="nein "; done; e
 
 # --- setup
 head -c 30000000 /dev/zero > "$OLD/root/other"; head -c 5500000 /dev/zero > "$OLD/root/work/big"
-FREE=3020000 rb n separation setup      # what no agent gets does not count, the work counts once
+FREE=1520000 rb n separation setup      # what no agent gets does not count, the work counts once
 check "Der Platz reicht: es wird gefragt"                  "0 1" "$RC $(said 'zusammen rund 5 MB')"
 rm "$OLD/root/other" "$OLD/root/work/big"
 mkdir "$OLD/etc/codex"; echo 'allowed_sandbox_modes = ["read-only"]' > "$OLD/etc/codex/requirements.toml"
