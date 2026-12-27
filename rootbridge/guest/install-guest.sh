@@ -262,7 +262,8 @@ BYPASS_CHOICE="$(tool_on CODEX_BYPASS "$BYPASS_ON")"   # the choice that is stor
 BYPASS_ON="$BYPASS_CHOICE"
 if [ "$CODEX_ON" = no ]; then BYPASS_ON=no; fi
 
-backup() { [ -e "$1" ] && cp -p "$1" "$1.bak-$STAMP" && say "  Sicherung: $1.bak-$STAMP" || true; }
+# a second change in the same run: the first backup holds the state before the run
+backup() { [ -e "$1" ] && [ ! -e "$1.bak-$STAMP" ] && cp -p "$1" "$1.bak-$STAMP" && say "  Sicherung: $1.bak-$STAMP" || true; }
 
 # put <src> <dest> [mode] - copy with guest shebang, back up differing files
 put() {

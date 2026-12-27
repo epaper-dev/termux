@@ -108,7 +108,8 @@ if [ ! -d "$top/guest" ]; then
     free=$(df -k "$top" | { read -r _; read -r _ _ _ avail _; printf '%s' "$avail"; })
     case $free in ''|*[!0-9]*) die "Der freie Platz auf $top ließ sich nicht lesen" ;; esac
     echo "Gast: $((need / 1024)) MB, frei: $((free / 1024)) MB"
-    [ "$free" -gt $((need + reserve_kb)) ] || die "Zu wenig Platz (es müssen $((reserve_kb / 1024)) MB frei bleiben)"
+    [ "$free" -gt $((need + reserve_kb)) ] \
+        || die "Zu wenig Platz: es fehlen rund $(((need + reserve_kb - free) / 1024 + 1)) MB ($((reserve_kb / 1024)) MB müssen frei bleiben)"
     mkdir "$g" || die "$g ließ sich nicht anlegen"
     # whatever goes wrong from here on, a half built copy does not stay (the disk may be nearly full already)
     trap 'rm -rf "$g" "$top/work" "$top/.l2s-fix.sh" "$top/.work-unshare.sh" "$top/.l2s-ok" "$top"/.paths.*' EXIT

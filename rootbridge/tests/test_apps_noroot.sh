@@ -83,6 +83,19 @@ check "agents-install, in Android abgelehnt: Meldung"       "1 1" "$RC $(said 'n
 rm -f "$INST/$PKG.codex"; rb agents-install --yes
 check "agents-install ohne Ordner: nur die Apps der eingeschalteten Agenten" "0 ja ja 0" "$RC $(new claude) $(new codex) $(said opencode)"
 rm "$INST/$PKG.claude"
+# separation setup --check: the room for the copies, before Android asks for an app; not for an agent that runs in its app, nor after
+# separation off. The apps alone need no room
+printf '#!/bin/bash\necho Filesystem; echo "x 9 9 1000000 9%% /"\n' > "$T/stubs/df"; chmod +x "$T/stubs/df"
+rb separation setup --check
+check "setup --check, zu wenig Platz: wie viel fehlt, keine App gefragt" "1 1 0" "$RC $(said 'Zu wenig Platz: es fehlen rund [0-9]* MB') $(grep -c . "$LOG")"
+printf 'claude\ncodex\n' > "$CFG/separation"; : > "$CFG/separation-apps"; rb separation setup --check; rm "$CFG/separation" "$CFG/separation-apps"
+check "setup --check: ohne neue Kopie egal" "0 0" "$RC $(said Platz)"
+: > "$CFG/separation-copy"; rb separation setup --check; rm "$CFG/separation-copy"
+check "setup --check: nach separation off liegen die Kopien schon in den Apps" "0 0" "$RC $(said Platz)"
+rb agents-install --yes; rm "$INST/$PKG.claude" "$T/stubs/df"
+check "agents-install, zu wenig Platz für Kopien: die Apps allein gehen" "0 1" "$RC $(called '^open')"
+rb separation setup --check
+check "setup --check, genug Platz: Status 0, sonst nichts getan" "0 0 0" "$RC $(said 'Zu wenig') $(grep -c . "$LOG")"
 termux_apk Other; rb agents-install "$T/dl"
 check "Ein anderes Termux: nennt das richtige, nichts liegt offen" "1 0 1 0" \
       "$RC $(called '^open') $(said 'Nötig ist das Termux aus') $(find "$SD" "$H/.cache" -name '*.apk' | wc -l)"
