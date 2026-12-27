@@ -2,7 +2,7 @@
 # rootbridge-apps.sh - the separation without root: each agent has its guest in its own app (agents-apk/README.md), which starts the sessions.
 # Read by rootbridge separation; app_ask, app_way and app_idle are in rootbridge itself. RB_SEPARATION_DIR is a folder of Termux here, with
 # the exchange folders and, for the time of the way back, a copy of the homes and the work.
-RB_APPS_RESERVE_KB=3000000      # that much stays free, as with root
+RB_APPS_RESERVE_KB=1500000      # that much stays free; a part of the copies is only there for a while and is free again after it
 RB_APPS_BACK_RESERVE_KB=500000  # and that much on the way back, which must not fail for a copy that is gone right after
 # what of /root in the app does not come to Termux, for tar and du: folders of their own, and the caches and programs that
 # rootbridge-separation-end.sh (merge) would leave out anyway
