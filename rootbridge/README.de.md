@@ -471,7 +471,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `rootbridge separation setup` | kopiert den Gast nach `/data/local/rootbridge`, wo ihn Android-Root besitzt: dort kann kein Agent ein Programm, einen Hook oder eine Einstellung ändern. Der alte Arbeitsordner `/root/work` geht beim ersten Start an Claude, jeder Agent bekommt ein Home und einen eigenen Arbeitsordner unter seiner eigenen Benutzernummer (alle teilen `/root/share`), proot und seine Bibliotheken werden mitkopiert. Fragt vorher, braucht beendete Sitzungen, der alte Gast bleibt als Rückweg (nach weiteren App-Installationen nochmal ausführen). Ohne Root bekommt jeder Agent seine eigene Kopie, in seiner App |
 | `rootbridge agent-run <Agent> <Befehl>` | intern: was ein tmux-Fenster nach `rootbridge separation setup` ausführt. Root macht das Home und den Austausch-Ordner des Agenten bereit, dann startet `su` den Gast unter der Benutzernummer des Agenten (siehe `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
-| `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser) |
+| `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser). Getrennte Agenten: eine Anmeldung für Codex und eine für die Prüfung von Claudes Commits; vor dem Wiederholen einer gespeicherten fragt es nach |
 | `rootbridge stop` | Session und Daemon stoppen, dann warten, bis die Sitzungen zu sind |
 | `rootbridge guard-off` / `guard-on` | Notschalter für die Hooks |
 | `opencode` / `rootbridge attach opencode` | an die OpenCode-Sitzung `ubuntu-opencode` anhängen (Widget **OpenCode**; mit `--opencode`) |
