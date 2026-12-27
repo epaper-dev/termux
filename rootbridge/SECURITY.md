@@ -132,6 +132,11 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   reader of its own (`headset-ptt --grab`) on the buttons of the headset jack: it takes that device for itself (`EVIOCGRAB`) and
   creates a virtual input device (`/dev/uinput`) that can send only the keys of the headset (volume, media, voice command), the
   ones headset-ptt hands it; both end with the reader. `--no-headset` or `uninstall.sh` removes it.
+* **The headset key works while the phone is locked**, with and without root, on purpose: it is there to talk to Claude Code without
+  taking the phone out. So whoever holds the headset (or plugs one in) can dictate a task to a running session without unlocking the phone. A root command still
+  waits for your yes in the Android dialog. If you do not want that: with root `--no-headset`; without root do not choose Termux when Android
+  asks on the locked phone, or take the choice back in Android's settings (Apps, Termux, "Open by default"). A phone that has no other app
+  for the voice search takes Termux without asking.
 * **Bypass mode is bypass mode.** Everything not covered above runs unattended by design. Use it with projects
   and MCP servers you trust.
 

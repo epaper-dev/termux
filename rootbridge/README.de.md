@@ -94,7 +94,8 @@ einen Root-Manager, der `su` versteckt), gespeichert als `PHONE_ROOT=auto|on|off
 | Diktat, Push-to-Talk (Widget, Tastenleiste), Vorlesen | ja, Android fragt nach dem Mikrofon | ja |
 | Langer Druck auf Home | du wählst Termux in den Einstellungen als Assistenten | setzt der Installer |
 | Android beendet Hintergrundprozesse | ein Schalter in den Entwickleroptionen | setzt der Installer |
-| Seitentaste, Headset-Taste | nein | ja |
+| Headset-Taste (Langdruck) | du wählst Termux für Androids Sprachsuche | als root gelesen, richtet der Installer ein |
+| Seitentaste | nein | ja |
 | Root-Befehle mit deiner Bestätigung und ihre Sicherung | nein, sofort Code 127 | ja |
 | Agenten unter eigenen Benutzernummern (`--separation`) | ja, jeder in seiner eigenen App; du bestätigst jede App in Android | ja, installiert von Root |
 | Hooks, die kein Agent ändern kann | mit `--separation`: sie liegen in den Apps; schützt vor Versehen, nicht vor Absicht | mit `--separation`: sie gehören Root |
@@ -592,6 +593,12 @@ Ein eigener Leser, `headset-ptt` (`--headset`), liest die Tasten der Headset-Buc
 Er nimmt das Gerät für sich, damit Android keinen Langdruck mehr sieht (vorher wechselte die Musik beim Halten zwischen Pause und
 Abspielen, und Androids Sprachsuche startete); Kurz- und Doppeldruck sowie lauter/leiser kommen über ein virtuelles Gerät
 („rootbridge headset“) bei Android an. Endet der Leser, gehört das Gerät wieder Android.
+
+**Ohne Root** übernimmt die Termux-App dieses Repositorys die Sprachsuche, die Android bei einem Langdruck auf die Headset-Taste startet. Beim ersten Langdruck
+fragt Android nach der App: „Termux push to talk“ und „Immer“ wählen, einmal bei entsperrtem und einmal bei gesperrtem Handy. Mit der
+zweiten Wahl kannst du mit Claude Code sprechen, während das Handy gesperrt ist, und jeder andere mit dem Headset auch ([SECURITY.md](SECURITY.md)); willst du das nicht, lass sie weg. Danach lösen auch
+andere Knöpfe, die diese Sprachsuche starten (etwa das Mikrofon einer Suchleiste), Push to Talk aus; zurück geht es in den
+Android-Einstellungen unter Apps, Termux, „Standardmäßig öffnen“.
 
 ## Logins und MCP-Links
 

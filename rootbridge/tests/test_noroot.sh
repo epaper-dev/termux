@@ -84,6 +84,9 @@ inst --no-voice --no-speak
 check "Spracheingabe aus: führt zum Zurücknehmen der Home-Taste" "0 1 1" "$RC $(said 'Assistenten-Rolle off') $(called '^am start -a android.settings.VOICE_INPUT_SETTINGS')"
 inst --no-voice --no-speak
 check "Spracheingabe aus, noch einmal: kein Hinweis mehr" "0 0" "$RC $(said 'Assistenten-Rolle')"
+inst --voice --no-speak
+check "Spracheingabe an: sagt, wie die Headset-Taste ohne Root geht" "0 1 0" "$RC $(said "^Headset-Taste: .*'Termux push to talk' und 'Immer'") $(called '^su')"
+rm -f "$T/granted"   # the installer has asked for the microphone; "voice grant" below asks anew
 
 # --- the commands
 printf 'SIDEKEY=on\n' > "$CONF"

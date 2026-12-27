@@ -250,6 +250,13 @@
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- The voice search that Android starts on a long press of the key of a wired headset: WEB_SEARCH on an unlocked
+                 phone, VOICE_SEARCH_HANDS_FREE on a locked one. Android asks once which app takes it. -->
+            <intent-filter>
+                <action android:name="android.speech.action.WEB_SEARCH" />
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- Also an app of its own in the launcher list: its icon toggles push to talk (a home-screen button), and
                  settings that let a key open an app list it as "Termux push to talk". -->
             <intent-filter>

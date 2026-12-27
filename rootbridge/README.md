@@ -96,7 +96,8 @@ root manager that hides `su`), stored as `PHONE_ROOT=auto|on|off`. `rootbridge s
 | Dictation, push to talk (widget, key bar), reading aloud | yes, Android asks for the microphone | yes |
 | Long press on Home | you choose Termux as the assistant in the settings | set by the installer |
 | Android ending background processes | a switch in the developer options | set by the installer |
-| Side key, headset key | no | yes |
+| Headset key (long press) | you choose Termux for Android's voice search | read as root, set by the installer |
+| Side key | no | yes |
 | Root commands with your confirmation, and their backup | no, answered with code 127 at once | yes |
 | Agents under their own user numbers (`--separation`) | yes, each in its own app; you confirm every app in Android | yes, installed by root |
 | Hooks an agent cannot change | with `--separation`: they lie in the apps; holds mistakes, not intent | with `--separation`: root owns them |
@@ -563,6 +564,12 @@ microphone while it is held; a short press still plays and pauses the music): a 
 It takes the device for itself, so Android no longer sees a long press (before, the music paused and played by turns while the key
 was held, and Android's voice search started); short and double presses and louder/quieter reach Android through a virtual
 device ("rootbridge headset"). When the reader ends, the device is Android's again.
+
+**Without root** the Termux app of this repository takes the voice search that Android starts on a long press of the headset key. At the first long press
+Android asks for the app: choose "Termux push to talk" and "Always", once with the phone unlocked and once with it locked. With the
+second choice you can talk to Claude Code while the phone is locked, and so can whoever holds the headset ([SECURITY.md](SECURITY.md)); leave it out if you do not want that. From then on other
+buttons that start this voice search (the microphone of a search bar, for example) do push to talk as well; Android's settings, Apps, Termux,
+"Open by default" takes the choice back.
 
 ## Logins and MCP links
 
