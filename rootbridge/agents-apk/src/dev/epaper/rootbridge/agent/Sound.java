@@ -9,6 +9,7 @@ import android.media.MediaRecorder;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Process;
+import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -18,6 +19,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -29,6 +32,9 @@ import java.util.Set;
 final class Sound implements Closeable {
     private static final int GAIN = 2;    // the source for speech recognition is quiet (termux/pulse/default.pa does the same)
     private static final int MAX_LINE = 32;
+    private static final int RETRY_MS = 2000, RETRY_EVERY_MS = 200;
+
+    private static volatile String trouble;
 
     private final LocalServerSocket server;
     private final String proof;
@@ -124,17 +130,37 @@ final class Sound implements Closeable {
         if (speaker.write(sound, 0, length) != length) throw new IOException("Android nimmt keinen Ton an");
     }
 
+    /**
+     * Records until the agent hangs up. Android may refuse the microphone for a moment: up to version 9 while any other recording runs, also
+     * the one before of this app. So this tries again until there was no sound for RETRY_MS.
+     */
     private static void record(OutputStream out, int rate) throws IOException {
         short[] heard = new short[rate / 10];
         byte[] sound = new byte[heard.length * 2];
         int size = Math.max(sound.length * 4, AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
-        AudioRecord source = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, size);
+        AudioRecord source = null;
+        String failure = null;
+        long lastSound = SystemClock.elapsedRealtime();
         try {
-            source.startRecording();
             while (true) {
-                int count = source.read(heard, 0, heard.length);
-                if (count <= 0) throw new IOException("Das Mikrofon liefert nichts (" + count + ")");
+                if (source == null) source = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT, size);
+                int count;
+                try {
+                    count = read(source, heard);
+                } catch (IOException e) {
+                    source.release();
+                    source = null;
+                    failure = LocalTime.now().truncatedTo(ChronoUnit.SECONDS) + " " + e.getMessage();
+                    trouble = failure;
+                    if (SystemClock.elapsedRealtime() - lastSound > RETRY_MS) throw e;
+                    SystemClock.sleep(RETRY_EVERY_MS);
+                    continue;
+                }
+                long now = SystemClock.elapsedRealtime();
+                if (failure != null) trouble = failure + ", nach " + (now - lastSound) + " ms ging es weiter";
+                failure = null;
+                lastSound = now;
                 for (int i = 0; i < count; i++) {
                     int value = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, heard[i] * GAIN));
                     sound[2 * i] = (byte) value;
@@ -143,8 +169,23 @@ final class Sound implements Closeable {
                 out.write(sound, 0, count * 2);
             }
         } finally {
-            source.release();
+            if (source != null) source.release();
         }
+    }
+
+    /** The next values of the microphone, whose recording starts with the first call. */
+    private static int read(AudioRecord source, short[] heard) throws IOException {
+        if (source.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Android gibt das Mikrofon nicht frei");
+        if (source.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) source.startRecording();
+        if (source.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Android startet die Aufnahme nicht, vielleicht läuft noch eine andere");
+        int count = source.read(heard, 0, heard.length);
+        if (count <= 0) throw new IOException("Das Mikrofon liefert nichts (" + count + ")");
+        return count;
+    }
+
+    /** When and why the microphone failed the last time since the app started, or null. */
+    static String trouble() {
+        return trouble;
     }
 
     /** Returns when nothing plays or records any more. Closing the server alone would leave the thread in accept(), and the name taken. */

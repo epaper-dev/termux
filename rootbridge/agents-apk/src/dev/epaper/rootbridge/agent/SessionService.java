@@ -150,7 +150,7 @@ public final class SessionService extends Service {
             return new JSONObject().put("version", app.versionCode).put("uid", getApplicationInfo().uid)
                     .put("guest", new Guest(this).complete()).put("sessions", Math.max(0, sessions))
                     .put("storage", allowed(Manifest.permission.WRITE_EXTERNAL_STORAGE))
-                    .put("microphone", allowed(Manifest.permission.RECORD_AUDIO))
+                    .put("microphone", allowed(Manifest.permission.RECORD_AUDIO)).put("microphoneTrouble", Sound.trouble())
                     .put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
         }
     }

@@ -207,6 +207,14 @@ mkdir -p "$T/home/.cache"; : > "$T/home/.cache/rootbridge-app-microphone"; echo 
 rb bash "$T/bin/rootbridge" voice start
 check "Claude nimmt über seine App auf: voice start gibt das Mikrofon frei" "1 0 1" \
     "$(calls '^pactl unload-module module-sles-source$') $(calls '^pactl load-module') $(count "$T/out.txt" 'Mikrofon: *über die App von Claude')"
+check "die App antwortet nicht: kein Ausfall genannt"     0 "$(count "$T/out.txt" 'letzter Ausfall')"
+cat > "$T/lib/termux-rootbridge/rootbridge-app-run.py" <<'EOF'
+import sys
+print('{"version":5,"microphone":true,"microphoneTrouble":"21:04:05 Android startet die Aufnahme nicht","battery":true}' if sys.argv[1] == "info" else "")
+EOF
+rb bash "$T/bin/rootbridge" voice status
+check "voice status nennt den letzten Ausfall des Mikrofons" 1 "$(count "$T/out.txt" '^  letzter Ausfall: 21:04:05 Android startet die Aufnahme nicht$')"
+rm "$T/lib/termux-rootbridge/rootbridge-app-run.py"
 rm "${RBC%/*}/separation"
 rb bash "$T/bin/rootbridge" voice start
 check "ohne Trennung nimmt wieder PulseAudio auf"         "1 1" "$(calls '^pactl load-module module-sles-source$') $(count "$T/out.txt" 'Mikrofon: *ok')"
