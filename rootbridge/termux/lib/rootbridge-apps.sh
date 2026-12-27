@@ -170,11 +170,12 @@ app_restart_daemon() { ! daemon_pid >/dev/null || { daemon_stop; daemon_start; }
 
 # app_copy <agent>: the parts of the old guest go into the app. What an earlier run left there goes first: no session ever ran in it.
 app_copy() {
-    local agent="$1" script part
+    local agent="$1" script part uid
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-app-export.sh")" || return 1
     app_ask "$agent" remove || return 1
+    uid="$(app_ask "$agent" info | sed -n 's/.*"uid":\([0-9]*\).*/\1/p')"
     for part in home work guest; do
-        app_ask "$agent" unpack "$part" -- proot-distro login "$DISTRO" --isolated -- sh -c "$script" sh "$part" "$agent" || return 1
+        app_ask "$agent" unpack "$part" -- proot-distro login "$DISTRO" --isolated -- sh -c "$script" sh "$part" "$agent" "${uid:-0}" || return 1
     done
 }
 
@@ -241,7 +242,8 @@ app_setup() {
     fi
     app_own_policy "$src"
     app_copy_room "$src" "${NEW[@]}"
-    echo "Claude übernimmt den Arbeitsordner, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
+    case " ${NEW[*]} " in *" claude "*) echo "Claude übernimmt den Arbeitsordner." ;; esac
+    echo "Jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt umziehen? [j/N] " answer || answer=""
         case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac

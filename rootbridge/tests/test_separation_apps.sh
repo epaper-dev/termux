@@ -25,7 +25,7 @@ echo one > "$OLD/root/work/proj/a"; ln "$OLD/root/work/proj/a" "$OLD/root/work/p
 
 # the app: info, pair, unpack, remove, and run with /root and /root/work in its folders
 cat > "$LIB/rootbridge-app-run.py" <<'PY'
-import json, os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys, tarfile
 action, package, secret, *rest = sys.argv[1:]
 agent = package.rsplit(".", 1)[1]
 app = os.path.join(os.environ["APPS"], agent)
@@ -48,7 +48,7 @@ if action == "pair":
 elif not (os.path.exists(secret) and os.path.exists(app + ".secret")):
     sys.exit("not paired")
 elif action == "info":
-    print(json.dumps({"guest": all(os.path.isdir(part(n)) for n in ("guest", "home", "work")), "sessions": int(os.path.exists(app + ".busy"))},
+    print(json.dumps({"guest": all(os.path.isdir(part(n)) for n in ("guest", "home", "work")), "sessions": int(os.path.exists(app + ".busy")), "uid": 10274},
                      separators=(",", ":")))
 elif action == "remove":
     shutil.rmtree(app, ignore_errors=True)
@@ -57,8 +57,15 @@ elif action == "unpack":
         sys.exit("no space")
     os.makedirs(part(rest[0]))
     maker = subprocess.Popen(rest[2:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-    status = subprocess.run(["tar", "-xf", "-", "-C", part(rest[0])], stdin=maker.stdout).returncode
-    sys.exit(maker.wait() or status)
+    # the owners in the tar: the one of Android 10 sets them, and the app may only name itself
+    data = tarfile.open(fileobj=maker.stdout, mode="r|")
+    owners = set()
+    for member in data:
+        owners.add("%d:%d:%s%s" % (member.uid, member.gid, member.uname, member.gname))
+        data.extract(member, part(rest[0]), filter="fully_trusted")
+    with open(app + ".owners", "a") as fh:
+        fh.write("%s %s\n" % (rest[0], " ".join(sorted(owners))))
+    sys.exit(maker.wait())
 elif action == "run":
     split = rest.index("--")
     names = {"/root": part("home"), "/root/work": part("work")}
@@ -134,6 +141,7 @@ rb j separation setup
 check "Ein Daemon, der lief, kennt danach die neuen Austauschordner" "$H/.rootbridge-agents" "$(tail -n 1 "$T/daemon.log")"
 check "Ja: Claude und Codex, OpenCode ist nicht installiert" "0 claude,codex" "$RC $(paste -sd, "$CFG/separation")"
 check "su wird nie gestartet"                              0 "$(called '^su')"
+check "Alles gehört der Nummer der App" "home 10274:10274:,work 10274:10274:,guest 10274:10274:" "$(paste -sd, "$APPS/claude.owners")"
 check "Der Gast ohne /root, /tmp und die Links von proot"  "ja ja nein nein nein" \
       "$(there "$APPS/codex/guest/usr/bin/tool" "$APPS/codex/guest/tmp" "$APPS/codex/guest/tmp/left" "$APPS/codex/guest/root/.claude" "$APPS/codex/guest/.l2s")"
 check "Was Termux nicht lesen darf, bleibt weg, /dev kommt leer neu" "nein 755 755 755" \
