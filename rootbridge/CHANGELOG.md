@@ -33,8 +33,6 @@ a push-to-talk stop; Termux without clang.
   and files stay). The installer does it at each run with separated agents; an app with another key is only named, as before.
 * **The apps of the agents carry the key of the release set**, no longer a throwaway key: a later version can be installed over them, and
   `agents-install` refuses an app with another certificate.
-* **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
-  Termux hands the APK to the package installer itself, so `allow-external-apps` can stay off. A message names the result.
 * **A probe app for the separation without root** (`probe-apk/`): it starts a small guest of its own under its own user number and reports
   what an ordinary phone allows: storage, microphone, sound, a window in Termux, running on while the screen is dark, and whether the agent can
   change a hook that lies in the APK. Only a test; nothing of Rootbridge uses it.
@@ -254,6 +252,13 @@ a push-to-talk stop; Termux without clang.
   `tests/test_apt_upgrade.sh`.
 
 ### Added
+* **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
+  Termux hands the APK to the package installer itself, so `allow-external-apps` can stay off. A message names the result.
+* **Messages from your other sessions, if you want them** (`--cross-session`, off by default, asked once with Claude
+  Code, stored as `CROSS_SESSION`): the guest's `~/.claude/settings.json` gets `crossSessionInbound: "accept"` and
+  `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the
+  approval that Claude Code asks for while a session bypasses permissions. `--no-cross-session` takes both out again
+  while they still are exactly these, and so does `uninstall.sh`. Test: `tests/test_cross_session.sh`
 * **Reading aloud works in the sessions of the separation** (fifth piece of the user separation). The agents get no PulseAudio
   cookie (with it they could record, and control the streams of others). Claude and Codex play through `rootbridge-speak-play`
   (`RB_SPEAK_PLAY`, installed with the speech output by `install-guest.sh`), which sends the raw sound to inputs of PulseAudio
@@ -361,11 +366,6 @@ a push-to-talk stop; Termux without clang.
   `/data/adb/rootbridge/backups` for 30 days; `rootbridge root-restore` lists them and brings one back. SECURITY.md now says
   that the guest can reach the memory of Termux processes (proot hides files, not processes). Tests:
   `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
-* **Messages from your other sessions, if you want them** (`--cross-session`, off by default, asked once with Claude
-  Code, stored as `CROSS_SESSION`): the guest's `~/.claude/settings.json` gets `crossSessionInbound: "accept"` and
-  `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the
-  approval that Claude Code asks for while a session bypasses permissions. `--no-cross-session` takes both out again
-  while they still are exactly these, and so does `uninstall.sh`. Test: `tests/test_cross_session.sh`
 * **A headset that is plugged in is found within seconds** (before: up to a minute, one root call per try). The root
   lookup of `keyreader.py` now waits for the device itself and ends with its reader. Test: `tests/test_sidekey.py`
 * **OpenCode 2.** `setup-guest.sh` installs OpenCode 2 (`opencode.ai/v2/install`) and replaces an OpenCode 1 with it;
