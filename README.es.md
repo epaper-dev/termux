@@ -79,7 +79,14 @@ No hace falta configurar los colores ni la fuente: el terminal sigue el modo cla
 
 ### 2. Claude Code en el móvil (opcional)
 
-En un shell de Termux:
+En un shell de Termux, actualiza primero todos los paquetes; si pregunta por un archivo de configuración, pulsa Enter. Si no, es posible
+que el nuevo `git` no arranque y muestre `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Después descarga el repositorio e inicia el instalador:
 
 ```bash
 pkg install -y git

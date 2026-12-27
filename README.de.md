@@ -87,7 +87,14 @@ Farben und Schrift brauchen keine Einrichtung: Das Terminal folgt dem Hell/Dunke
 
 ### 2. Claude Code auf dem Telefon (optional)
 
-In einer Termux-Shell:
+Aktualisiere in einer Termux-Shell zuerst alle Pakete; bei einer Frage nach einer Konfigurationsdatei drückst du Enter. Sonst startet das
+neue `git` unter Umständen nicht und meldet `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Lade danach das Repository und starte den Installer:
 
 ```bash
 pkg install -y git

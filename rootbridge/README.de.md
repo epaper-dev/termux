@@ -107,7 +107,14 @@ aufhält: [SECURITY.md](SECURITY.md).
 
 ## Installation
 
-In einer **Termux**-Shell (nicht in proot):
+Aktualisiere in einer **Termux**-Shell (nicht in proot) zuerst alle Pakete; bei einer Frage nach einer Konfigurationsdatei drückst du Enter. Sonst startet das
+neue `git` unter Umständen nicht und meldet `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Lade danach das Repository und starte den Installer:
 
 ```bash
 pkg install -y git

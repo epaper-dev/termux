@@ -84,7 +84,14 @@ The colours and the font need no setup: the terminal follows the light/dark mode
 
 ### 2. Claude Code on the phone (optional)
 
-In a Termux shell:
+In a Termux shell, first update all Termux packages; if it asks about a configuration file, press Enter. Without this, the new `git` can
+fail to start with `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Then load the repository and start the installer:
 
 ```bash
 pkg install -y git
