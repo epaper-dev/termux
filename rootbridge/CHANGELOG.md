@@ -14,6 +14,9 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **A new conversation with one tap** (widget `Claude neu`, `rootbridge new`; with and without root): after a question it ends the running conversation and
+  starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
+  start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
 * **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
   `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-5` (with proot 5.1.107.106). Test: `tests/test_voice.sh`.
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
@@ -638,7 +641,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   Test: `tests/test_codex_precommit.py`.
 * **No second Claude window; Codex goes on with its conversation.** The widget `Claude Neu` and `rootbridge attach claude -n/--new` are gone:
   the new conversation was a window of the session that the Termux window of the open Claude showed, and it needs
-  the performance for the voice (reading aloud and dictation work in one window only). A new conversation starts with `/clear`. An
+  the performance for the voice (reading aloud and dictation work in one window only). A new conversation starts with `/clear` (or `rootbridge new`, above). An
   installation that has the widget `Claude Neu` of rootbridge loses it (a copy goes to `~/.rootbridge/backups`). `rootbridge-codex` starts
   `codex resume --last` when Codex has a saved conversation (`CODEX_HOME/sessions`), as Claude Code starts with `--continue`.
   Tests: `tests/test_codex.sh`, `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.

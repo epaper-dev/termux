@@ -50,7 +50,7 @@
 #   leaves the model alone.
 #
 # --no-claude / --no-codex: leave one of the two tools out (Codex only, or Claude Code only; at least one stays).
-#   Both are part of the installation by default: Claude Code (widget "Claude") and Codex (widget "Codex"), and each
+#   Both are part of the installation by default: Claude Code (widgets "Claude" and "Claude neu") and Codex (widget "Codex"), and each
 #   one starts with the update of the other (rootbridge-update), because the two review each other: the Codex plugin
 #   of Claude Code and a pre-commit review hook (Codex checks every `git commit` Claude Code makes; the strict loop,
 #   fail-closed, emergency switch `rootbridge codex-off`). Without Claude Code there is no plugin and no hook.
@@ -143,7 +143,7 @@
 #      (aliases `ubuntu` for the guest shell, `claude` / `codex` for the tool sessions; reloads the Termux settings
 #      in every new shell; ordinary Termux windows stay plain shells, Claude Code starts
 #      via the widgets, `claude`, `codex` or `rootbridge attach`), the Termux:Widget shortcuts
-#      "Claude" and "Ubuntu" with the widget icon (an icon you chose stays; icons of the
+#      "Claude", "Claude neu" (a new conversation) and "Ubuntu" with the widget icon (an icon you chose stays; icons of the
 #      earlier names "Claude Code" / "Ubuntu Shell" / "Claude >_" / "Ubuntu >_" are carried
 #      over; --no-widgets skips all this), optional boot script, an extra keys row in
 #      ~/.termux/termux.properties (S-TAB = Shift+Tab, KEYBOARD = soft keyboard on/off; an
@@ -1163,7 +1163,7 @@ if [ "$DO_WIDGETS" = 1 ]; then
         done
     done
     # a tool that is switched off gets no widget (and our widget of an earlier install goes, with a copy in backups)
-    for pair in "claude:Claude:$USE_CLAUDE" "codex:Codex:$USE_CODEX" "opencode:OpenCode:$USE_OPENCODE"; do
+    for pair in "claude:Claude:$USE_CLAUDE" "claude-new:Claude neu:$USE_CLAUDE" "codex:Codex:$USE_CODEX" "opencode:OpenCode:$USE_OPENCODE"; do
         if [ "${pair##*:}" = no ]; then
             w="${pair#*:}"; w="${w%%:*}"
             if [ -f "$SC/$w" ] && grep -q 'rootbridge' "$SC/$w" 2>/dev/null; then
@@ -1172,15 +1172,15 @@ if [ "$DO_WIDGETS" = 1 ]; then
             fi
         fi
     done
-    # the widget "Claude Neu" is gone (a new conversation starts with /clear): our script of an earlier install goes, with a copy
+    # the widget "Claude Neu" of earlier versions (a second window) gave way to "Claude neu": our script goes, with a copy
     if [ -f "$SC/Claude Neu" ] && grep -q 'rootbridge' "$SC/Claude Neu" 2>/dev/null; then
         mv "$SC/Claude Neu" "$BRIDGE_DIR/backups/Claude Neu.old-$STAMP"
-        say "  Widget entfernt: Claude Neu (gibt es nicht mehr; Kopie in $BRIDGE_DIR/backups)"
+        say "  Widget entfernt: Claude Neu (jetzt: Claude neu; Kopie in $BRIDGE_DIR/backups)"
     fi
     guest_widget "${SWITCH_FROM:-$DISTRO}"
     [ "$USE_CODEX" = yes ] && put_widget codex Codex
     [ "$USE_OPENCODE" = yes ] && put_widget opencode OpenCode
-    [ "$USE_CLAUDE" = yes ] && put_widget claude Claude
+    if [ "$USE_CLAUDE" = yes ]; then put_widget claude Claude; put_widget claude-new "Claude neu"; fi
     # reading aloud: two widgets in tasks/, which Termux:Widget runs in the background (no terminal opens)
     for pair in "speak:Vorlesen" "speak-stop:Stopp"; do
         src="${pair%%:*}"; name="${pair#*:}"

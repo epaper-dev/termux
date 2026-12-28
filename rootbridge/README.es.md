@@ -216,7 +216,7 @@ Opciones: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`
 `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex` (`--claude` / `--codex` vuelven a activar una herramienta, ver [Codex junto a Claude Code](#codex-junto-a-claude-code)), `--cross-session` / `--no-cross-session` (ver [Mensajes de tus otras sesiones](#mensajes-de-tus-otras-sesiones)). El instalador es idempotente, hace copia de seguridad de lo que modifica y migra el antiguo puente
 con ventana emergente de la v1 si lo encuentra.
 
-**Widgets.** Con la app Termux:Widget tienes tres accesos directos: **Claude** (conectarse a la sesión de Claude Code), **Codex** (la ventana de Codex, ver
+**Widgets.** Con la app Termux:Widget tienes cuatro accesos directos: **Claude** (conectarse a la sesión de Claude Code), **Claude neu** (una conversación nueva en lugar de la actual, pregunta antes), **Codex** (la ventana de Codex, ver
 [Codex junto a Claude Code](#codex-junto-a-claude-code)) y **Ubuntu** (una shell Ubuntu simple). El instalador los coloca en
 `~/.shortcuts` junto con el icono del widget (`termux/shortcuts/icons/widget.png`, copiado a `~/.shortcuts/icons/<nombre>.png`,
 el mismo para todos; `tools/make-widget-icon.py` lo genera a partir del logotipo `termux/shortcuts/icons/logo.png`). El icono
@@ -239,6 +239,10 @@ como CTRL y FN). Una fila propia (una línea `extra-keys` fuera de
 nuestro bloque) nunca se sustituye; el instalador solo indica qué tecla añadir a mano (plantilla:
 `termux/extra-keys.snippet`). `--no-extra-keys` omite todo esto y `uninstall.sh` elimina el bloque. Los colores de la fila
 los fija Termux y no se pueden cambiar desde aquí.
+
+**Conversación nueva.** Claude Code siempre continúa la última conversación. Una nueva empieza con `/clear`, o con el widget **Claude neu** o
+`rootbridge new`: tras una pregunta termina la conversación actual y Claude Code arranca de cero en la misma ventana, con una sesión nueva de Remote Control
+con el nombre del dispositivo (`/clear` conserva la antigua con su título). `/resume` recupera la conversación anterior.
 
 **Fin de la sesión.** `/exit` (o Ctrl+C) en Claude Code lo termina todo: la ventana y la sesión de tmux se cierran,
 `rootbridge attach` vuelve, y la ventana de Termux abierta por el widget **Claude** se cierra con ellas. No terminas en
@@ -434,6 +438,7 @@ root te siguen preguntando.
 |---|---|
 | `rootbridge start` | daemon + sesión; `--no-attach` la crea en segundo plano (Termux:Boot lo ejecuta tras un reinicio) |
 | `claude` / `rootbridge attach claude` | abrir la sesión de Claude Code o conectarse a la sesión activa (widget **Claude**) |
+| `rootbridge new` | una conversación nueva con Claude Code en lugar de la actual (widget **Claude neu**; pregunta antes) |
 | `codex` / `rootbridge attach codex` | conectarse a la sesión de Codex `ubuntu-codex` (widget **Codex**; se crea si falta), en una ventana propia de Termux |
 | `ubuntu` / `rootbridge shell` | shell Ubuntu simple en este terminal (inicia el daemon para `androidsu`, pero no Claude Code ni una sesión de tmux; widget «Ubuntu») |
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |

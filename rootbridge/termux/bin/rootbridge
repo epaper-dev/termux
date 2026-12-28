@@ -4,6 +4,8 @@
 #   rootbridge start [--no-attach] [claude|codex|opencode]   daemon + session of that tool (Termux:Boot: --no-attach;
 #                                    default: Claude Code, else Codex, else OpenCode, as far as installed)
 #   rootbridge attach [claude|codex|opencode]  attach to the session, in the window of that tool (create if missing)
+#   rootbridge new                   a new conversation with Claude Code, under the name of the device in Remote Control: ends the running
+#                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
 #   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
 #   rootbridge stop                  stop session and daemon
 #   rootbridge status                daemon, session, guest install, audit log
@@ -469,12 +471,15 @@ pick_tool() {
     printf '%s' "$t"
 }
 
+CLAUDE_START=""     # cmd_new: " --new", the next start of Claude Code goes on with no saved conversation
 tool_cmd() {
+    local start=""
+    [ "$1" != claude ] || start="$CLAUDE_START"
     if separated && [ "$1" != apt ]; then
-        printf '%q agent-run %q %s/rootbridge-%s' "$self" "$(agent_for "$1")" "$GUEST_BIN" "$1"
+        printf '%q agent-run %q %s/rootbridge-%s%s' "$self" "$(agent_for "$1")" "$GUEST_BIN" "$1" "$start"
         return
     fi
-    printf 'proot-distro login %s %s -- %s/rootbridge-%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1"
+    printf 'proot-distro login %s %s -- %s/rootbridge-%s%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1" "$start"
 }
 
 # apt_start: the package upgrade of the guest (rootbridge-apt decides whether it is due), in a tmux session of its own: it
@@ -506,9 +511,11 @@ session_create() {
     apt_start
 }
 
+window_exists() { tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1"; }
+
 # window_ensure <tool>: the window of that tool in its running session (a window that ended cleanly is gone)
 window_ensure() {
-    tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" && return 0
+    window_exists "$1" && return 0
     guest_free
     prepare_session "$1"
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
@@ -550,6 +557,25 @@ cmd_attach() {
         fi
         tmux attach -t "=$session" ${detach[@]+"${detach[@]}"}
     fi
+}
+
+# A new conversation in place of the running one, in the same window: there is never a second Claude Code. After /clear Claude Code keeps
+# its Remote Control session with the old title; a new start makes a new one, with the name of the device from CLAUDE_ARGS.
+cmd_new() {
+    local answer
+    [ $# = 0 ] || die "rootbridge new nimmt keine Angaben"
+    pick_tool claude >/dev/null || exit 1
+    guest_free
+    CLAUDE_START=" --new"
+    if window_exists claude; then
+        echo "Claude läuft gerade. Das Gespräch wird beendet, eine laufende Antwort bricht ab. In Claude holt /resume es zurück."
+        read -r -p "Jetzt neu anfangen? [j/N] " answer || echo
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+        daemon_start                # when this or the next one fails the old conversation goes on
+        prepare_session claude
+        tmux respawn-window -k -t "=$SESSION:claude" "$(tool_cmd claude)" || die "Claude ließ sich nicht neu starten"
+    fi
+    cmd_attach claude
 }
 
 cmd_start() {
@@ -1953,6 +1979,7 @@ cmd_perf() {
 case "${1:-}" in
     start)        shift; cmd_start "$@" ;;
     attach)       shift; cmd_attach "$@" ;;
+    new)          shift; cmd_new "$@" ;;
     shell)        cmd_shell ;;
     stop)         cmd_stop ;;
     status)       cmd_status ;;

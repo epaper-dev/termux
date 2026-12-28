@@ -136,7 +136,7 @@ echo "tmux $*" >> "$STUB_LOG"
 case "$1" in
     new-session) [ -n "${STUB_TMUX_DIES:-}" ] || : > "$T_TMUX_SESSION" ;;
     has-session) [ -e "$T_TMUX_SESSION" ] || exit 1 ;;
-    list-windows) exit 1 ;;
+    list-windows) [ -n "${STUB_WINDOW:-}" ] || exit 1; echo "$STUB_WINDOW" ;;
 esac
 exit 0
 STUB
@@ -164,7 +164,7 @@ export T_DEST="$DEST" STUB_LOG="$T/stub.log" STUB_APPS="claude:10209 codex:10210
 run() {
     env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" BRIDGE_DIR="$T/home/.rootbridge" \
         RB_SEPARATION_DIR="$DEST" RB_AGENT_GROUP=5700 TERM="${TERM_FOR_TEST:-tmux-256color}" \
-        timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1 < /dev/null
+        timeout 60 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1 <<< "${ANSWER:-}"
     RC=$?
 }
 agent_call() { grep '^su-agent' "$STUB_LOG" | tail -n 1; }
@@ -386,6 +386,9 @@ check "start: Erfolg" 0 "$RC"
 check "start: tmux startet agent-run für claude" 1 "$(grep -c "^tmux new-session -d -s ubuntu -n claude .*rootbridge agent-run claude /usr/local/bin/rootbridge-claude" "$STUB_LOG")"
 check "start: kein Paket-Update im Gast der Trennung" 0 "$(grep -c 'ubuntu-apt' "$STUB_LOG")"
 check "start: kein proot-distro" 0 "$(grep -c 'proot-distro' "$STUB_LOG")"
+: > "$STUB_LOG"; rm -f "$T_TMUX_SESSION"
+run new
+check "new: tmux startet agent-run für claude mit --new" 1 "$(grep -c "^tmux new-session -d -s ubuntu -n claude .*rootbridge agent-run claude /usr/local/bin/rootbridge-claude --new$" "$STUB_LOG")"
 run start --no-attach opencode
 check "start ohne App: Fehler" 1 "$RC"
 check "start ohne App: der Grund steht in der Ausgabe" 1 "$(grep -c 'agents-install' "$T/out.txt")"
@@ -489,7 +492,13 @@ cp "$DEST/agents" "$DEST/agents.keep"; printf 'codex 10210\n' > "$DEST/agents"
 run start --no-attach claude
 check "Vorbereitung scheitert: start meldet den Fehler" "1 1" "$RC $(grep -c 'keine Benutzernummer' "$T/out.txt")"
 check "Vorbereitung scheitert: kein Fenster angelegt" 0 "$(grep -c '^tmux new-' "$STUB_LOG")"
+: > "$T_TMUX_SESSION"; : > "$STUB_LOG"
+STUB_WINDOW=claude ANSWER=j run new
+check "Vorbereitung scheitert: new lässt das laufende Gespräch in Ruhe" "1 1 0" "$RC $(grep -c 'keine Benutzernummer' "$T/out.txt") $(grep -c '^tmux respawn' "$STUB_LOG")"
 mv -f "$DEST/agents.keep" "$DEST/agents"
+STUB_WINDOW=claude ANSWER=j run new
+check "new bei laufendem Claude: agent-run mit --new im selben Fenster" "0 1" "$RC $(grep -c '^tmux respawn-window -k -t =ubuntu:claude .*rootbridge agent-run claude /usr/local/bin/rootbridge-claude --new$' "$STUB_LOG")"
+rm -f "$T_TMUX_SESSION"
 
 # --- sound: claude and codex play through rootbridge-speak-play (RB_SPEAK_PLAY), and get the recorded voice; no PulseAudio cookie
 printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOMEKEY=off\n' > "$CFG/config"
