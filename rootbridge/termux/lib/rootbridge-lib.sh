@@ -13,6 +13,7 @@ WORKDIR="/root/work"
 SESSION="ubuntu"
 STALE_TIMEOUT=70        # requests older than this were abandoned by androidsu
 ASK_TIMEOUT=120         # seconds the Android dialog waits for your answer (no answer = refused)
+ASK_SOUND="on"          # on | off: the notification sound of the phone when that dialog appears
 POLL_INTERVAL=0.5
 SU_ARGS="-c"            # "-mm -c" = global mount namespace (Magisk)
 PHONE_ROOT="auto"       # auto | on | off: does the phone have root? auto looks for su (rb_have_root); install.sh --root / --no-root
@@ -112,7 +113,7 @@ rb_load_config() {
                 [[ "$val" =~ ^[0-9]{1,4}$ ]] && [ "$val" -ge 1 ] && PTT_MAX="$val" ;;
             FOCUS_HOLD)
                 [[ "$val" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$val))" -le 60 ] && FOCUS_HOLD="$((10#$val))" ;;
-            THEME_FOLLOW|THEME_RESTART|GUEST_ISOLATE|TOOL_CLAUDE|TOOL_CODEX|TOOL_OPENCODE|VOICE|SPEAK|SIDEKEY|HEADSET|HOMEKEY|PTT_BEEP)
+            THEME_FOLLOW|THEME_RESTART|GUEST_ISOLATE|TOOL_CLAUDE|TOOL_CODEX|TOOL_OPENCODE|VOICE|SPEAK|SIDEKEY|HEADSET|HOMEKEY|PTT_BEEP|ASK_SOUND)
                 case "$val" in on|off) printf -v "$key" '%s' "$val" ;; esac ;;
             CLAUDE_ARGS)
                 [[ "$val" =~ ^[A-Za-z0-9._\ =:/,-]*$ ]] && CLAUDE_ARGS="$val" ;;
@@ -258,15 +259,16 @@ rb_root_backup() {
 # file the guest could write. <plan> (see rb_backup_note) is said above the command. Returns 0 = yes, 1 = no,
 # 2 = no answer in time, 3 = dialog failed (termux-api missing, ...).
 # The dialog is asked through the termux-api client with a few extras that our Termux:API build understands: the buttons in
-# the language of the phone, a title that counts down to ASK_TIMEOUT (the dialog closes itself then) and a dialog that only
-# a tap on Yes or No answers. The stock Termux:API ignores the extras: English buttons, no countdown, and a dismissed dialog
+# the language of the phone, a title that counts down to ASK_TIMEOUT (the dialog closes itself then), a dialog that only
+# a tap on Yes or No answers, and the notification sound of the phone (ASK_SOUND; only the first time a request is shown).
+# The stock Termux:API ignores the extras: English buttons, no countdown, no sound, and a dismissed dialog
 # (a tap outside, the keyboard, another app) shows again until ASK_TIMEOUT; a Yes within RB_ASK_MIN_MS of the dialog
 # appearing is a slip while typing and is asked again.
 # One dialog at a time: flock on a file in the private tmp directory of Termux (not in the bridge directory). The lock
 # goes away with the process, also when it is killed; a mkdir lock is not atomic everywhere (not under proot). A lock that
 # cannot be opened or taken (no flock, no writable tmp directory) means no dialog: result 3, the request is refused.
 rb_ask() {
-    local who="$1" cmd="$2" plan="${3-}" note out rc start deadline left ms result=3
+    local who="$1" cmd="$2" plan="${3-}" note out rc start deadline left ms sound=false result=3
     { exec 9>"${TMPDIR:-/tmp}/rootbridge-ask.flock"; } 2>/dev/null || return 3     # no lock, no dialog
     if ! flock 9 2>/dev/null; then exec 9>&-; return 3; fi
     rb_ask_texts
@@ -274,6 +276,7 @@ rb_ask() {
     note="$(rb_backup_note "$plan" | tr -d '\000-\010\013-\037')"
     [ -z "$note" ] || cmd="$note"$'\n\n'"$cmd"
     deadline=$(( $(date +%s) + ASK_TIMEOUT ))
+    [ "$ASK_SOUND" != on ] || sound=true
     while :; do
         left=$(( deadline - $(date +%s) ))
         if [ "$left" -le 0 ]; then result=2; break; fi
@@ -282,8 +285,9 @@ rb_ask() {
                   --es input_title "Android-Root: ${who:-Shell}" --es input_hint "$cmd" \
                   --es input_yes "$RB_T_YES" --es input_no "$RB_T_NO" \
                   --ei input_timeout "$left" --es input_timeout_text "$RB_T_LEFT" --ez input_modal true \
-                  2>/dev/null < /dev/null 9>&-)"
+                  --ez input_sound "$sound" 2>/dev/null < /dev/null 9>&-)"
         rc=$?
+        sound=false
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         if [ "$rc" -eq 124 ]; then result=2; break; fi
         if [ "$rc" -ne 0 ]; then result=3; break; fi

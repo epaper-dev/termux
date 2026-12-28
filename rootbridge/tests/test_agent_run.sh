@@ -674,13 +674,6 @@ run voice speak toggle
 check "Vorlesen toggle: und wieder aus" "Vorlesen: aus ja ja" "$(cat "$T/out.txt") $(exists "$DEST/bridge/claude/speak-off") $(exists "$DEST/bridge/codex/speak-off")"
 run voice speak on
 
-# --- these commands do not know the homes of the agents: they refuse (backup and restore do: test_backup.py)
-for c in guard-off guard-on review-off review-on codex-off codex-on; do
-    run "$c"
-    check "$c im getrennten Gast: Fehler" 1 "$RC"
-    check "$c im getrennten Gast: der Grund steht in der Ausgabe" 1 "$(grep -c 'kennt das getrennte Gast-System noch nicht' "$T/out.txt")"
-done
-
 # --- setup writes the list of the agents
 rm -f "$CFG/separation"
 mkdir -p "$T/prefix/bin" "$T/prefix/lib" "$T/prefix/libexec/proot" "$T/prefix/var/lib/proot-distro/containers/debian/rootfs/root" "$T/proc"

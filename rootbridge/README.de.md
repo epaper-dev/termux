@@ -48,8 +48,9 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
   (`termux-dialog`, Paket `termux-api` und die App Termux:API) mit Befehl und anfragendem Agenten. Die Antwort ist die Ausgabe
   des Dialogs selbst, nie eine Datei, die der Gast schreiben könnte; weder Claude Code noch Codex können also etwas
   freigeben. Keine Antwort innerhalb von `ASK_TIMEOUT` (120 s), ein fehlender Dialog oder ein Befehl über 4000 Zeichen heißt: abgelehnt. Mit der Termux:API dieses Repositorys (`api/`) hat der Dialog die Tasten in der Sprache
-  des Telefons (Ja/Nein, Sí/No, sonst Yes/No), einen Titel, der bis zur Frist herunterzählt und sich dann selbst schließt, und nur ein
-  Tippen auf eine Taste beantwortet ihn. Mit jeder anderen Termux:API stehen die Tasten auf Englisch, die Frist im Text, und ein
+  des Telefons (Ja/Nein, Sí/No, sonst Yes/No), einen Titel, der bis zur Frist herunterzählt und sich dann selbst schließt, nur ein
+  Tippen auf eine Taste beantwortet ihn, und dazu kommt der Benachrichtigungston des Telefons (`ASK_SOUND=off` in der Termux-Konfig
+  schaltet ihn ab; Lautlos gilt). Mit jeder anderen Termux:API stehen die Tasten auf Englisch, es gibt weder Countdown noch Ton, und ein
   weggewischter Dialog (oder eine Tastatur, die ihn verdeckt) erscheint neu, bis du Ja oder Nein tippst; ein Ja binnen einer Sekunde
   nach dem Erscheinen gilt als Versehen und wird neu gefragt.
 * **Ablehnungen erreichen den Agenten.** Der Daemon legt eine Notiz für den anfragenden Agenten ab (`~/.rootbridge/events/`),
@@ -478,9 +479,9 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
 | `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser). Getrennte Agenten: eine Anmeldung für Codex und eine für die Prüfung von Claudes Commits; vor dem Wiederholen einer gespeicherten fragt es nach |
 | `rootbridge stop` | Session und Daemon stoppen, dann warten, bis die Sitzungen zu sind |
-| `rootbridge guard-off` / `guard-on` | Notschalter für die Hooks |
+| `rootbridge guard-off` / `guard-on` | Notschalter für die Hooks. Getrennte Agenten: mit Root ändert er auch ihre Kopie (wie `update guest`; es darf keine Sitzung laufen), ohne Root liegen die Hooks in den Apps und bleiben an |
 | `opencode` / `rootbridge attach opencode` | an die OpenCode-Sitzung `ubuntu-opencode` anhängen (Widget **OpenCode**; mit `--opencode`) |
-| `rootbridge review-off` / `review-on` | Notschalter für die Pre-Commit-Review (Claude Code neu starten; auch `codex-off` / `codex-on`) |
+| `rootbridge review-off` / `review-on` | Notschalter für die Pre-Commit-Review (Claude Code neu starten; auch `codex-off` / `codex-on`). Getrennte Agenten: mit Root wie `guard-off`, ohne Root ab dem nächsten Start |
 | `ptt start` / `stop` / `toggle` / `status` | Push-to-Talk: drückt im Claude-Code-Fenster eine Taste für `/voice` (siehe unten) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio und Mikrofon für `/voice`; `grant` gibt Termux die Mikrofon-Berechtigung von Android (Root) |
 | `rootbridge voice headset` | ohne Root: ruft Androids Frage auf, welche App die Headset-Taste bei gesperrtem Handy bekommt |
@@ -525,7 +526,7 @@ Standardmäßig an; `--no-voice` lässt es weg (gespeichert als `VOICE`, eine Ne
   Vorlesen, sonst nähme das Mikrofon die Stimme auf, und geht danach an derselben Stelle weiter.
   Nach der Installation ist das Vorlesen an. Schalten: Widget **Vorlesen** (an/aus, mit Toast; aus beendet auch das laufende Lesen) und
   Widget **Stopp** (nur jetzt still), beide in `~/.shortcuts/tasks/` (sie laufen im Hintergrund), oder `rootbridge voice speak on|off|toggle|stop`. Ein Prompt, der ein Stoppsatz ist („Beende die Sprachausgabe“, „Stoppe die Sprachausgabe“, „Hör auf zu reden“, „Beende das Vorlesen“, „Stop reading aloud“, „Stop the speech“, „Stop talking now“; gesprochen oder getippt, Groß- und Kleinschreibung und Satzzeichen egal), beendet das Vorlesen samt Warteschlange sofort und geht nicht an Claude. Diktiert wird er von selbst abgeschickt (mehrere Wörter); der Druck auf die Push-to-Talk-Taste pausiert das Vorlesen schon währenddessen. „Schalte die Sprachausgabe aus“ / „Turn speech off“ schaltet das Vorlesen dauerhaft aus (wie `rootbridge voice speak off`), „Schalte die Sprachausgabe ein“, „Starte das Vorlesen“ / „Turn speech on“ wieder ein. „Lies weiter vor“ / „Fahre mit dem Vorlesen fort“ liest den letzten Text ab dem Satz weiter, bei dem er gestoppt wurde, „Wiederhole den letzten Satz“ liest diesen Satz noch einmal, „Wiederhole den Text nochmal“ den ganzen Text. Ein Text, der länger als 2 Minuten auf seinen Platz wartet, wird ungelesen verworfen.
-  `rootbridge voice speak first` liest nur eine Kurzfassung jeder Antwort: den ganzen ersten Absatz und den Absatz der letzten Frage weiter unten (steht die Frage allein, mit dem Absatz davor) (Datei `~/.rootbridge/speak-first`; die erste Installation mit Sprache schaltet sie ein, `SPEAK_SHORT=set` in der Konfig merkt sich das), `all` wieder die ganze Antwort. Ein Plan (Planmodus) wird immer komplett vorgelesen.
+  `rootbridge voice speak first` liest nur eine Kurzfassung jeder Antwort: den ganzen ersten Absatz und den Absatz der letzten Frage weiter unten (steht die Frage allein, mit dem Absatz davor) (Datei `~/.rootbridge/speak-first`; die erste Installation mit Sprache schaltet sie ein, `SPEAK_SHORT=set` in der Konfig merkt sich das), `all` wieder die ganze Antwort. Ein Plan (Planmodus) wird immer komplett vorgelesen, aber ohne die Befehle, Pfade und anderen Code darin.
   Damit die Kurzfassung trägt, steht im Block des Installers in `~/.claude/CLAUDE.md` (Vorlage `guest/templates/speech.claude.md`): zuerst eine
   Zusammenfassung von höchstens fünf Sätzen, Fragen an dich ganz am Ende. Antwortet Claude Code auf Deutsch (`"language": "german"` in
   `~/.claude/settings.json`), kommen die deutschen Vorlagen (`*.de.claude.md`), damit englische Regeln die Antworten nicht ins Englische ziehen.

@@ -34,7 +34,7 @@ cat > "$T/fake-ask" <<'EOF'
 #!/bin/sh
 d="$(dirname "$0")"
 shift
-title=""; hint=""; yes=""; no=""; tmo=""; txt=""; modal=""
+title=""; hint=""; yes=""; no=""; tmo=""; txt=""; modal=""; sound=""
 while [ $# -gt 0 ]; do
     case "$1:$2" in
         --es:input_title) title="$3"; shift 3 ;;
@@ -44,10 +44,12 @@ while [ $# -gt 0 ]; do
         --ei:input_timeout) tmo="$3"; shift 3 ;;
         --es:input_timeout_text) txt="$3"; shift 3 ;;
         --ez:input_modal) modal="$3"; shift 3 ;;
+        --ez:input_sound) sound="$3"; shift 3 ;;
         *) shift ;;
     esac
 done
 echo "START $title|$(printf '%s' "$hint" | head -n 1)" >> "$d/ask.log"
+echo "$sound" >> "$d/ask.sound"
 echo "yes=$yes no=$no timeout=$tmo text=$txt modal=$modal hint=$(printf '%s' "$hint" | tr '\n' '|')" > "$d/ask.extras"
 ans="$(cat "$d/ask.answer" 2>/dev/null)"
 case "$ans" in seq:*)
@@ -158,6 +160,13 @@ contains "Nur Tippen auf die Tasten: input_modal" "modal=true" "$ex"
 case "$ex" in *"hint=echo hi") PASS=$((PASS + 1)); echo "ok    Text: nur der Befehl, keine Uhrzeit" ;; *) FAIL=$((FAIL + 1)); echo "FAIL  Text: nur der Befehl, keine Uhrzeit: $ex" ;; esac
 RB_LANG=de run_client 'echo hi'
 contains "Deutsch: Ja und Nein, noch %d s" "yes=Ja no=Nein timeout=" "$(cat "$T/ask.extras")"
+check "Ton: beim Erscheinen" true "$(tail -n 1 "$T/ask.sound")"
+: > "$T/ask.sound"; answer seq:dismiss,yes; run_client 'echo hi'
+check "Ton: nicht noch einmal, wenn derselbe Dialog neu erscheint" "true false" "$(paste -sd' ' "$T/ask.sound")"
+printf 'ASK_TIMEOUT=4\nASK_SOUND=off\n' > "$T/still.cfg"
+answer yes; ROOTBRIDGE_CONFIG="$T/still.cfg" run_client 'echo hi'
+check "ASK_SOUND=off: der Dialog kommt ohne Ton" "0 false" "$CODE $(tail -n 1 "$T/ask.sound")"
+RB_LANG=de run_client 'echo hi'
 contains "Deutsch: Countdown-Text" "text=noch %d s" "$(cat "$T/ask.extras")"
 RB_LANG=es-ES run_client 'echo hi'
 contains "Spanisch (es-ES): Sí und No" "yes=Sí no=No" "$(cat "$T/ask.extras")"

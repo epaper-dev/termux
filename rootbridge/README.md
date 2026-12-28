@@ -50,8 +50,9 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
   the dialog itself, never a file the guest could write, so neither Claude Code nor Codex can approve anything. No answer
   within `ASK_TIMEOUT` (120 s), a missing dialog or a command longer than 4000 characters means refused. With the Termux:API of
   this repository (`api/`) the dialog has the buttons in the language of the phone (Ja/Nein, Sí/No, else Yes/No), a title that
-  counts down to the deadline and closes itself then, and only a tap on a button answers it. With any other Termux:API build
-  the buttons are English, there is no countdown, and a dialog you swipe away (or a keyboard that hides it) shows
+  counts down to the deadline and closes itself then, only a tap on a button answers it, and the notification sound of the phone
+  comes with it (`ASK_SOUND=off` in the Termux config turns that off; silent mode counts). With any other Termux:API build
+  the buttons are English, there is no countdown and no sound, and a dialog you swipe away (or a keyboard that hides it) shows
   again until you tap Yes or No; a Yes within one second of the dialog appearing counts as a slip and is asked again.
 * **Refusals reach the agent.** The daemon leaves a note for the agent that asked (`~/.rootbridge/events/`), and the hook
   `rootbridge-hook.py` (PostToolUse and UserPromptSubmit, in the managed settings of Claude Code and in
@@ -450,9 +451,9 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
 | `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser). Separated agents: one login for Codex and one for the review of Claude's commits; it asks before it repeats a stored one |
 | `rootbridge stop` | stop session and daemon, and wait until the sessions are gone |
-| `rootbridge guard-off` / `guard-on` | emergency switch for the hooks |
+| `rootbridge guard-off` / `guard-on` | emergency switch for the hooks. Separated agents: with root it changes their copy too (like `update guest`; no session may run), without root the hooks lie in the apps and stay on |
 | `opencode` / `rootbridge attach opencode` | attach to the OpenCode session `ubuntu-opencode` (widget **OpenCode**; with `--opencode`) |
-| `rootbridge review-off` / `review-on` | emergency switch for the pre-commit review (restart Claude Code; also `codex-off` / `codex-on`) |
+| `rootbridge review-off` / `review-on` | emergency switch for the pre-commit review (restart Claude Code; also `codex-off` / `codex-on`). Separated agents: with root like `guard-off`, without root from the next start on |
 | `ptt start` / `stop` / `toggle` / `status` | push to talk: presses a key in the Claude Code window for `/voice` (see below) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio and the microphone for `/voice`; `grant` gives Termux Android's microphone permission (root) |
 | `rootbridge voice headset` | without root: brings up Android's question which app takes the headset key while the phone is locked |
@@ -496,7 +497,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   would record the voice, and goes on afterwards where it stopped. Reading aloud is on
   after the installation. Switch it with the widget **Vorlesen** (on/off, with a toast; off also ends what is being read) and the widget
   **Stopp** (quiet now), both in `~/.shortcuts/tasks/` (they run in the background), or `rootbridge voice speak on|off|toggle|stop`. A prompt that is a stop sentence ("Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Hör auf zu reden", "Beende das Vorlesen", "Stop reading aloud", "Stop the speech", "Stop talking now"; spoken or typed, case and marks aside) ends the reading and what waits at once and does not go to Claude. Dictated, it is sent by itself (several words); a press of the push-to-talk key already pauses the reading meanwhile. "Schalte die Sprachausgabe aus" / "Turn speech off" switches reading off for good (like `rootbridge voice speak off`), "Schalte die Sprachausgabe ein", "Starte das Vorlesen" / "Turn speech on" on again. "Lies weiter vor" / "Fahre mit dem Vorlesen fort" goes on with the last text at the sentence where it was stopped, "Wiederhole den letzten Satz" reads that sentence again, "Wiederhole den Text nochmal" the whole text. A text that waited more than 2 minutes for its turn is dropped unread. `rootbridge voice speak first` reads only a short version of each answer: its whole first paragraph and the paragraph of the last question further down (a question alone in its paragraph comes with the paragraph before it; the file
-  `~/.rootbridge/speak-first`; the first installation with voice switches it on, `SPEAK_SHORT=set` in the config remembers that), `all` the whole answer again. A plan (plan mode) is always read in full.
+  `~/.rootbridge/speak-first`; the first installation with voice switches it on, `SPEAK_SHORT=set` in the config remembers that), `all` the whole answer again. A plan (plan mode) is always read in full, but without the commands, paths and other code in it.
   So that the short version carries the answer, the installer's block in `~/.claude/CLAUDE.md` (template `guest/templates/speech.claude.md`) asks for
   a summary of at most five sentences first and every question to you at the very end. When Claude Code answers in German
   (`"language": "german"` in `~/.claude/settings.json`), the German templates (`*.de.claude.md`) are used instead. In the
@@ -599,7 +600,7 @@ Short version (details and troubleshooting: [docs/LOGIN.md](docs/LOGIN.md)):
 ## Configuration
 
 Termux: `~/.config/termux-rootbridge/config` (parsed as data, never executed): `DISTRO`, `WORKDIR`, `SESSION`,
-`ASK_TIMEOUT`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
+`ASK_TIMEOUT`, `ASK_SOUND`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
 Guest: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (seconds for the
 download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `MODS` (`on` or `off`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.

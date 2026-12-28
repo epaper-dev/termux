@@ -14,6 +14,12 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **The dialog for a root request comes with the notification sound of the phone** (`ASK_SOUND=off` turns it off; silent mode counts). The sound is part of the
+  dialog of our Termux:API (`api/`, extra `input_sound`), so it needs a build of it from this version on; any other one stays silent. Only with
+  root: without it there is no such dialog. Test: `tests/test_daemon.sh`.
+* **The emergency switches work for separated agents**: with root `guard-off|on` and `review-off|on` change the old guest and then the protected copy, as
+  `rootbridge update guest` does (no session may run). Without root `review-off|on` counts from the next start on, and `guard-off` says that the hooks
+  lie in the apps. Tests: `tests/test_update.sh`, `tests/test_separation_apps.sh`.
 * **A new conversation with one tap** (widget `Claude neu`, `rootbridge new`; with and without root): after a question it ends the running conversation and
   starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
   start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
@@ -94,6 +100,8 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   status when the separation or its way back could not be done.
 
 ### Changed
+* **A plan is read aloud without its code**: commands, paths and keys in the text are left out, and so is a line that is mostly code; a single plain word in
+  code marks stays. Without root this comes with the next version of the agents' apps. Test: `tests/test_speak.py`.
 * **`rootbridge stop` waits until the sessions it ended are really gone** (up to 15 seconds; with separated agents as root, which sees them),
   so that a backup or an update right after it no longer refuses. Without root it waits for the sessions that Termux sees.
 * **`rootbridge backup --chats --work` and `restore` show in a terminal how far they are**, and Ctrl-C ends them with one line that says what is
@@ -189,8 +197,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   root is not involved and touches nothing that an agent controls), and restarts Claude Code as before with `THEME_RESTART=on`. The same
   script changes the file of the old guest when the agents are not separated. `rootbridge status` names the separation, its agents and the
   copy, and calls the guest of proot-distro the old guest, the source of `rootbridge update`; the details of the copy are `rootbridge
-  protect status` and `protect check`. `backup`, `restore`, `guard-off|on`, `review-off|on` and `codex-off|on` still refuse while the
-  agents are separated (they would change the old guest only). Tests: `tests/test_agent_run.sh`, `tests/test_theme_follow.sh`.
+  protect status` and `protect check`. Tests: `tests/test_agent_run.sh`, `tests/test_theme_follow.sh`.
 
 ### Changed
 * **AutoMode and Brewmod instead of effort-router.** `--mods` / `--no-mods` (asked once with Claude Code, default yes, stored

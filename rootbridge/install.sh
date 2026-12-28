@@ -418,6 +418,7 @@ if [ ! -e "$CFG" ]; then
 WORKDIR=/root/work
 SESSION=ubuntu
 # ASK_TIMEOUT=120       # seconds the Android dialog for a root request waits for your answer (no answer = refused)
+# ASK_SOUND=on          # on | off: the notification sound of the phone when that dialog appears
 # SU_ARGS=-mm -c      # global mount namespace (Magisk), if paths look empty
 AUTOSTART_DELAY=3
 # REMOTE_NAME=android   # name in the Remote Control view (claude.ai/code); default android, change with install.sh --remote-name

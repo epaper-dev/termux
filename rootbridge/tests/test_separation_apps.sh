@@ -199,6 +199,17 @@ rm -r "$OLD/etc/claude-code"
 rm "$OLD/etc/termux-rootbridge.conf"; rb "" agent-run codex true
 check "Ohne die Konfiguration startet nichts"              "1 0" "$RC $(called ' run ')"
 cp "$T/conf" "$OLD/etc/termux-rootbridge.conf"
+# the emergency switches: the review is in the configuration that each start brings along, the hooks lie in the app
+rb "" review-off
+check "review-off: ohne su und ohne Kopieren"              "0 0 0" "$RC $(called '^su') $(called unpack)"
+rb "" agent-run claude true
+check "review-off: gilt ab dem nächsten Start"             1 "$(called '^variants .* CODEX_PRECOMMIT=off ')"
+rb "" review-on; rb "" agent-run claude true
+check "review-on: gilt ab dem nächsten Start"              "1 0" "$(called '^variants ') $(called 'CODEX_PRECOMMIT')"
+for c in guard-off guard-on; do
+    rb "" $c
+    check "$c: die Hooks liegen in der App, nennt review-off" "1 1 0" "$RC $(said 'fest in den Apps.*rootbridge review-off') $(called '^su')"
+done
 rb "" agent-run opencode true
 check "Ein Agent ohne App: Meldung"                        "1 0" "$RC $(called ' run ')"
 rb "" status

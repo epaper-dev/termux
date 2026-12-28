@@ -19,7 +19,7 @@ mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/imm" "$T/proc
     "$OLD/etc/claude-code" "$OLD/usr/local/lib/termux-rootbridge" "$OLD/usr/local/bin" "$OLD/etc/codex"
 printf 'DISTRO=debian\n' > "$CFG/config"; printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-guest-update.sh" \
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-guest-update.sh" "$ROOT/termux/lib/rootbridge-separation-end.sh" \
     "$ROOT/termux/lib/guest-sync.list" "$T/lib/termux-rootbridge/"
 : > "$DEST/.complete"
 # the copy as it was made, and the old guest as install.sh left it: new programs, a changed config, a removed hook
@@ -78,10 +78,13 @@ chmod +x "$T/bin/rootbridge" "$T/stubs/"* "$DEST/bin/proot"
 export STUB_LOG="$T/stub.log" T_IMM="$T/imm" T_APT_FAILS="$T/apt-fails" T_HANGING="$T/hanging"
 : > "$STUB_LOG"
 
+# the check for running sessions wants to be root
+printf '#!/bin/bash\n[ "$*" = -u ] && { echo 0; exit 0; }\nexec "%s" "$@"\n' "$(command -v id)" > "$T/stubs/id"; chmod +x "$T/stubs/id"
 # run <args...>: rootbridge update <args>; RC and $T/out.txt
-run() {
+run() { rb update "$@"; }
+rb() {
     env HOME="$T/home" PREFIX="$P" PATH="$T/stubs:$PATH" RB_SU="$T/stubs/su" RB_PROC_DIR="$T/proc" RB_SEPARATION_DIR="$DEST" \
-        timeout 120 bash "$T/bin/rootbridge" update "$@" > "$T/out.txt" 2>&1 <<< "${ANSWER:-j}"
+        timeout 120 bash "$T/bin/rootbridge" "$@" > "$T/out.txt" 2>&1 <<< "${ANSWER:-j}"
     RC=$?
 }
 imm() { if [ -e "$T_IMM/$(echo "$G$1" | tr / _)" ]; then echo 1; else echo 0; fi; }
@@ -155,6 +158,38 @@ check "all: Antwort nein: auch die Programme bleiben (es wird vorher gefragt)" "
 printf 'older' > "$G/usr/local/lib/termux-rootbridge/speak.py"
 run
 check "ohne Wort: beides, Erfolg" "0 new-lib 1" "$RC $(cat "$G/usr/local/lib/termux-rootbridge/speak.py") $(grep -c '^proot ' "$STUB_LOG")"
+
+# --- the emergency switches change the old guest and bring it into the copy
+GUARD=/etc/claude-code/managed-settings.json; GCONF=/etc/termux-rootbridge.conf
+there() { local f; for f; do [ -e "$f" ] && echo ja || echo nein; done | paste -sd' '; }
+printf 'proot\n' > "$T/proc/100/comm"
+for c in review-off guard-off; do
+    rb $c
+    check "$c, eine Sitzung läuft: Fehler mit Hinweis, nichts geändert" "1 1 0 ja" \
+        "$RC $(grep -c 'rootbridge stop' "$T/out.txt") $(grep -c CODEX_PRECOMMIT "$OLD$GCONF") $(there "$OLD$GUARD")"
+done
+rm -f "$T/proc/100/comm"
+rb review-off
+check "review-off: Schalter bei den Agenten, geschützt" "0 1 1" "$RC $(grep -cx 'CODEX_PRECOMMIT=off' "$G$GCONF") $(imm $GCONF)"
+rb review-on
+check "review-on: Schalter bei den Agenten weg, geschützt" "0 0 1" "$RC $(grep -c CODEX_PRECOMMIT "$G$GCONF") $(imm $GCONF)"
+rb guard-off
+check "guard-off: die Hooks sind bei den Agenten aus, der Ordner ist geschützt" "0 nein ja 1 1" "$RC $(there "$G$GUARD" "$G$GUARD.off") $(imm $GUARD.off) $(imm /etc/claude-code)"
+rb guard-on
+check "guard-on: die Hooks sind bei den Agenten wieder an, geschützt" "0 ja nein 1" "$RC $(there "$G$GUARD" "$G$GUARD.off") $(imm $GUARD)"
+rb guard-on
+check "guard-on zweimal: Fehler, nichts geändert" "1 1 ja" "$RC $(grep -c 'Nichts zum Einschalten' "$T/out.txt") $(there "$G$GUARD")"
+# it breaks off halfway (a link where a file belongs): the flag was off by then
+rm -f "$G/etc/codex/requirements.toml"; ln -s "$T/outside/secret" "$G/etc/codex/requirements.toml"; rm -f "$T_IMM/$(echo "$G/etc/codex/requirements.toml" | tr / _)"
+rb guard-off
+check "Das Kopieren bricht mittendrin ab: Fehler, der Schutz ist wieder da, die Sperre weg" "1 1 1 1 nein" \
+    "$RC $(grep -c 'noch nicht angekommen: rootbridge update guest' "$T/out.txt") $(imm $GCONF) $(imm /usr/local/lib/termux-rootbridge/rootbridge-hook.py) $(there "$T/home/.cache/rootbridge-separation-running")"
+rm "$G/etc/codex/requirements.toml"; rb guard-on
+check "Danach geht es wieder" "0 ja nein" "$RC $(there "$G$GUARD" "$G$GUARD.off")"
+mv "$T/lib/termux-rootbridge/guest-sync.list" "$T/list"
+rb review-off
+check "Das Kopieren scheitert: Fehler, der sagt, was fehlt" "1 1 0" "$RC $(grep -c 'noch nicht angekommen: rootbridge update guest' "$T/out.txt") $(grep -c CODEX_PRECOMMIT "$G$GCONF")"
+mv "$T/list" "$T/lib/termux-rootbridge/guest-sync.list"; rb review-on
 
 # --- not as it must be
 run frob
