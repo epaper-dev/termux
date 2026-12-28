@@ -513,6 +513,7 @@ Activado por defecto; `--no-voice` lo omite (se guarda como `VOICE`, una reinsta
   **Música y llamadas:** mientras lee, el daemon de Termux pide el foco de audio para voz a la Termux:API de este repositorio, así
   Android baja la música (como con una app de navegación) y la vuelve a subir después; durante una llamada no se lee nada, y una llamada
   entrante termina la lectura. Con la Termux:API estándar la música sigue sonando.
+  Cada reproductor decide cómo reacciona: en Poweramp «Short Audio Focus Change» (ajustes, Audio, Audio Focus) debe estar activado; en un Xperia (Android 9) entonces hizo una pausa en vez de bajar el volumen.
 
 **Disparadores sin root** (la app Termux de este repositorio, `app/`, muestra «Termux push to talk» a Android; cada uno ejecuta `ptt toggle`: un
 solo evento, el primero empieza a hablar y el siguiente lo detiene):

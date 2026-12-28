@@ -510,6 +510,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes
   in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 2 seconds after the last text (`FOCUS_HOLD=` in the Termux config, 0 to 60 seconds), so it does not swell between two texts. With the stock Termux:API music just plays on.
+  How a player answers is up to it: Poweramp needs "Short Audio Focus Change" on (settings, Audio, Audio Focus); on an Xperia (Android 9) it then paused instead of going down.
 
 **Triggers without root** (the Termux app of this repository, `app/`, shows "Termux push to talk" to Android; each one runs `ptt toggle`: one
 event, the first starts talking, the next stops):
