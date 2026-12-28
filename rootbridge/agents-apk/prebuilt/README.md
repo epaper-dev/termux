@@ -11,4 +11,5 @@ They come from run 52183380238 of the workflow `rootbridge_agents_apk` (`signing
 
 To make new ones: raise `versionCode` in `../AndroidManifest.xml.in`, run the workflow with `signing=release-key`, compare the artifact `rootbridge-agent-apps` with the
 log of the run, look inside, and try them on a phone. Then publish them as a new release (never replace the files of an old one: an earlier state of the repository
-still asks for them), and write its tag into `RELEASE`, the new sums into `SHA256SUMS` and what is in them into `CONTENTS.md`.
+still asks for them), and write its tag into `RELEASE` (it ends with the `versionCode`: that is how Rootbridge
+sees that an installed app is newer and leaves it), the new sums into `SHA256SUMS` and what is in them into `CONTENTS.md`.

@@ -1291,7 +1291,7 @@ if [ "$VOICE_ON" = yes ] || [ "$SPEAK_ON" = yes ]; then
     # the guest would have the microphone; with one of your own it is a note.
     if [ "$VOICE_ON" != yes ] && [ -x "$PREFIX/bin/pulseaudio" ]; then
         "$PREFIX/bin/rootbridge" voice start >/dev/null || say "  Hinweis: PulseAudio startet nicht (rootbridge voice start)"
-        if ! sources="$(pactl list short sources 2>/dev/null)"; then
+        if ! sources="$(timeout -k 5 20 pactl list short sources 2>/dev/null)"; then
             say "  Hinweis: ob PulseAudio das Mikrofon noch geladen hat, ließ sich nicht prüfen (pactl). Sicher aus:  rootbridge voice stop"
         elif cut -f2 <<< "$sources" | grep -qv '\.monitor$'; then
             if grep -qs 'termux-rootbridge voice' "$PA_FILE"; then
@@ -1326,8 +1326,17 @@ if [ "$VOICE_ON" = yes ]; then
     # Android's microphone permission for Termux (root). Only on a terminal, where the root manager can ask you; a pipe or a
     # script run never starts a root command by itself.
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
-        "$PREFIX/bin/rootbridge" voice start >/dev/null 2>&1 || true
-        if "$PREFIX/bin/rootbridge" voice status 2>/dev/null | grep -q 'Mikrofon:  *ok'; then
+        say "  Der Ton wird geprüft (kann einige Minuten dauern) ..."
+        status=""
+        if trouble="$("$PREFIX/bin/rootbridge" voice start 2>&1 >/dev/null)"; then
+            status="$("$PREFIX/bin/rootbridge" voice status 2>/dev/null)" || true
+            grep 'WARNUNG:' <<< "$status" || true
+        else
+            say "  Hinweis: $trouble"
+        fi
+        if [ -z "$status" ] || grep -q 'PulseAudio antwortet nicht' <<< "$status"; then     # the permission is not what is missing
+            say "  Es geht ohne Mikrofon weiter. Später:  rootbridge voice start, dann rootbridge voice grant"
+        elif grep -q 'Mikrofon:  *ok' <<< "$status"; then
             say "  Mikrofon: ok (die Berechtigung für Termux ist da)"
         else
             say "  Mikrofon-Berechtigung für Termux erteilen:"

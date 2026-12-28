@@ -232,6 +232,11 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **The installer does not wait for the sound without end.** It stood still at "Sprache (/voice), Vorlesen und Tasten" on an Xperia. `pactl`, the start of PulseAudio and the
+  question to the app of Claude had no time limit, or a long one. Now each has one. A PulseAudio that runs but does not answer is started anew; when that does not help, the
+  installer says so and goes on without the microphone. `rootbridge voice status` names it too. Which of them it was on that phone is not known. Test: `tests/test_voice.sh`.
+* **An app of an agent that is newer than the one of this Rootbridge stays.** It was called out of date and got the older one offered, which Android refuses as a downgrade (with
+  and without root). Tests: `tests/test_apps_noroot.sh`, `tests/test_agent_renew.sh`.
 * **The installer says when the separation of the agents was not done.** Too little room was reported as open windows, and the last lines said
   "Fertig". Now the last line names the reason, and a lack of room says how much is missing (with and without root). Without root the room is checked before Android asks for the
   apps. Seen on a phone with 2.8 GB free.

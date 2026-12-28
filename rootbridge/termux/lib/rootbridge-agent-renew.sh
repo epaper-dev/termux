@@ -5,8 +5,8 @@
 #
 # stdin: the folder of the separation, the agent (or "check" or "update"), the name of the apps (<name>.claude, ...), the folder of
 # the processes (/proc), the app file (check, update: the folder of the app files), and the SHA-256 of the current apps (words
-# <agent>:<sum> in one line; for an agent only its own)
-# check: one line per agent, "<agent>: aktuell|veraltet|ohne App"; changes nothing.
+# <agent>:<sum> in one line; for an agent only its own; "neuer" instead of the sum: the installed app is newer and stays)
+# check: one line per agent, "<agent>: aktuell|neuer|veraltet|ohne App"; changes nothing.
 # update: the same, but an app that Android takes as an update (the same signing key) is installed over the old one: "<agent>: erneuert".
 #         Its number and files stay. The others, and all of them while a session runs, are only named as veraltet.
 # An agent: an app with the same signing key is updated in place and keeps its number. An app with another key has to go first, and
@@ -67,6 +67,7 @@ if [ "$name" = check ] || [ "$name" = update ]; then
         sum=$(current_sum "$a")
         if [ -z "$f" ]; then echo "$a: ohne App"
         elif [ "$(sum_of "$f")" = "$sum" ]; then echo "$a: aktuell"
+        elif [ "$sum" = neuer ]; then echo "$a: neuer"
         # no checksum: rootbridge could not load the new app, or it has another certificate than ours
         elif [ "$name" = check ] || [ -e "$r/$a.apk" ] || [ -z "$sum" ]; then echo "$a: veraltet"
         else
