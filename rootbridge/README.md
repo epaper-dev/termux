@@ -450,6 +450,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `rootbridge review-off` / `review-on` | emergency switch for the pre-commit review (restart Claude Code; also `codex-off` / `codex-on`) |
 | `ptt start` / `stop` / `toggle` / `status` | push to talk: presses a key in the Claude Code window for `/voice` (see below) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio and the microphone for `/voice`; `grant` gives Termux Android's microphone permission (root) |
+| `rootbridge voice headset` | without root: brings up Android's question which app takes the headset key while the phone is locked |
 | `rootbridge voice speak on\|off\|toggle\|stop\|status` | reading the answers aloud on or off (`off` also ends what is being read), `stop` only ends it now |
 
 Inside Claude Code, nothing changes: ask for what you want. When Claude needs root it runs
@@ -463,6 +464,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
 * **`sox`** in the guest (`rec`, which Claude Code records through) and **PulseAudio** in Termux. PulseAudio listens on `127.0.0.1` only, lets a client in only with its cookie
   (private to Termux; the guest gets `PULSE_COOKIE`), and carries the phone's microphone (`~/.config/pulse/default.pa`: Termux' own file plus the microphone source and 200 % gain, since
   Android's "voice recognition" source is quiet). It starts with the session (`rootbridge start` / `attach`); a `default.pa` of your own stays.
+  The session also takes the wake lock of Termux, so that a key works while the phone sleeps; that needs some battery, and Termux's notification releases it.
 * **Claude Code's settings**: `~/.claude/keybindings.json` gets `meta+k` = `voice:pushToTalk`, and `~/.claude/settings.json` gets
   `"voice": {"enabled": true, "mode": "tap"}`. Both only where you have not decided yet (an existing binding for the action, or a `voice` value, stays).
   `tap` fits both triggers: the side key starts on press and sends on release, the long press on Home starts and the next one sends (Android
@@ -567,15 +569,16 @@ device ("rootbridge headset"). When the reader ends, the device is Android's aga
 
 **Without root** the Termux app of this repository takes the voice search that Android starts on a long press of the headset key. At the first long press
 Android asks for the app: choose "Termux push to talk" and "Always". For the locked phone and the dark
-screen Android asks a second time, but its question does not show on the lock screen. So bring it up in Termux with the phone unlocked, and choose the same (this starts a recording, a long press ends it):
+screen Android asks a second time, but its question does not show on the lock screen. So bring it up in Termux with the phone unlocked, and choose the same (the installer asks whether you want that, and does it then; by hand after `rootbridge stop`, or Claude would listen):
 
 ```bash
-am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+rootbridge voice headset
 ```
 
 With this second choice you can talk to Claude Code while the phone is locked, and so can whoever holds the headset ([SECURITY.md](SECURITY.md)); leave it out if you do not want that. From then on other
 buttons that start this voice search (the microphone of a search bar, for example) do push to talk as well; Android's settings, Apps, Termux,
-"Open by default" takes the choice back.
+"Open by default" takes the choice back. If Android asks again and again although you chose "Always", another app takes the long press too. In
+Poweramp the option "Disable default long press" (settings, Headset/Bluetooth) has to be off.
 
 ## Logins and MCP links
 

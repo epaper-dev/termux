@@ -14,6 +14,7 @@
 #   rootbridge theme light|dark      Claude Code theme "Auto epaper" follows (tmux hook)
 #   rootbridge voice start|stop|status|grant   microphone for /voice: PulseAudio, source, Android permission
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
+#   rootbridge voice headset         without root: Android's question which app takes the headset key while the phone is locked
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
 #   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
 #   rootbridge agents-install [--yes] [DIR]   the apps that give Claude Code, Codex and OpenCode a user number with network (as root, or in the
@@ -914,6 +915,21 @@ voice_speak() {
     esac
 }
 
+# headset: on a locked phone Android starts a voice search of its own on a long press of the headset key, and its question for the app does
+# not show there. So it comes up here. The app chosen starts at once: only without a session of Claude, or it would record and send that.
+# Android does not tell Termux beforehand whether it asks or which app is chosen already (pm query-activities fails there): so this says it and asks first.
+voice_headset() {
+    local answer
+    ! rb_have_root || die "Mit Root liest Rootbridge die Headset-Taste selbst: bash install.sh --headset"
+    ! session_exists claude || die "Claude würde dabei zuhören: erst rootbridge stop, dann rootbridge voice headset"
+    echo "Headset-Taste bei gesperrtem Handy: Android startet jetzt seine Sprachsuche und fragt nach der App. 'Termux push to talk' und 'Immer' wählen."
+    echo "Ist schon eine andere App gewählt, fragt Android nicht: Sie öffnet sich und hört zu. Dann in den Einstellungen unter Apps, diese App,"
+    echo "'Standardmäßig öffnen' die Standardeinstellungen löschen und noch einmal: rootbridge voice headset"
+    read -r -p "Jetzt starten? [j/N] " answer || echo
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert. Später: rootbridge voice headset"; return 0 ;; esac
+    open_settings android.speech.action.VOICE_SEARCH_HANDS_FREE "Androids Sprachsuche ist gestartet."
+}
+
 cmd_voice() {
     case "${1:-}" in
         start)  local rc=0; voice_start || rc=$?; voice_status; return "$rc" ;;
@@ -922,8 +938,9 @@ cmd_voice() {
         status) voice_status ;;
         grant)  voice_grant "${@:2}" ;;
         assistant) voice_assistant "${2:-status}" ;;
+        headset) voice_headset ;;
         speak)  voice_speak "${2:-status}" ;;
-        *) die "voice: start | stop | status | grant | assistant | speak" ;;
+        *) die "voice: start | stop | status | grant | assistant | headset | speak" ;;
     esac
 }
 
@@ -949,8 +966,10 @@ keys_start() {
     return 0
 }
 
-# what runs next to a session: PulseAudio (VOICE=on or SPEAK=on) and the key readers (SIDEKEY=on, HEADSET=on)
+# what runs next to a session: PulseAudio (VOICE=on or SPEAK=on) and the key readers (SIDEKEY=on, HEADSET=on). VOICE=on also takes the wake
+# lock of Termux: while the phone sleeps, a long press on the headset key would not get through. `stop` leaves it, others may need it (apt_start)
 extras_start() {
+    [ "$VOICE" != on ] || termux-wake-lock 2>/dev/null
     if rb_audio; then voice_start || true; fi   # the session starts anyway (voice_start said why)
     keys_start
 }

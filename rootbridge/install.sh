@@ -105,7 +105,8 @@
 #   assistant (root, `rootbridge voice assistant on`), on every run on a terminal ("Force stop" in the app info takes the role
 #   away). Needs the Termux app of this repository (Termux push to talk). Stored as HOMEKEY; --no-home-key takes the role back.
 # --headset / --no-headset: a long press on the key of a wired headset starts and stops push to talk: installs headset-ptt,
-#   which reads the key as root. Stored as HEADSET.
+#   which reads the key as root. Without root Android asks which app takes the key of the locked phone (`rootbridge voice headset`).
+#   Stored as HEADSET.
 # Keys nobody decided yet (no option, nothing in the config) are asked on a terminal, one question each; the answer is stored.
 # --language de|en: the language of Claude Code ("language" in its settings.json), of the texts in its CLAUDE.md and of the
 #   voice that reads aloud (Piper de_DE-kerstin-medium or en_US-lessac-medium; Articulino reads both). Asked once on a
@@ -830,7 +831,8 @@ if [ "$USE_VOICE" = yes ] && [ "$USE_CLAUDE" = yes ]; then
         say "  Home-Taste: bei $DEV_LABEL kommt ein langer Druck nicht beim Assistenten an (Gerätedatei)"
     fi
     if [ "$HAVE_ROOT" = no ]; then
-        :
+        ask_key USE_HEADSET USE_HEADSET_SET HEADSET yes \
+            "Langer Druck auf die Taste eines Kabel-Headsets startet und stoppt die Spracheingabe, auch bei gesperrtem Handy (dann für jeden, der das Headset hat)?"
     elif dev_key HEADSET; then
         ask_key USE_HEADSET USE_HEADSET_SET HEADSET yes \
             "Langer Druck auf die Taste eines Kabel-Headsets startet und stoppt die Spracheingabe (braucht Root)?"
@@ -1356,6 +1358,14 @@ if [ -n "$role" ]; then
             || say "  Hinweis: Assistenten-Rolle nicht geändert. Später:  rootbridge voice assistant $role"
     else
         say "  Home-Taste: einmal von Hand   rootbridge voice assistant $role"
+    fi
+fi
+# Headset key without root: Android's question for the locked phone, only when the key was chosen in this run
+if [ "$HAVE_ROOT" = no ] && [ "$USE_HEADSET" = yes ] && [ "$USE_HEADSET_SET" = 1 ] && [ "$VOICE_ON" = yes ]; then
+    if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
+        "$PREFIX/bin/rootbridge" voice headset || say "  Hinweis: Headset-Taste nicht eingerichtet. Später:  rootbridge voice headset"
+    else
+        say "  Headset-Taste: einmal von Hand   rootbridge voice headset"
     fi
 fi
 # key_reader <reader> <yes|no> <label>: a key reader (sidekey-ptt: side key of the Hisense A9, headset-ptt: key of a wired
@@ -1898,7 +1908,7 @@ if [ "$VOICE_ON" = yes ]; then
     if [ "$USE_HEADSET" = yes ]; then
         say "Headset-Taste: Langdruck startet, loslassen und sprechen, der nächste Langdruck schickt ab. Das Headset vor dem Start der Sitzung einstecken."
     elif [ "$HAVE_ROOT" = no ]; then
-        say "Headset-Taste: Beim ersten Langdruck fragt Android nach der App: 'Termux push to talk' und 'Immer' wählen (braucht den E-Paper-Termux). Danach startet ein Langdruck die Aufnahme, der nächste schickt ab. Soll das auch bei gesperrtem Handy gehen, bei entsperrtem in Termux ausführen und dasselbe wählen: am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE"
+        say "Headset-Taste: Beim ersten Langdruck fragt Android nach der App: 'Termux push to talk' und 'Immer' wählen (braucht den E-Paper-Termux). Danach startet ein Langdruck die Aufnahme, der nächste schickt ab. Soll das auch bei gesperrtem Handy gehen, bei entsperrtem in Termux ausführen und dasselbe wählen: rootbridge stop, dann rootbridge voice headset"
     fi
 fi
 if [ "$DO_EXTRAKEYS" = 1 ]; then

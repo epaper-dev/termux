@@ -452,6 +452,7 @@ root te siguen preguntando.
 | `rootbridge review-off` / `review-on` | interruptor de emergencia de la revisión previa al commit (reinicia Claude Code; también `codex-off` / `codex-on`) |
 | `ptt start` / `stop` / `toggle` / `status` | pulsar para hablar: pulsa una tecla en la ventana de Claude Code para `/voice` (ver abajo) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio y micrófono para `/voice`; `grant` da a Termux el permiso de micrófono de Android (root) |
+| `rootbridge voice headset` | sin root: muestra la pregunta de Android sobre qué app recibe la tecla del auricular con el teléfono bloqueado |
 | `rootbridge voice speak on\|off\|toggle\|stop\|status` | leer las respuestas en voz alta sí o no (`off` también termina la lectura en curso), `stop` solo la termina ahora |
 
 Dentro de Claude Code no cambia nada: pide lo que quieras. Cuando Claude necesita root, ejecuta
@@ -465,6 +466,7 @@ Activado por defecto; `--no-voice` lo omite (se guarda como `VOICE`, una reinsta
 * **`sox`** en el invitado (`rec`, con el que graba Claude Code) y **PulseAudio** en Termux. PulseAudio escucha solo en `127.0.0.1`, admite un cliente solo con su cookie
   (privada de Termux; el invitado recibe `PULSE_COOKIE`) y lleva el micrófono del teléfono (`~/.config/pulse/default.pa`: el archivo propio de Termux más la fuente del micrófono y 200 % de ganancia, porque la
   fuente «reconocimiento de voz» de Android suena baja). Arranca con la sesión (`rootbridge start` / `attach`); un `default.pa` propio se conserva.
+  La sesión toma también el wake lock de Termux, para que una tecla funcione mientras el teléfono duerme; gasta algo de batería, y la notificación de Termux lo libera.
 * **Ajustes de Claude Code**: `~/.claude/keybindings.json` recibe `meta+k` = `voice:pushToTalk` y `~/.claude/settings.json` recibe
   `"voice": {"enabled": true, "mode": "tap"}`. Ambos solo donde aún no has decidido nada (una asignación existente de la acción o un valor `voice` se conservan).
   `tap` encaja con ambos disparadores: la tecla lateral inicia al pulsar y envía al soltar; la pulsación larga de Inicio inicia y la siguiente envía
@@ -570,15 +572,16 @@ el volumen llegan a Android a través de un dispositivo virtual («rootbridge he
 
 **Sin root**, la app Termux de este repositorio recibe la búsqueda por voz que Android inicia con una pulsación larga de la tecla del auricular. En la primera
 pulsación larga Android pregunta por la app: elige «Termux push to talk» y «Siempre». Para el teléfono bloqueado y la
-pantalla apagada Android pregunta otra vez, pero la pregunta no se ve en la pantalla de bloqueo. Por eso, ábrela en Termux con el teléfono desbloqueado y elige lo mismo (así empieza una grabación, una pulsación larga la termina):
+pantalla apagada Android pregunta otra vez, pero la pregunta no se ve en la pantalla de bloqueo. Por eso, ábrela en Termux con el teléfono desbloqueado y elige lo mismo (el instalador pregunta si lo quieres y entonces lo hace; a mano, después de `rootbridge stop`, o Claude escucharía):
 
 ```bash
-am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+rootbridge voice headset
 ```
 
 Con esta segunda elección puedes hablar con Claude Code mientras el teléfono está bloqueado, y también quien tenga el auricular ([SECURITY.md](SECURITY.md)); si no lo quieres, no la hagas. Desde entonces
 otros botones que inician esa búsqueda por voz (por ejemplo, el micrófono de una barra de búsqueda) también activan push to talk; la elección se
-deshace en los ajustes de Android, Aplicaciones, Termux, «Abrir de forma predeterminada».
+deshace en los ajustes de Android, Aplicaciones, Termux, «Abrir de forma predeterminada». Si Android pregunta una y otra vez aunque elegiste «Siempre», otra app también toma la pulsación
+larga. En Poweramp la opción «Disable default long press» (ajustes, Headset/Bluetooth) debe estar desactivada.
 
 ## Inicios de sesión y enlaces MCP
 

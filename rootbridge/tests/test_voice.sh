@@ -113,6 +113,7 @@ touch "$STUB_STATE/perm"
 exit 0
 EOF
 printf '#!/bin/bash\necho "sidekey-ptt $*" >> "$STUB_LOG"\nexit 0\n' > "$T/vstubs/sidekey-ptt"
+printf '#!/bin/bash\necho "termux-wake-lock" >> "$STUB_LOG"\n' > "$T/vstubs/termux-wake-lock"
 printf '#!/bin/bash\necho "headset-ptt $*" >> "$STUB_LOG"\nexit 0\n' > "$T/vstubs/headset-ptt"
 cat > "$T/vstubs/pgrep" <<'EOF'
 #!/bin/bash
@@ -328,6 +329,8 @@ rb env STUB_SU_FAIL=1 bash "$T/bin/rootbridge" voice assistant on
 check "voice assistant on: su verweigert, Fehler"         "1 1" "$RC $(count "$T/out.txt" 'ließ sich nicht setzen')"
 rb env RB_SU="$T/gibt-es-nicht" RB_AM_CMD=true bash "$T/bin/rootbridge" voice assistant on
 check "voice assistant ohne Root: verweist auf die Einstellungen" "0 1" "$RC $(count "$T/out.txt" 'Standard-Apps')"
+rb bash "$T/bin/rootbridge" voice headset
+check "voice headset mit Root: verweist auf den Leser"    "1 1" "$RC $(count "$T/out.txt" 'install.sh --headset')"
 # Android's phantom process killer (root)
 : > "$STUB_LOG"
 rb bash "$T/bin/rootbridge" phantom-killer off
@@ -682,7 +685,7 @@ check "status (VOICE off): nennt --no-voice"              1 "$(count "$T/out.txt
 # =========================================================================== 3. start and attach start what runs next to the session
 reset_pa
 rb bash "$T/bin/rootbridge" attach
-check "attach (VOICE on): PulseAudio gestartet"           1 "$(calls '^pulseaudio --start')"
+check "attach (VOICE on): PulseAudio gestartet, Wachsperre genommen" "1 1" "$(calls '^pulseaudio --start') $(calls '^termux-wake-lock$')"
 sleep 0.3
 check "attach (SIDEKEY off): kein Tasten-Leser"          "0 0" "$(calls '^sidekey-ptt') $(calls '^headset-ptt')"
 reset_pa; printf 'SIDEKEY=on\n' > "$RBC"
@@ -703,7 +706,7 @@ sleep 0.3
 check "attach (beide): je ein Leser"                      "1 1" "$(calls '^sidekey-ptt') $(calls '^headset-ptt')"
 reset_pa; printf 'VOICE=off\n' > "$RBC"
 rb bash "$T/bin/rootbridge" start --no-attach
-check "start (VOICE off): PulseAudio bleibt aus"          0 "$(calls '^pulseaudio --start')"
+check "start (VOICE off): PulseAudio bleibt aus, keine Wachsperre" "0 0" "$(calls '^pulseaudio --start') $(calls '^termux-wake-lock$')"
 reset_pa; printf 'SIDEKEY=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" start --no-attach
 sleep 0.3
