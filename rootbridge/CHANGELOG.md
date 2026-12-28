@@ -15,7 +15,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 
 ### Added
 * **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
-  `rootbridge voice status` names when and why it failed the last time. Test: `tests/test_voice.sh`.
+  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-5` (with proot 5.1.107.106). Test: `tests/test_voice.sh`.
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
   Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
   It works with the phone locked as well, after a second choice: the installer asks for it, `rootbridge voice headset` brings it up again. `SECURITY.md` says what
