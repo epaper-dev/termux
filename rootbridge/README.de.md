@@ -480,6 +480,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `rootbridge review-off` / `review-on` | Notschalter für die Pre-Commit-Review (Claude Code neu starten; auch `codex-off` / `codex-on`) |
 | `ptt start` / `stop` / `toggle` / `status` | Push-to-Talk: drückt im Claude-Code-Fenster eine Taste für `/voice` (siehe unten) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio und Mikrofon für `/voice`; `grant` gibt Termux die Mikrofon-Berechtigung von Android (Root) |
+| `rootbridge voice headset` | ohne Root: ruft Androids Frage auf, welche App die Headset-Taste bei gesperrtem Handy bekommt |
 | `rootbridge voice speak on\|off\|toggle\|stop\|status` | Vorlesen der Antworten an oder aus (`off` beendet auch, was gerade gelesen wird), `stop` nur das Lesen jetzt |
 
 In Claude Code ändert sich nichts: Du sagst, was du willst. Braucht Claude Root, ruft es `androidsu '<befehl>'`
@@ -492,6 +493,7 @@ Standardmäßig an; `--no-voice` lässt es weg (gespeichert als `VOICE`, eine Ne
 * **`sox`** im Gast (`rec`, darüber nimmt Claude Code auf) und **PulseAudio** in Termux. PulseAudio hört nur auf `127.0.0.1`, lässt einen Client nur mit seinem Cookie
   ein (privat in Termux; der Gast bekommt `PULSE_COOKIE`) und trägt das Mikrofon des Telefons (`~/.config/pulse/default.pa`: Termux' eigene Datei plus die Mikrofonquelle und 200 % Verstärkung, weil die
   Android-Quelle „Spracherkennung“ leise ist). Es startet mit der Sitzung (`rootbridge start` / `attach`); eine eigene `default.pa` bleibt.
+  Die Sitzung nimmt auch die Wachsperre (Wake Lock) von Termux, damit eine Taste im Schlaf des Handys ankommt; das kostet etwas Akku, und die Termux-Benachrichtigung gibt sie frei.
 * **Einstellungen von Claude Code**: `~/.claude/keybindings.json` bekommt `meta+k` = `voice:pushToTalk`, `~/.claude/settings.json` bekommt
   `"voice": {"enabled": true, "mode": "tap"}`. Beides nur, wo du noch nichts entschieden hast (eine vorhandene Belegung der Aktion oder ein `voice`-Wert bleibt).
   `tap` passt zu beiden Auslösern: Die Seitentaste startet beim Drücken und schickt beim Loslassen ab, der Home-Langdruck startet und der nächste
@@ -596,15 +598,16 @@ Abspielen, und Androids Sprachsuche startete); Kurz- und Doppeldruck sowie laute
 
 **Ohne Root** übernimmt die Termux-App dieses Repositorys die Sprachsuche, die Android bei einem Langdruck auf die Headset-Taste startet. Beim ersten Langdruck
 fragt Android nach der App: „Termux push to talk“ und „Immer“ wählen. Für das gesperrte Handy und den dunklen
-Bildschirm fragt Android ein zweites Mal, zeigt die Frage auf dem Sperrbildschirm aber nicht. Ruf sie deshalb bei entsperrtem Handy in Termux auf und wähle dasselbe (dabei startet eine Aufnahme, ein Langdruck beendet sie):
+Bildschirm fragt Android ein zweites Mal, zeigt die Frage auf dem Sperrbildschirm aber nicht. Ruf sie deshalb bei entsperrtem Handy in Termux auf und wähle dasselbe (der Installer fragt, ob du das willst, und macht es dann; von Hand nach `rootbridge stop`, sonst hört Claude mit):
 
 ```bash
-am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE
+rootbridge voice headset
 ```
 
 Mit dieser zweiten Wahl kannst du mit Claude Code sprechen, während das Handy gesperrt ist, und jeder andere mit dem Headset auch ([SECURITY.md](SECURITY.md)); willst du das nicht, lass sie weg. Danach lösen auch
 andere Knöpfe, die diese Sprachsuche starten (etwa das Mikrofon einer Suchleiste), Push to Talk aus; zurück geht es in den
-Android-Einstellungen unter Apps, Termux, „Standardmäßig öffnen“.
+Android-Einstellungen unter Apps, Termux, „Standardmäßig öffnen“. Fragt Android trotz „Immer“ jedes Mal neu, nimmt sich noch eine App den
+Langdruck. In Poweramp muss die Option „Standardoption ‚lange drücken‘ deaktivieren“ (Einstellungen, Headset/Bluetooth) aus sein.
 
 ## Logins und MCP-Links
 

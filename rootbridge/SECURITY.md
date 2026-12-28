@@ -134,8 +134,8 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   ones headset-ptt hands it; both end with the reader. `--no-headset` or `uninstall.sh` removes it.
 * **The headset key works while the phone is locked**, with and without root, on purpose: it is there to talk to Claude Code without
   taking the phone out. So whoever holds the headset (or plugs one in) can dictate a task to a running session without unlocking the phone. A root command still
-  waits for your yes in the Android dialog. If you do not want that: with root `--no-headset`; without root leave out the second choice, the one for the
-  locked phone (README, "Without root"), or take it back in Android's settings (Apps, Termux, "Open by default"). A phone that has no other app
+  waits for your yes in the Android dialog. If you do not want that: with root `--no-headset`; without root answer the question of the installer with no and leave
+  out the second choice, the one for the locked phone (README, "Without root"), or take it back in Android's settings (Apps, Termux, "Open by default"). A phone that has no other app
   for the voice search takes Termux without asking.
 * **Bypass mode is bypass mode.** Everything not covered above runs unattended by design. Use it with projects
   and MCP servers you trust.

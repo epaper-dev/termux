@@ -24,6 +24,7 @@ exit 1
 EOF2
 printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"\n' > "$T/stubs/am"
 printf '#!/bin/bash\necho "dialog $*" >> "$STUB_LOG"\n' > "$T/stubs/ask"
+printf '#!/bin/bash\n[ "$1" = has-session ] && [ -n "${STUB_SESSION:-}" ]\n' > "$T/stubs/tmux"
 # without the file "granted" Termux:API asks (here the user allows it at once) and answers with its error
 cat > "$T/stubs/termux-microphone-record" <<'EOF2'
 #!/bin/bash
@@ -85,7 +86,13 @@ check "Spracheingabe aus: führt zum Zurücknehmen der Home-Taste" "0 1 1" "$RC 
 inst --no-voice --no-speak
 check "Spracheingabe aus, noch einmal: kein Hinweis mehr" "0 0" "$RC $(said 'Assistenten-Rolle')"
 inst --voice --no-speak
-check "Spracheingabe an: sagt, wie die Headset-Taste ohne Root geht" "0 1 0" "$RC $(said "^Headset-Taste: .*'Termux push to talk' und 'Immer'.*VOICE_SEARCH_HANDS_FREE") $(called '^su')"
+check "Spracheingabe an: sagt, wie die Headset-Taste ohne Root geht" "0 1 0" "$RC $(said "^Headset-Taste: .*'Termux push to talk' und 'Immer'.*rootbridge voice headset") $(called '^su')"
+check "Headset-Taste: ohne Antwort nicht gewählt, Android fragt nicht" "0" "$(called 'VOICE_SEARCH_HANDS_FREE')"
+inst --voice --no-speak --headset
+check "--headset ohne Root: gespeichert, fragt vor Androids Sprachsuche, kein Leser" "0 on 1 0 nein 0" \
+    "$RC $(sed -n 's/^HEADSET=//p' "$CONF") $(said 'hört zu') $(called 'VOICE_SEARCH_HANDS_FREE') $([ -e "$P/bin/headset-ptt" ] && echo ja || echo nein) $(called '^su')"
+inst --voice --no-speak
+check "noch einmal: Android fragt nicht wieder"          "0 0" "$RC $(called 'VOICE_SEARCH_HANDS_FREE')"
 rm -f "$T/granted"   # the installer has asked for the microphone; "voice grant" below asks anew
 
 # --- the commands
@@ -94,6 +101,10 @@ rb status
 check "status: Zeile zu Root, keine Tastenleser"         "0 1 0" "$RC $(said '^Root: *keins gefunden') $(said '^Tasten:')"
 rb voice assistant on
 check "voice assistant on: öffnet die Einstellungen"     "0 1" "$RC $(called '^am start -a android.settings.VOICE_INPUT_SETTINGS')"
+: > "$LOG"; "${envs[@]}" bash "$ROOT/termux/bin/rootbridge" voice headset > "$T/out" 2>&1 <<< j
+check "voice headset: nach dem Ja startet Androids Sprachsuche" 1 "$(called '^am start -a android.speech.action.VOICE_SEARCH_HANDS_FREE$')"
+STUB_SESSION=1 rb voice headset
+check "voice headset neben einer Sitzung: startet nichts, was mithört" "1 0 1" "$RC $(called 'VOICE_SEARCH_HANDS_FREE') $(said 'erst rootbridge stop')"
 rb phantom-killer off
 check "phantom-killer off: öffnet die Entwickleroptionen, schreibt keinen Merker" "0 1 nein" \
       "$RC $(called '^am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS') $([ -e "${CONF%/*}/phantom-killer-off" ] && echo ja || echo nein)"
