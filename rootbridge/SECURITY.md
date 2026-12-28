@@ -169,7 +169,9 @@ settings, app "Rootbridge <name>", permissions; its next session starts without 
 ### Emergency switch
 
 If the hooks block everything (for example `python3` is broken), run in Termux: `rootbridge guard-off`
-(`guard-on` to restore). It renames the managed settings file inside the guest and logs the action.
+(`guard-on` to restore). It renames the managed settings file inside the guest and logs the action. With separated agents (root) end the
+sessions first (`rootbridge stop`); the change then goes into their protected copy. Without root the hooks lie in the apps and cannot be
+switched off, only the review of the commits (`rootbridge review-off`).
 
 ## Reporting a vulnerability
 

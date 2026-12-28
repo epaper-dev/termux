@@ -10,6 +10,9 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -118,10 +121,31 @@ public class DialogAPI {
                     postResult(context, result);
                     finish();
                 });
+                if (intent.getBooleanExtra("input_sound", false))
+                    new Thread(this::playNotificationSound).start();     // opening the sound file must not hold up the dialog
             } else {
                 InputResult result = new InputResult();
                 result.error = "Unknown Input Method: " + methodType;
                 postResult(context, result);
+            }
+        }
+
+        /**
+         * input_sound: the notification sound of the phone as the dialog appears. It counts as a notification, so silent mode and
+         * do not disturb hold for it. The dialog never depends on it.
+         */
+        private void playNotificationSound() {
+            try {
+                Ringtone sound = RingtoneManager.getRingtone(getApplicationContext(),
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+                if (sound == null) return;     // the user chose no sound
+                sound.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                sound.play();
+            } catch (RuntimeException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "The notification sound was not played", e);
             }
         }
 

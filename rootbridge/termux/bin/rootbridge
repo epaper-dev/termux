@@ -136,12 +136,6 @@ need_agent() {
     separated "$1" || die "Für $1 gibt es keine eigene Benutzernummer (rootbridge agents-install, dann rootbridge separation setup)"
 }
 
-# old_guest_only <command>: these commands change the old guest (the one of proot-distro), which the separated agents do not
-# run in: they refuse as long as the agents are separated (they would report a success that changes nothing for the agents)
-old_guest_only() {
-    ! separated || die "$1 kennt das getrennte Gast-System noch nicht (es würde nur den alten Gast ändern, den die Agenten nicht mehr nutzen)"
-}
-
 # prepare_session <tool>: before a window is made for the tool, root gets its start ready, so that a failure is seen here and not
 # in a window that closes (the window runs the preparation once more, which changes nothing)
 prepare_session() {
@@ -1183,6 +1177,23 @@ cmd_guard() {   # guard-off | guard-on
     rb_audit "GUARD-$1" 0 "$f"
 }
 
+# emergency_switch <cmd_codex_precommit|cmd_guard> <off|on>: both change the old guest, which is the source for the separated agents
+# too. With root the change then goes into their copy as with rootbridge update guest; without root their apps get the configuration
+# of the old guest at each start, but the hooks lie in the apps, where only another app changes them.
+emergency_switch() {
+    local out
+    if separated && ! app_way; then
+        need_root "ohne Root lässt sich der Gast der Agenten nicht ändern"
+        guest_free
+        out="$(agents_idle check)" || die "$out"     # before anything is changed
+    elif separated && [ "$1" = cmd_guard ]; then
+        die "Ohne Root liegen die Hooks fest in den Apps der Agenten und lassen sich nicht abschalten. Nur die Prüfung vor dem Commit: rootbridge review-off. Ganz ohne die Apps: rootbridge separation off"
+    fi
+    "$1" "$2"
+    separated && ! app_way || return 0
+    ( cmd_update guest ) || die "Bei den Agenten ist die Änderung noch nicht angekommen: rootbridge update guest"
+}
+
 # Claude Code theme "Auto epaper" (custom:epaper, ~/.claude/themes/epaper.json in the guest).
 # Claude Code's own "auto" only picks "light" or "dark", so the tmux hooks client-light-theme /
 # client-dark-theme call this when Termux reports a change between light and dark (DECSET 2031).
@@ -1985,10 +1996,10 @@ case "${1:-}" in
     status)       cmd_status ;;
     login)        shift; cmd_login "$@" ;;
     codex-login)  shift; cmd_codex_login "$@" ;;
-    codex-off|review-off) old_guest_only "$1"; cmd_codex_precommit off ;;
-    codex-on|review-on)   old_guest_only "$1"; cmd_codex_precommit on ;;
-    guard-off)    old_guest_only "$1"; cmd_guard off ;;
-    guard-on)     old_guest_only "$1"; cmd_guard on ;;
+    codex-off|review-off) emergency_switch cmd_codex_precommit off ;;
+    codex-on|review-on)   emergency_switch cmd_codex_precommit on ;;
+    guard-off)    emergency_switch cmd_guard off ;;
+    guard-on)     emergency_switch cmd_guard on ;;
     theme)        shift; cmd_theme "$@" ;;
     voice)        shift; cmd_voice "$@" ;;
     phantom-killer) shift; cmd_phantom_killer "$@" ;;

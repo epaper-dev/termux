@@ -9,7 +9,7 @@ the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
   speak.py --progress PreToolUse hook: reads the newest text of Claude in this turn from transcript_path, once; before
-                      ExitPlanMode also the whole plan (tool_input.plan), also with speak-first. Claude Code writes that
+                      ExitPlanMode also the whole plan (tool_input.plan) without its code, also with speak-first. Claude Code writes that
                       text only when its hooks have ended, so this one ends at once and waits in the background
   speak.py --stop     end what is being read and what waits (rootbridge-speak --stop)
   speak.py --command  UserPromptSubmit hook: a prompt that is one of our sentences does not go to Claude: a stop
@@ -223,6 +223,11 @@ FENCE_RE = re.compile(r"^\s*(```|~~~).*?^\s*\1[^\n]*$", re.S | re.M)
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 URL_RE = re.compile(r"<?https?://\S+>?")
+# inline code; it may go on in the next line, but not in the next paragraph or list item
+CODE_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n\s*(?:\n|(?:[-*+>]|#+|\d+\.)\s)).)+?)(?<!`)\1(?!`)", re.S)
+WORD_RE = re.compile(r"[^\s\w]*\w\S*")   # between two blanks, with a letter or a digit in it
+EMPTY_BRACKETS_RE = re.compile(r"[ \t]*\([\s,;:|/+-]*\)")   # what is left of (`a`, `b`) without its code
+GAP_RE = re.compile(r"(?:[ \t]*[,;])*[ \t]*([,;:.!?])(?=\s|$)")   # and of "a, `b`, c": one mark, no blank before it
 MARKS_RE = re.compile(r"\*\*|__|`|~~")
 EMPH_RE = re.compile(r"(?<!\w)[*_](\S(?:.*?\S)?)[*_](?!\w)")
 PREFIX_RE = re.compile(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?)")
@@ -248,6 +253,19 @@ def speakable(text):
         if line:
             lines.append(line)
     return "\n".join(lines)
+
+
+def plan_text(plan):
+    """A plan as it should be read: speakable, and without its inline code (commands, paths, keys). A single plain word stays, the
+    sentence needs it (`backup`); a line that is mostly code goes whole."""
+    lines = []
+    text = LINK_RE.sub(r"\1", IMAGE_RE.sub("", FENCE_RE.sub("", plan)))
+    for line in CODE_RE.sub(lambda m: m.group().replace("\n", " "), text).splitlines():
+        prose = CODE_RE.sub(lambda m: m.group(2) if m.group(2).strip().isalpha() else "", line)
+        if len(WORD_RE.findall(prose)) * 2 >= len(WORD_RE.findall(line)):
+            lines.append(prose)
+    text = GAP_RE.sub(r"\1", EMPTY_BRACKETS_RE.sub("", speakable("\n".join(lines))))
+    return "\n".join(line.lstrip(" ,;:") for line in text.splitlines() if WORD_RE.search(line))
 
 
 def sentences(line):
@@ -1419,7 +1437,7 @@ def progress():
     # a plan (ExitPlanMode) is read whole after the note, also with speak-first: the user decides on all of it
     plan = is_plan and (data.get("tool_input") or {}).get("plan")
     if isinstance(plan, str) and not os.path.exists(OFF) and not stopped_since(begun):
-        start(speakable(plan))
+        start(plan_text(plan))
         if os.path.exists(OFF) or stopped_since(begun):
             mark_stopped()
             stop()

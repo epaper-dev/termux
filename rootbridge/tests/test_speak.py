@@ -47,6 +47,31 @@ class TestSpeakable(unittest.TestCase):
         self.assertEqual(speak.speakable("```\nnur Code\n```\n"), "")
 
 
+class TestPlanText(unittest.TestCase):
+    def test_inline_code_goes_a_plain_word_stays(self):
+        self.assertEqual(speak.plan_text("Der Befehl `backup` ruft `rootbridge-backup.py --chats` auf, siehe [`lib.sh`](a/lib.sh)."),
+                         "Der Befehl backup ruft auf, siehe.")
+
+    def test_nothing_is_left_of_lists_of_code(self):
+        self.assertEqual(speak.plan_text("Der Daemon (`scan_exchange`, `rb_put`) bleibt, `a_b`, `c_d`, wie er ist `x_y`."),
+                         "Der Daemon bleibt, wie er ist.")
+        self.assertEqual(speak.plan_text("- `lib/a.py`: Der Bau entsteht aus den Vorlagen."), "Der Bau entsteht aus den Vorlagen.")
+
+    def test_a_line_that_is_mostly_code_goes(self):
+        self.assertEqual(speak.plan_text("# Prüfen\n\n- `bash tests/test_a.sh` und `python3 -m unittest`\n- `x_y`\n- Dann der Merge."),
+                         "Prüfen\nDann der Merge.")
+
+    def test_code_that_goes_on_in_the_next_line(self):
+        self.assertEqual(speak.plan_text("Dann führe ich `rootbridge backup\n--chats --work` aus und `x.sh` danach."),
+                         "Dann führe ich aus und danach.")
+        self.assertEqual(speak.plan_text("Ein ` allein\n- und `a_b` hier drin\n\nEnde ` hier."), "Ein allein\nund hier drin\nEnde hier.")
+
+    def test_a_line_without_code_stays_as_it_is(self):
+        text = "Erst dies, dann das:\nz. B. um 10:30 Uhr (vor dem Merge) ... weiter!"
+        self.assertEqual(speak.plan_text(text), speak.speakable(text))
+        self.assertEqual(speak.plan_text("Ein ` allein."), "Ein allein.")
+
+
 class TestSummary(unittest.TestCase):
     def test_the_whole_first_paragraph(self):
         self.assertEqual(speak.summary("PR #47 ist gemergt. Tests grün.\nZweiter Absatz."), "PR #47 ist gemergt. Tests grün.")
@@ -1520,11 +1545,11 @@ speak.run("1", "0")
         piper = self.piper_stub("piper-all", 'printf "%s\\n" "$line" >> "$OUT/piper.all"')
         data = json.loads(self.transcript(("a1", "assistant", [{"type": "text", "text": "Der Plan steht.\nDetails."}])))
         data.update(tool_name="ExitPlanMode",
-                    tool_input={"plan": "# Plan\n\nErst dies.\n\n- Dann das.\n\n```\ncode\n```\nZuletzt prüfen."})
+                    tool_input={"plan": "# Plan\n\nErst dies.\n\n- Dann das.\n\n```\ncode\n```\nZuletzt mit `test_x.sh` prüfen."})
         self.run_speak(["--progress"], json.dumps(data), RB_SPEAK_PIPER_PYTHON=piper)
         self.assertTrue(self.wait_for(lambda: (self.out_file("piper.all") or "").endswith("prüfen.\n")),
                         self.out_file("piper.all"))
-        self.assertEqual(self.out_file("piper.all"), "Der Plan steht.\nPlan\nErst dies.\nDann das.\nZuletzt prüfen.\n")
+        self.assertEqual(self.out_file("piper.all"), "Der Plan steht.\nPlan\nErst dies.\nDann das.\nZuletzt mit prüfen.\n")
 
     def test_a_plan_does_not_wait_long_for_its_call(self):
         data = json.loads(self.write_transcript(("u1", "user", "Plane das")))
