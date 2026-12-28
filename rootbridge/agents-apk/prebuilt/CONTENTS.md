@@ -1,18 +1,19 @@
-# What is inside the apps (looked at with `python3 -I`, zipfile, 2026-12-26)
+# What is inside the apps (looked at with `python3 -I`, zipfile, 2026-12-28)
 
-The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 4, built from commit a2043d09.
+The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 5, built from commit 4b2099c2.
 
 ## The code and the files
 
 The same in every app of this version, byte for byte: `classes.dex`, and under `lib/arm64-v8a/` the rest. The third column says where a file comes from, or its place in the
 guest. Those with a place in the guest are what `../make-guest-files.sh` makes from `../../guest` (made again from that commit and compared: equal). The files of Termux are
-equal to the ones in the packages whose checksums `../build.sh` names, `classes.dex` to the one of the test app that was tried on a phone.
+equal to the ones in the packages whose checksums `../build.sh` names, `classes.dex` is new in this version; the app of Claude was tried on a phone
+without root (Android 9), and in the other two only the manifest and the signature differ from it.
 
 ```
-e236f752ed82e5ffe0c451079c6933d57406c11f3a0acea3992b2c625c729b1f  classes.dex  ../src, built by ../build.sh
+d6b5bbea3b9ba6730b0e71ac581d02261e62b4eff253b45ed2882b7ce431e179  classes.dex  ../src, built by ../build.sh
 84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731  libandroid-shmem.so  libandroid-shmem 0.7 of Termux
-1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5  libproot-loader.so  the same package
-052423fcc8a4c8c67f7b438ef9970f4c2360a37d9cb7c06f863aaeaa2473c2bd  libproot.so  proot 5.1.107.105 of Termux, asks for libtalloc.so instead of libtalloc.so.2
+ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2  libproot-loader.so  the same package
+b1e7e4c58043d0d2d1f995d4727952d860130e62d3eaca222f5efe72682701c7  libproot.so  proot 5.1.107.106 of Termux, asks for libtalloc.so instead of libtalloc.so.2
 d7ea012ad75ea52ca84e047798737e5bf62c911f18238922bc2ba590b76a8b54  librbexchange.so  ../../termux/lib/rootbridge_exchange.py
 9b11f1717685b236152754514e98f6ec84ba80fe173ade223fcd6f5132c8d03a  librbf-androidsu.so  /usr/local/bin/androidsu
 85b901050205cfce8dc6f25a16fdeea5dda2e2521c267e80cd2c7c2940d351d7  librbf-auth-url-hook.py.so  /usr/local/lib/termux-rootbridge/auth-url-hook.py
@@ -68,10 +69,10 @@ Decoded from the apps; the source is `../AndroidManifest.xml.in`. `../build.sh` 
 
 ### `rootbridge-agent-claude.apk`
 
-SHA-256 `3651b4efb5f2bd72a2a3b679aa6f19d92b9c9cd17273f22fcc81c0b15b7f103f`
+SHA-256 `59e4b7794417ad065164c814444d5758c2d347ad78455b2325ba62c602244a4b`
 
 ```
-<manifest android:versionCode="4" android:versionName="4.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -90,10 +91,10 @@ SHA-256 `3651b4efb5f2bd72a2a3b679aa6f19d92b9c9cd17273f22fcc81c0b15b7f103f`
 
 ### `rootbridge-agent-codex.apk`
 
-SHA-256 `842c712a17317d01e5dbd54cab57609b1b05d5c2f5d6e24f601cca0981855c29`
+SHA-256 `7d4edfdbe53907461af9081df80b039e1336928e4bfaef3023a0fa2a5dae5990`
 
 ```
-<manifest android:versionCode="4" android:versionName="4.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -111,10 +112,10 @@ SHA-256 `842c712a17317d01e5dbd54cab57609b1b05d5c2f5d6e24f601cca0981855c29`
 
 ### `rootbridge-agent-opencode.apk`
 
-SHA-256 `279820dd40e41acc8f5ff1ee375750384f3c59c523b4abaa4fb9a703dd1a6026`
+SHA-256 `3ec5f50b66acf19f91758b4f10bc27b182b6c588354c9b14b870ed22c91df549`
 
 ```
-<manifest android:versionCode="4" android:versionName="4.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
