@@ -539,6 +539,7 @@ Standardmäßig an; `--no-voice` lässt es weg (gespeichert als `VOICE`, eine Ne
   **Musik und Anrufe:** Während vorgelesen wird, holt der Daemon in Termux über die Termux:API dieses Repositorys den Audio-Fokus für
   Sprache; Android dreht Musik leiser (wie bei einer Navi-App) und danach wieder auf. Während eines Telefonats wird nichts vorgelesen, ein
   eingehender Anruf beendet das Vorlesen. Die Musik wird leiser, sobald der erste Ton eines Textes bereit ist (nicht schon, solange er noch gerechnet wird), und bleibt nach dem letzten Text zwei Sekunden leise (`FOCUS_HOLD=` in der Termux-Konfiguration, 0 bis 60 Sekunden), damit sie zwischen zwei Texten nicht anschwillt. Mit der Standard-Termux:API spielt die Musik einfach weiter.
+  Wie ein Player darauf reagiert, entscheidet er selbst: In Poweramp muss die Option für kurze Audiofokus-Wechsel („Short Audio Focus Change“; Einstellungen, Audio, Audiofokus) an sein; auf einem Xperia (Android 9) pausierte es dann, statt leiser zu werden.
 
 **Auslöser ohne Root** (die Termux-App dieses Repositorys, `app/`, zeigt Android „Termux push to talk“ an; jeder führt `ptt toggle` aus: ein
 Ereignis, das erste startet das Sprechen, das nächste stoppt es):
