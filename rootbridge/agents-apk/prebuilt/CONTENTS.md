@@ -12,7 +12,7 @@ without root (Android 9), and in the other two only the manifest and the signatu
 ```
 d6b5bbea3b9ba6730b0e71ac581d02261e62b4eff253b45ed2882b7ce431e179  classes.dex  ../src, built by ../build.sh
 84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731  libandroid-shmem.so  libandroid-shmem 0.7 of Termux
-ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2  libproot-loader.so  the same package
+ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2  libproot-loader.so  proot 5.1.107.106 of Termux
 b1e7e4c58043d0d2d1f995d4727952d860130e62d3eaca222f5efe72682701c7  libproot.so  proot 5.1.107.106 of Termux, asks for libtalloc.so instead of libtalloc.so.2
 d7ea012ad75ea52ca84e047798737e5bf62c911f18238922bc2ba590b76a8b54  librbexchange.so  ../../termux/lib/rootbridge_exchange.py
 9b11f1717685b236152754514e98f6ec84ba80fe173ade223fcd6f5132c8d03a  librbf-androidsu.so  /usr/local/bin/androidsu

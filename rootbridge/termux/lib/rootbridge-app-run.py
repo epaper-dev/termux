@@ -43,6 +43,7 @@ SOUND = os.path.join(os.path.expanduser("~"), ".cache", "rootbridge-sound")    #
 Mirror = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rootbridge_exchange.py"))["Mirror"]
 BLOCK = 65536
 SOUND_IS_OFF = 3    # the exit status
+AM_LIMIT = 30       # seconds for the program that starts an app
 WINDOW = 1 << 20    # so much input may be on its way to a program that does not read it; no frame is larger
 sending = threading.Lock()
 
@@ -108,7 +109,11 @@ def call(am, package, seconds, late, secret=None, token=None):
         extras = ["--ei", "port", str(server.getsockname()[1]), "--es", "token", token]
         if secret:
             extras += ["--es", "secret", secret]
-        started = subprocess.run([os.environ.get("RB_AM_CMD", "am"), *am, *extras], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        try:
+            started = subprocess.run([os.environ.get("RB_AM_CMD", "am"), *am, *extras], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                     timeout=AM_LIMIT)
+        except subprocess.TimeoutExpired:
+            fail("Android hat die App %s nach %d Sekunden noch nicht gestartet" % (package, AM_LIMIT))
         output = (started.stdout + started.stderr).strip()
         if started.returncode or "Error" in output or "Exception" in output:
             fail("Die App %s lässt sich nicht starten. Ist sie installiert?\n%s" % (package, output[-500:]))

@@ -25,7 +25,30 @@ app_has_guest() {
 # app_file <package>: the file of an installed app. Android lets every app read it, so nobody has to believe what the app says about itself.
 app_file() { pm path "$1" < /dev/null 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
 
-# app_state <agent> <SHA-256 of the current app>: aktuell, veraltet, ohne App or fremd (signed with another key: Android takes no update for it)
+# app_newer <app file>: its versionCode is higher than the number of our release (RELEASE: agent-apps-5). Android puts no older app over it
+RB_APP_NEWER="neuer als die von dieser Rootbridge, sie bleibt"
+app_newer() {
+    local release
+    release="$(cat "$RB_LIB_DIR/agents-apk/RELEASE")"
+    python3 -I - "$1" "${release##*-}" 2>/dev/null <<'PY'
+import struct, sys, zipfile
+data = zipfile.ZipFile(sys.argv[1]).read("AndroidManifest.xml")     # compiled: parts with kind, size of the head, size
+at, ids = 8, ()
+while True:
+    kind, head, size = struct.unpack_from("<HHI", data, at)
+    if kind == 0x180:       # the numbers of the attribute names
+        ids = struct.unpack_from("<%dI" % ((size - head) // 4), data, at + head)
+    if kind == 0x102:       # the first element: <manifest>
+        break
+    at += size
+first, step, count = struct.unpack_from("<HHH", data, at + head + 8)
+attributes = [struct.unpack_from("<IIIHBBI", data, at + head + first + step * i) for i in range(count)]
+version, = [a[6] for a in attributes if a[1] < len(ids) and ids[a[1]] == 0x0101021B]     # android:versionCode
+sys.exit(version <= int(sys.argv[2]))
+PY
+}
+
+# app_state <agent> <SHA-256 of the current app>: aktuell, neuer, veraltet, ohne App or fremd (signed with another key: Android takes no update for it)
 app_state() {
     local file sum cert
     file="$(app_file "$RB_AGENT_PACKAGE.$1")"
@@ -33,6 +56,7 @@ app_state() {
     read -r sum cert <<< "$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$file" 2>/dev/null)"
     if [ "$cert" != "$RB_AGENT_CERT" ]; then echo fremd
     elif [ "$sum" = "$2" ]; then echo aktuell
+    elif app_newer "$file"; then echo neuer
     else echo veraltet; fi
 }
 
@@ -113,6 +137,8 @@ app_renew() {
             app_idle check "$agent" <&3 && app_put "$agent" "$RB_LIB_DIR/agents-apk/rootbridge-agent-$agent.apk" "$sum" <&3 || { rb_audit AGENTS-RENEW 1 "$agent"; rc=1; continue; }
             rb_audit AGENTS-RENEW 0 "$agent"
             echo "$agent: erneuert"
+        elif [ "$state" = neuer ]; then
+            echo "$agent: $RB_APP_NEWER"
         else
             echo "$agent: $state"
         fi

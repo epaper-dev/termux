@@ -119,6 +119,10 @@ printf 'claude\ncodex\n' > "$CFG/separation"; : > "$CFG/separation-apps"; echo c
 apk "$INST/$PKG.claude" "old claude" ours; cp "$LIB/agents-apk/rootbridge-agent-codex.apk" "$INST/$PKG.codex"
 rb agents-renew --check
 check "agents-renew --check: nennt nur"                     "0 1 1 0" "$RC $(said '^claude: veraltet$') $(said '^codex: aktuell$') $(called '^open')"
+python3 -I "$ROOT/tests/fake_apk.py" "$INST/$PKG.claude" "newer claude" ours 10; rb agents-renew --update
+check "agents-renew: eine neuere App bleibt, Android bekommt keine ältere" "0 1 0" "$RC $(said '^claude: neuer als') $(called '^open')"
+check "RELEASE endet mit der Fassung der Apps (app_newer)"  3 "$(grep -c "versionCode=\"$(sed 's/.*-//' "$ROOT/agents-apk/prebuilt/RELEASE")\"" "$ROOT/agents-apk/prebuilt/CONTENTS.md")"
+apk "$INST/$PKG.claude" "old claude" ours
 touch "$INST/busy"; rb agents-renew claude
 check "agents-renew: eine Sitzung läuft"                    "1 1 0" "$RC $(said 'läuft noch eine Sitzung von claude') $(called '^open')"
 rm "$INST/busy"; rb agents-renew codex

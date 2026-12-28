@@ -93,10 +93,13 @@ printf '#!/bin/bash\necho "pkill $*" >> "$STUB_LOG"\nexit 1\n' > "$T/vstubs/pkil
 cat > "$T/vstubs/pactl" <<'EOF'
 #!/bin/bash
 echo "pactl $*" >> "$STUB_LOG"
+# a server that hangs: pactl waits (STUB_HANG: every server, pa.hangs: the one with that pid)
+if [ -n "${STUB_HANG:-}" ] || [ "$(cat "$STUB_STATE/pa.hangs" 2>/dev/null)" = "$(cat "$STUB_STATE/pa.running" 2>/dev/null || echo -)" ]; then exec sleep 60; fi
 case "$1 $2" in
     "list short") [ -z "${STUB_LIST_FAIL:-}" ] || exit 1; [ -e "$STUB_STATE/source" ] && printf '1\tOpenSL_ES_source\tmodule-sles-source.c\ts16le 2ch 44100Hz\tIDLE\n'; exit 0 ;;
     "unload-module module-sles-source") rm -f "$STUB_STATE/source" ;;
-    "load-module module-sles-source") [ -e "$STUB_STATE/perm" ] || { echo "Failure: Module initialization failed" >&2; exit 1; }; touch "$STUB_STATE/source"; exit 0 ;;
+    "load-module module-sles-source") [ -z "${STUB_HANG_LOAD:-}" ] || { cp "$STUB_STATE/pa.running" "$STUB_STATE/pa.hangs"; exec sleep 60; }
+        [ -e "$STUB_STATE/perm" ] || { echo "Failure: Module initialization failed" >&2; exit 1; }; touch "$STUB_STATE/source"; exit 0 ;;
 esac
 exit 0
 EOF
@@ -121,7 +124,7 @@ cat > "$T/vstubs/pgrep" <<'EOF'
 [ "$*" = "-x pulseaudio" ] || exit 1
 found=1
 for pid in $(cat "$STUB_STATE/pa.servers" "$STUB_STATE/pa.stubborn" 2>/dev/null); do
-    grep -qx "$pid" "$STUB_STATE/pa.stubborn" 2>/dev/null || kill -0 "$pid" 2>/dev/null || continue
+    grep -qx "$pid" "$STUB_STATE/pa.stubborn" 2>/dev/null || { kill -0 "$pid" 2>/dev/null && ! grep -qs '^State:[[:space:]]*Z' "/proc/$pid/status"; } || continue   # Z: has ended
     tracer=0; grep -qx "$pid" "$STUB_STATE/pa.guest" 2>/dev/null && tracer=4242
     # STUB_NOSTATUS: no status; the /proc entry exists only for a living process
     if [ "${STUB_NOSTATUS:-0}" = 1 ]; then kill -0 "$pid" 2>/dev/null && mkdir -p "$RB_PROC_DIR/$pid"; echo "$pid"; found=0; continue; fi
@@ -134,6 +137,7 @@ printf '#!/bin/bash\nexec "$@"\n' > "$T/vstubs/setsid"
 chmod +x "$T/bin/rootbridge" "$T/bin/rootbridge-daemon" "$T/stubs"/* "$T/vstubs"/*
 mkdir -p "$T/state"
 STUB_FAKEPA="$(command -v sleep)"
+export PA_LIMIT=60 APP_LIMIT=60     # a busy machine is not a server that hangs; the tests of the limits set their own
 export STUB_LOG="$T/stub.log" STUB_STATE="$T/state" BRIDGE_DIR="$T/bridge" STUB_FAKEPA RB_PROC_DIR="$T/proc"
 RBC="$T/home/.config/termux-rootbridge/config"
 rb() {   # rb [env VAR=..] <args...>: the copied rootbridge, voice stubs on the PATH; exit code in $RC
@@ -146,7 +150,11 @@ reset_pa() {   # also ends the stand-in servers
     kill $(cat "$T/state/pa.servers" 2>/dev/null) 2>/dev/null; rm -rf "$T/state"/* "$T/proc"/*
 }
 spawn_pa() { "$STUB_FAKEPA" 600 > /dev/null 2>&1 & echo $! >> "$T/state/pa.servers"; LAST_PA=$!; }   # a server --check does not know
-alive() { local n=0 pid; for pid in "$@"; do kill -0 "$pid" 2>/dev/null && n=$((n + 1)); done; echo "$n"; }
+alive() {   # without the ones that have ended and whose parent has not noticed yet (Z)
+    local n=0 pid
+    for pid in "$@"; do kill -0 "$pid" 2>/dev/null && ! grep -qs '^State:[[:space:]]*Z' "/proc/$pid/status" && n=$((n + 1)); done
+    echo "$n"
+}
 calls() { grep -c -- "$1" "$STUB_LOG" || true; }
 : > "$RBC"; reset_pa
 
@@ -215,11 +223,23 @@ print('{"version":5,"microphone":true,"microphoneTrouble":"21:04:05 Android star
 EOF
 rb bash "$T/bin/rootbridge" voice status
 check "voice status nennt den letzten Ausfall des Mikrofons" 1 "$(count "$T/out.txt" '^  letzter Ausfall: 21:04:05 Android startet die Aufnahme nicht$')"
+printf 'import time\ntime.sleep(20)\n' > "$T/lib/termux-rootbridge/rootbridge-app-run.py"
+rb env APP_LIMIT=1 bash "$T/bin/rootbridge" voice status
+check "voice status: die App hängt: nach der Frist sagt er es" "0 1" "$RC $(count "$T/out.txt" 'die App von Claude gibt keine Auskunft')"
 rm "$T/lib/termux-rootbridge/rootbridge-app-run.py"
 rm "${RBC%/*}/separation"
 rb bash "$T/bin/rootbridge" voice start
 check "ohne Trennung nimmt wieder PulseAudio auf"         "1 1" "$(calls '^pactl load-module module-sles-source$') $(count "$T/out.txt" 'Mikrofon: *ok')"
 rm "$T/home/.cache/rootbridge-app-microphone"
+# PulseAudio runs, but answers nobody
+cp "$T/state/pa.running" "$T/state/pa.hangs"
+rb env PA_LIMIT=1 bash "$T/bin/rootbridge" voice status
+check "PulseAudio hängt: voice status sagt es und endet"  "0 1 0" "$RC $(count "$T/out.txt" 'PulseAudio antwortet nicht') $(count "$T/out.txt" 'Mikrofon:')"
+rb env PA_LIMIT=8 bash "$T/bin/rootbridge" voice start
+check "PulseAudio hängt: voice start startet ihn neu"     "0 1 1" "$RC $(calls '^pulseaudio --start') $(count "$T/out.txt" 'Mikrofon: *ok')"
+rb env PA_LIMIT=1 STUB_HANG=1 bash "$T/bin/rootbridge" voice start
+check "auch der neue antwortet nicht: Meldung statt Warten" "1 1 1" "$RC $(calls '^pulseaudio --start') $(count "$T/out.txt" 'PulseAudio läuft, antwortet aber nicht')"
+rb bash "$T/bin/rootbridge" voice start
 printf 'VOICE=off\nSPEAK=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" voice start
 check "nur Vorlesen: der Server mit Mikrofon startet neu, ohne Nachladen von Modulen" "1 1 0" \
@@ -976,6 +996,12 @@ env HOME="$SH" PREFIX="$SP" PATH="$T/sbindir:$T/sstubs:$PATH" ROOTBRIDGE_ALLOW_G
     ROOTBRIDGE_FORCE_INTERACTIVE=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice > "$T/install.log" 2>&1 < /dev/null
 check "Setup mit Berechtigung: kein Root-Befehl"           0 "$(count "$ILOG" '^su ')"
 check "Setup mit Berechtigung: Meldung 'Mikrofon: ok'"     1 "$(count "$T/install.log" 'Mikrofon: ok')"
+sinst env PA_LIMIT=1 STUB_HANG=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice
+check "Setup, PulseAudio hängt: sagt es, geht ohne Mikrofon weiter, kein Root-Befehl" "0 1 1 0" \
+    "$IRC $(count "$T/install.log" 'PulseAudio läuft, antwortet aber nicht') $(count "$T/install.log" 'Es geht ohne Mikrofon weiter') $(count "$ILOG" '^su ')"
+sinst env PA_LIMIT=4 STUB_HANG_LOAD=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice
+check "Setup, PulseAudio hängt erst beim Laden des Mikrofons: ebenso" "0 1 1 0" \
+    "$IRC $(count "$T/install.log" 'PulseAudio antwortet nicht') $(count "$T/install.log" 'Es geht ohne Mikrofon weiter') $(count "$ILOG" '^su ')"
 # --no-setup never asks for root
 sinst bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --no-setup --voice
 check "--no-setup: kein Root-Befehl"                       0 "$(count "$ILOG" '^su ')"

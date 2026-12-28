@@ -20,7 +20,7 @@ phone() {
 phone one
 mkdir -p "$T/bin" "$T/stubs" "$L/agents-apk"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-renew.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$L/"
+cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-renew.sh" "$ROOT/termux/lib/rootbridge-apkcert.py" "$ROOT/termux/lib/rootbridge-apps.sh" "$L/"
 CERT="$(printf release | sha256sum | cut -d' ' -f1)"
 for n in claude codex opencode; do python3 -I "$ROOT/tests/fake_apk.py" "$L/agents-apk/rootbridge-agent-$n.apk" "new $n" release; done
 echo apps-9 > "$L/agents-apk/RELEASE"; (cd "$L/agents-apk" && sha256sum -- *.apk > SHA256SUMS)
@@ -46,13 +46,13 @@ cat > "$T/stubs/pm" <<'STUB'
 #!/bin/bash
 # apps/<package>/{base.apk,uid,grants}; next: the number that the next new app gets
 d="$STUB_ANDROID/apps"
-echo "pm $*" >> "$STUB_LOG"
 fail() { echo "Failure [$1]"; exit 1; }
 key() { [[ "$(<"$1")" == *throwaway* ]] 2>/dev/null && echo throwaway || echo release; }
 case "$1" in
     list) [ ! -d "$d/$4" ] || echo "package:$4 uid:$(<"$d/$4/uid")"; exit ;;
     path) [ ! -d "$d/$2" ] || echo "package:$d/$2/base.apk"; exit ;;
 esac
+echo "pm $*" >> "$STUB_LOG"
 . "${0%/*}/step.sh"
 case "$1" in
     install)
@@ -191,6 +191,19 @@ check "--update, eine App lässt sich nicht laden: die andere wird erneuert" "1 
 cp "$T/away" "$A/apps/$P.codex/base.apk"; run '' --update
 check "--update, alle aktuell: nichts zu laden" "0 claude: aktuell codex: aktuell opencode: ohne App" "$RC $(paste -sd' ' "$D/out.txt")"
 mv "$T/away" "$NEW"
+
+# --- an app that is newer than the release of this Rootbridge (apps-9)
+for v in 9 10; do python3 -I "$ROOT/tests/fake_apk.py" "$T/v$v.apk" "other" release "$v"; done
+python3 -I "$ROOT/tests/fake_apk.py" "$T/v10-throwaway.apk" "other" throwaway 10
+fresh; app claude "$T/v10.apk" 10209; app codex "$T/v10-throwaway.apk" 10232; app opencode "$T/v9.apk" 10233
+run '' --check
+check "--check: eine neuere App heißt nicht veraltet, mit anderem Schlüssel oder gleicher Fassung schon" \
+    "0 claude: neuer als die von dieser Rootbridge, sie bleibt codex: veraltet opencode: veraltet" "$RC $(paste -sd' ' "$D/out.txt")"
+run '' --update
+check "--update: die neuere App bleibt, Android bekommt keine ältere" "0 1 1 0" \
+    "$RC $(said 'claude: neuer') $(said 'opencode: erneuert') $(grep -c "pm install.*$P.claude" "$STUB_LOG")"
+run j claude
+check "agents-renew NAME: die neuere App bleibt" "1 1 0" "$RC $(said 'claude: neuer') $(grep -c . <(grep claude "$STUB_LOG"))"
 
 # --- --update: only the apps with the same key, their numbers and files stay
 updates() { grep -c 'pm install' "$STUB_LOG"; }
