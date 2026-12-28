@@ -221,7 +221,7 @@ Optionen: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`
 `--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex` (`--claude` / `--codex` schalten ein Programm wieder an, siehe [Codex neben Claude Code](#codex-neben-claude-code)). Der Installer ist idempotent, sichert Geändertes und migriert die
 alte v1-Popup-Bridge.
 
-**Widgets.** Mit der App Termux:Widget gibt es drei Verknüpfungen: **Claude** (an die Claude-Code-Sitzung anhängen), **Codex** (eigenes Termux-Fenster mit eigener tmux-Sitzung `ubuntu-codex`, siehe
+**Widgets.** Mit der App Termux:Widget gibt es vier Verknüpfungen: **Claude** (an die Claude-Code-Sitzung anhängen), **Claude neu** (eine neue Unterhaltung statt der laufenden, nach einer Rückfrage), **Codex** (eigenes Termux-Fenster mit eigener tmux-Sitzung `ubuntu-codex`, siehe
 [Codex neben Claude Code](#codex-neben-claude-code)) und **Ubuntu** (normale Ubuntu-Shell). Der Installer legt sie zusammen
 mit dem Widget-Icon in `~/.shortcuts` ab (`termux/shortcuts/icons/widget.png`, kopiert nach `~/.shortcuts/icons/<Name>.png`,
 für alle dasselbe; `tools/make-widget-icon.py` erzeugt es aus dem Logo `termux/shortcuts/icons/logo.png`). Das bunte Icon der
@@ -252,8 +252,10 @@ Mit `bash install.sh --remote-name boox-max-lumi` setzt oder änderst du ihn ohn
 Name beziehungsweise `android` verwendet; bei einer Installation nur mit Codex entfällt die Frage.
 
 **Fortsetzen und neue Unterhaltung.** Claude Code startet immer mit `--continue`, Codex mit `codex resume --last`
-(nach der ersten gespeicherten Unterhaltung; die allererste startet frisch). Es gibt kein zweites Claude-Fenster und kein
-Widget **Claude Neu** mehr: Eine neue Unterhaltung beginnst du in Claude Code mit `/clear`. Beim Start mit `--continue` prüft
+(nach der ersten gespeicherten Unterhaltung; die allererste startet frisch). Es gibt kein zweites Claude-Fenster.
+Eine neue Unterhaltung beginnst du in Claude Code mit `/clear`, oder mit dem Widget **Claude neu** beziehungsweise
+`rootbridge new`: Nach einer Rückfrage endet das laufende Gespräch, und Claude Code startet im selben Fenster frisch, mit einer neuen Remote-Control-Sitzung unter dem
+Gerätenamen (`/clear` behält die alte samt Titel). Das alte Gespräch holst du mit `/resume` zurück. Beim Start mit `--continue` prüft
 der Starter zuerst die lokal gespeicherten Unterhaltungen für den aktuellen Arbeitsordner. Fehlt eine passende Unterhaltung mit Nachrichten, startet Claude automatisch neu;
 nach der ersten gespeicherten Unterhaltung wird wieder fortgesetzt. Die Prüfung berücksichtigt `CLAUDE_CONFIG_DIR`
 und benötigt weder eine Anmeldung noch einen API-Aufruf.
@@ -462,6 +464,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 |---|---|
 | `rootbridge start` | Daemon + Session; mit `--no-attach` im Hintergrund (Termux:Boot ruft das nach einem Neustart auf) |
 | `claude` / `rootbridge attach claude` | Claude-Code-Sitzung öffnen oder an die laufende Sitzung anhängen (Widget **Claude**) |
+| `rootbridge new` | neue Unterhaltung mit Claude Code statt der laufenden (Widget **Claude neu**; fragt vorher) |
 | `codex` / `rootbridge attach codex` | an die Codex-Sitzung `ubuntu-codex` anhängen (Widget **Codex**; wird angelegt, wenn sie fehlt), in einem eigenen Termux-Fenster |
 | `ubuntu` / `rootbridge shell` | normale Ubuntu-Shell in diesem Terminal (startet den Daemon für `androidsu`, aber weder Claude Code noch eine tmux-Sitzung; Widget „Ubuntu“) |
 | `rootbridge attach` | Standardprogramm öffnen: Claude Code, bei einer Installation ohne Claude Code stattdessen Codex |

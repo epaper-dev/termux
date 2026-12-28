@@ -163,6 +163,11 @@ check "Eine Sitzung läuft in der App"                      "1 1" "$(called '^co
 check "Der Austauschordner gehört nur Termux"              700 "$(stat -c %a "$H/.rootbridge-agents/bridge/codex")"
 check "Die Konfiguration des alten Gastes und die Einstellungen kommen mit" 1 \
       "$(called "^variants settings-codex-review-speak,language-de,no-microphone conf REVIEWERS=codex \$")"
+mv "$T/stubs/tmux" "$T/tmux.keep"
+printf '#!/bin/bash\necho "tmux $*" >> "$LOG"\n[ "$1" != list-windows ] || echo claude\n' > "$T/stubs/tmux"; chmod +x "$T/stubs/tmux"
+rb j new
+check "new: Claude frisch im selben Fenster, in seiner App, ohne su" "0 1 0" "$RC $(called '^tmux respawn-window -k -t =[^ ]*:claude .*agent-run claude .*/rootbridge-claude --new$') $(called '^su')"
+mv "$T/tmux.keep" "$T/stubs/tmux"
 cp "$CFG/config" "$T/config.keep"; echo VOICE=on >> "$CFG/config"; touch "$APPS/codex.sound" "$APPS/claude.sound"
 rb "" agent-run codex true
 check "Ton über die App"                                   "1 0" \

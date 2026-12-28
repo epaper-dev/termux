@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Termux:Widget shortcut: a new conversation with Claude Code in place of the running one (asks first).
+# Widget shells do not read ~/.bashrc: reload the Termux settings here as well.
+if command -v termux-reload-settings >/dev/null 2>&1; then termux-reload-settings; fi
+exec rootbridge new

@@ -683,7 +683,7 @@ check "install.sh --codex: Codex-Kurzbefehl nach source verfügbar" "alias codex
 
 irun --no-claude
 check "install.sh --no-claude: läuft"                      0 "$IRC"
-check "install.sh --no-claude: Claude-Widget entfernt"     nein "$(has "$H/.shortcuts/Claude")"
+check "install.sh --no-claude: Claude-Widgets entfernt"    "nein nein" "$(has "$H/.shortcuts/Claude") $(has "$H/.shortcuts/Claude neu")"
 check "install.sh --no-claude: Kopie des alten Widgets in backups" 1 "$(ls "$H/.rootbridge/backups"/Claude.old-* 2>/dev/null | wc -l | tr -d ' ')"
 check "install.sh --no-claude: Codex-Widget und Ubuntu bleiben" "ja ja" "$(has "$H/.shortcuts/Codex") $(has "$H/.shortcuts/Ubuntu")"
 check "install.sh --no-claude: Gast bekommt --claude no"   1 "$(guestargs | grep -c -- '--claude no --codex yes')"
@@ -778,7 +778,7 @@ ROOTBRIDGE_GUEST_HOME=/root irun --setup
 check "Gast mit nie zur Aufnahme, ohne Piper: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
 rm -rf "${GROOT:?}/usr/bin" "${GROOT:?}/root"
 
-# The widget "Claude Neu" is gone: ours of an earlier install is removed (with a copy), a script of the user stays.
+# The widget "Claude Neu" gave way to "Claude neu": ours of an earlier install is removed (with a copy), a script of the user stays.
 irun --claude --codex
 printf '#!/usr/bin/env bash\nexec rootbridge attach claude --new\n' > "$H/.shortcuts/Claude Neu"
 irun --claude --codex

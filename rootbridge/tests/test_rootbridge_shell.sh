@@ -40,6 +40,8 @@ cat > "$T/stubs/tmux" <<'EOF'
 #!/bin/bash
 echo "tmux $*" >> "$STUB_LOG"
 [ "$1" = has-session ] && exit "${STUB_HAS_SESSION:-1}"
+[ "$1" != list-windows ] || echo "${STUB_WINDOW:-}"
+[ "$1" != respawn-window ] || exit "${STUB_RESPAWN:-0}"
 if [ "$1" = list-clients ]; then
     [ -z "${STUB_LIST_FAIL:-}" ] || { echo "no server running" >&2; exit 1; }
     [ -z "${STUB_CLIENTS:-}" ] || echo "0 /dev/pts/9"
@@ -116,6 +118,29 @@ check "attach, nur ein Steuer-Client: hängt sich an"    1 "$(calls '^tmux attac
 rb env STUB_HAS_SESSION=0 STUB_LIST_FAIL=1 bash "$T/bin/rootbridge" attach
 check "attach, Clients nicht lesbar: nichts getrennt, hängt sich an" 1 "$(calls '^tmux attach -t =ubuntu$')"
 check "attach, Clients nicht lesbar: Warnung"          1 "$(grep -c 'Clients der Sitzung sind nicht lesbar' "$T/out.txt")"
+
+# --- new: a new conversation in place of the running one, asked first
+NEW="proot-distro login ubuntu $ISO -- /usr/local/bin/rootbridge-claude --new"
+rb bash "$T/bin/rootbridge" new < /dev/null
+check "new ohne Sitzung: startet Claude frisch, ohne Frage" "0 1 0" "$RC $(calls "^tmux new-session -d -s ubuntu -n claude $NEW\$") $(grep -c 'j/N' "$T/out.txt")"
+check "new ohne Sitzung: hängt sich an"                1 "$(calls '^tmux attach -t =ubuntu$')"
+rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" new < /dev/null
+check "new, Sitzung ohne Fenster von Claude: Fenster mit frischem Claude" "0 1 0" "$RC $(calls "^tmux new-window -d -t =ubuntu: -n claude $NEW\$") $(calls '^tmux respawn-window')"
+rb env STUB_HAS_SESSION=0 STUB_WINDOW=claude bash "$T/bin/rootbridge" new <<< j
+check "new bei laufendem Claude, ja: dasselbe Fenster, frisch" "0 1" "$RC $(calls "^tmux respawn-window -k -t =ubuntu:claude $NEW\$")"
+check "new bei laufendem Claude, ja: kein zweites Fenster, hängt sich an" "0 0 1" "$(calls '^tmux new-window') $(calls '^tmux new-session') $(calls '^tmux attach -t =ubuntu$')"
+for a in n ""; do
+    rb env STUB_HAS_SESSION=0 STUB_WINDOW=claude bash "$T/bin/rootbridge" new <<< "$a"
+    check "new bei laufendem Claude, Antwort '$a': nichts geändert" "0 1 0 0" "$RC $(grep -c 'Nichts geändert' "$T/out.txt") $(calls '^tmux respawn-window') $(calls '^tmux attach')"
+done
+rb env STUB_HAS_SESSION=0 STUB_WINDOW=claude bash "$T/bin/rootbridge" new < /dev/null
+check "new bei laufendem Claude, keine Antwort möglich: nichts geändert" "0 0" "$RC $(calls '^tmux respawn-window')"
+rb env STUB_HAS_SESSION=0 STUB_WINDOW=claude STUB_RESPAWN=1 bash "$T/bin/rootbridge" new <<< j
+check "new, tmux scheitert: Meldung, Exit 1"           "1 1" "$RC $(grep -c 'ließ sich nicht neu starten' "$T/out.txt")"
+rb bash "$T/bin/rootbridge" new codex
+check "new mit Angabe: abgelehnt, nichts gestartet"    "1 0" "$RC $(calls '^tmux ')"
+rb env STUB_HAS_SESSION=0 STUB_WINDOW=claude bash "$T/bin/rootbridge" attach
+check "attach danach: kein --new"                      0 "$(calls ' --new')"
 
 # --- help text and widget
 check "help nennt: shell startet Claude Code nicht"    1 "$(bash "$T/bin/rootbridge" help 2>&1 | grep -c 'does not start Claude Code')"
