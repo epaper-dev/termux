@@ -37,15 +37,24 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Termux deletes a package version from its archive as soon as the next one is there: build.sh keeps the ones it
+      # checked (proot and its two libraries) in this folder, and checks them again each time. A cache that is not used
+      # for 7 days goes; a pull request reads the one of its base branch, and what it saves stays its own.
+      - name: Keep the packages of Termux
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/termux-debs
+          key: rootbridge-termux-debs-${{ hashFiles('rootbridge/agents-apk/build.sh') }}
+          restore-keys: rootbridge-termux-debs-
       - name: Build, sign and check the three apps
-        run: bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/apks"
+        run: RB_DEB_CACHE="$RUNNER_TEMP/termux-debs" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/apks"
       - name: "Checksums of the apps (log and run summary; rootbridge agents-install shows the ones to compare)"
         run: |
           { echo '### SHA-256 of the agent apps'; echo '```'; (cd "$RUNNER_TEMP/apks" && sha256sum rootbridge-agent-*.apk); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       # the same apps under another name, to try them out on a phone beside the real ones
       - name: Build the test apps
         if: inputs.signing != 'release-key'
-        run: PACKAGE=dev.epaper.rootbridge.agenttest LABEL="Rootbridge Test" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/test-apks"
+        run: PACKAGE=dev.epaper.rootbridge.agenttest LABEL="Rootbridge Test" RB_DEB_CACHE="$RUNNER_TEMP/termux-debs" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/test-apks"
       - uses: actions/upload-artifact@v6
         if: inputs.signing != 'release-key'
         with:
