@@ -220,6 +220,7 @@ BINDIR=/usr/local/bin
 CONF=/etc/termux-rootbridge.conf
 MANAGED_DIR=/etc/claude-code
 MANAGED="$MANAGED_DIR/managed-settings.json"
+SPEAK_SKILL="$MANAGED_DIR/.claude/skills/speak/SKILL.md"
 BRIDGE_DIR=/data/data/com.termux/files/home/.rootbridge
 HOME_DIR="${ROOTBRIDGE_GUEST_HOME:-/root}"
 BEGIN='# >>> termux-rootbridge >>>'
@@ -457,6 +458,13 @@ PY
     rm -f "$msgs"
 }
 
+# drop_speak_skill: the command /speak goes (a managed skill of your own with that name stays)
+drop_speak_skill() {
+    grep -qs termux-rootbridge "$ROOT$SPEAK_SKILL" || return 0
+    rm -f "$ROOT$SPEAK_SKILL"
+    ( cd "$ROOT$MANAGED_DIR" && rmdir -p .claude/skills/speak ) 2>/dev/null || true
+}
+
 unmerge_managed() {
     [ -f "$ROOT$MANAGED" ] || return 0
     python3 -I - "$ROOT$MANAGED" <<'PY'
@@ -499,6 +507,7 @@ PY
 if [ "$UNINSTALL" = 1 ]; then
     say "== Gast: Deinstallation"
     unmerge_managed
+    drop_speak_skill
     for f in androidsu rootbridge-open rootbridge-claude rootbridge-codex rootbridge-opencode rootbridge-update rootbridge-apt rootbridge-speak rootbridge-speak-play rootbridge-ptt-watch; do rm -f "$ROOT$BINDIR/$f"; done
     [ -L "$ROOT$BINDIR/xdg-open" ] && rm -f "$ROOT$BINDIR/xdg-open"
     rm -rf "$ROOT$LIBDIR" "$ROOT/var/lib/termux-rootbridge"
@@ -594,6 +603,8 @@ if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
     put "$SRC/claude/speak-english.txt" "$LIBDIR/speak-english.txt"
     put "$SRC/claude/speak-server.py" "$LIBDIR/speak-server.py"
     put "$SRC/bin/rootbridge-speak"  "$BINDIR/rootbridge-speak"
+    # Claude Code refuses a command that it does not know before any hook sees it
+    put "$SRC/claude/speak-skill.md" "$SPEAK_SKILL" 644
     # plays the sound of speak.py for the agents under their own user numbers (RB_SPEAK_PLAY; no PulseAudio cookie there)
     put "$SRC/bin/rootbridge-speak-play" "$BINDIR/rootbridge-speak-play"
     # the language speak.py reads in (its Piper voice, Articulino's language): from the installer; without --language the
@@ -619,6 +630,7 @@ if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
 else
     rm -f "$ROOT$LIBDIR/speak.py" "$ROOT$LIBDIR/speak-english.txt" "$ROOT$LIBDIR/speak-server.py" "$ROOT$BINDIR/rootbridge-speak" \
           "$ROOT$BINDIR/rootbridge-speak-play" "$ROOT$LIBDIR/no-microphone" "$ROOT$LIBDIR/language"
+    drop_speak_skill
 fi
 # rootbridge-hook.py hands the refusals of the Termux daemon to the agent that asked (Claude Code and Codex)
 put "$SRC/claude/rootbridge-hook.py" "$LIBDIR/rootbridge-hook.py"

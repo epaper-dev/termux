@@ -559,6 +559,7 @@ Ereignis, das erste startet das Sprechen, das nächste stoppt es):
   * Ab jetzt immer ganze Antworten (wie `rootbridge voice speak all`): „Lies immer alles vor“, „Lies mir immer alles vor“, „Lese immer alles vor“, „Lies ab jetzt alles vor“, „Lies ab jetzt immer alles vor“, „Always read everything“, „Always read the whole answer“
   * Ab jetzt nur die Kurzfassung (wie `rootbridge voice speak first`): „Lies nur die Kurzfassung vor“, „Lies immer nur die Kurzfassung vor“, „Lies ab jetzt nur die Kurzfassung vor“, „Lies die Kurzfassung vor“, „Lies mir die Kurzfassung vor“, „Lese mir die Kurzfassung vor“, „Lies nur die Zusammenfassung vor“, „Lies nur das Wichtigste vor“, „Read only the summary“, „Read only the short version“, „Always read only the summary“
   * Diese Liste zeigen: „Welche Sprachbefehle gibt es“, „Zeige die Sprachbefehle“, „Zeig mir die Sprachbefehle“, „Zeige mir die Sprachbefehle“, „Show the speech commands“
+  * Getippt geht es auch kürzer: `/speak on`, `/speak off`, `/speak stop`, `/speak all` (ab jetzt ganze Antworten), `/speak short` (ab jetzt nur die Kurzfassung) und `/speak status` (zeigt, was eingestellt ist).
 * **Langer Druck auf Home**: Einstellungen, Apps, Standard-Apps, Digitaler Assistent, „Termux push to talk“. Manche Telefone zeigen diese Auswahl
   nicht (das Hisense A9 nicht); die App ist trotzdem ein gültiger Assistent, und mit Root setzt du ihn selbst:
   `rootbridge voice assistant on` (zurück mit `off`, prüfen mit `status`). „Beenden erzwingen“ von Termux in den App-Infos nimmt Termux die

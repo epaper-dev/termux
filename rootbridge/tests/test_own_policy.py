@@ -44,7 +44,9 @@ class OwnPolicy(unittest.TestCase):
 
     def test_what_the_installer_makes_is_not_your_own(self):
         self.assertTrue(os.path.exists(self.settings) and os.path.exists(self.requirements))
-        for path in (self.settings, self.requirements):
+        skill = self.guest + "/etc/claude-code/.claude/skills/speak/SKILL.md"
+        self.assertTrue(os.path.exists(skill))
+        for path in (self.settings, self.requirements, skill):
             shutil.copy(path, path + ".bak-20260101000000")
         self.assertEqual(self.own(), [])
         shutil.rmtree(self.guest + "/etc")
@@ -87,6 +89,21 @@ class OwnPolicy(unittest.TestCase):
         os.mkdir(self.guest + "/etc/claude-code/managed-settings.d")
         open(self.guest + "/etc/codex/managed_config.toml", "w").close()
         self.assertEqual(self.own(), ["/etc/claude-code/managed-settings.d", "/etc/codex/managed_config.toml"])
+
+    def test_managed_skills_of_your_own(self):
+        skills = self.guest + "/etc/claude-code/.claude/skills"
+        os.mkdir(skills + "/mine")
+        open(skills + "/mine/SKILL.md", "w").close()
+        open(skills + "/speak/notes.md", "w").close()
+        os.symlink("/root/skills", skills + "/linked")
+        at = "/etc/claude-code/.claude/skills/"
+        self.assertEqual(sorted(self.own()), [at + "linked", at + "mine/SKILL.md", at + "speak/notes.md"])
+        with open(skills + "/speak/SKILL.md", "w") as fh:      # the installer leaves it there without reading aloud
+            fh.write("mine")
+        self.assertIn(at + "speak/SKILL.md", self.own())
+        shutil.rmtree(self.guest + "/etc/claude-code/.claude")
+        os.symlink("/root/claude", self.guest + "/etc/claude-code/.claude")
+        self.assertEqual(self.own(), ["/etc/claude-code/.claude"])
 
     def test_what_cannot_be_read_counts_as_your_own(self):
         with open(self.settings, "w") as fh:

@@ -535,6 +535,7 @@ solo evento, el primero empieza a hablar y el siguiente lo detiene):
   * Desde ahora siempre respuestas enteras (como `rootbridge voice speak all`): «Lies immer alles vor», «Lies mir immer alles vor», «Lese immer alles vor», «Lies ab jetzt alles vor», «Lies ab jetzt immer alles vor», «Always read everything», «Always read the whole answer»
   * Desde ahora solo la versión corta (como `rootbridge voice speak first`): «Lies nur die Kurzfassung vor», «Lies immer nur die Kurzfassung vor», «Lies ab jetzt nur die Kurzfassung vor», «Lies die Kurzfassung vor», «Lies mir die Kurzfassung vor», «Lese mir die Kurzfassung vor», «Lies nur die Zusammenfassung vor», «Lies nur das Wichtigste vor», «Read only the summary», «Read only the short version», «Always read only the summary»
   * Mostrar esta lista: «Welche Sprachbefehle gibt es», «Zeige die Sprachbefehle», «Zeig mir die Sprachbefehle», «Zeige mir die Sprachbefehle», «Show the speech commands»
+  * Escrito es más corto: `/speak on`, `/speak off`, `/speak stop`, `/speak all` (respuestas enteras a partir de ahora), `/speak short` (solo la versión corta a partir de ahora) y `/speak status` (muestra lo que está ajustado).
 * **Pulsación larga de Inicio**: Ajustes, Apps, Apps predeterminadas, Asistente digital, «Termux push to talk». Algunos teléfonos no muestran esa
   opción (el Hisense A9 no); la app es un asistente válido de todos modos, y con root lo configuras tú mismo:
   `rootbridge voice assistant on` (se deshace con `off`, se comprueba con `status`). «Forzar detención» de Termux en la información de la

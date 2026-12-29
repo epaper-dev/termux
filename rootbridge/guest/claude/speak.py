@@ -15,8 +15,9 @@ the PreToolUse hook; a new text ends the one still being read.
   speak.py --command  UserPromptSubmit hook: a prompt that is one of our sentences does not go to Claude: a stop
                       sentence ("Beende die Sprachausgabe", "Hör auf zu reden", "Stop reading aloud", ...; STOP_PHRASES)
                       ends what is read, "Schalte die Sprachausgabe aus|ein" (OFF_PHRASES, ON_PHRASES) switches reading
-                      off (and ends it) or on again. A stop ends what is being read and what waits, at once (never
-                      through the queue); the sentences work also when the switch is off. "Lies weiter vor",
+                      off (and ends it) or on again; typed, /speak on|off|stop|all|short|status does the same (speak-skill.md).
+                      A stop ends what is being read and what waits, at once (never through the queue);
+                      the sentences work also when the switch is off. "Lies weiter vor",
                       "Fahre mit dem Vorlesen fort" (RESUME_PHRASES) go on with the last text where it was stopped,
                       "Wiederhole den letzten Satz" (REPEAT_SENTENCE_PHRASES) reads that sentence again (and goes on
                       from there next time), "Wiederhole den Text nochmal" (REPEAT_TEXT_PHRASES) the whole text; in
@@ -156,6 +157,10 @@ HELP_SENTENCES = ("Welche Sprachbefehle gibt es", "Zeige die Sprachbefehle", "Ze
     {said(sentence) for sentence in sentences}
     for sentences in (STOP_SENTENCES, OFF_SENTENCES, ON_SENTENCES, RESUME_SENTENCES, REPEAT_SENTENCE_SENTENCES,
                       REPEAT_TEXT_SENTENCES, WHOLE_SENTENCES, ALL_SENTENCES, SHORT_SENTENCES, HELP_SENTENCES))
+# /speak <word>, typed in Claude Code: the same as the first sentence of its group ("status" and a word not here are answered
+# by command() itself). Not a sentence, so not in RB_SPEAK_SENTENCES (rb_prompt_clear_file knows /speak).
+SPEAK_WORDS = {"on": ON_SENTENCES[0], "off": OFF_SENTENCES[0], "stop": STOP_SENTENCES[0], "all": ALL_SENTENCES[0],
+               "short": SHORT_SENTENCES[0], "help": HELP_SENTENCES[0], "": HELP_SENTENCES[0]}
 MAX_WAIT = float(os.environ.get("RB_SPEAK_MAX_WAIT", 120))   # seconds a text may wait for its turn; older is dropped unread
 CHUNK = 4096              # the audio goes to play in pieces of this size, through a pipe of this size: a pause is heard at once
 LOOKAHEAD = 4             # sentences computed ahead of the one that is heard: a busy phone (music, a test run) can fall behind for a while
@@ -1194,6 +1199,10 @@ def command():
     if not isinstance(prompt, str):
         return
     sentence = said(prompt)
+    words = prompt.lower().split()
+    typed = words[:1] == ["/speak"]               # /speak <word>: Claude Code knows it from speak-skill.md
+    if typed:
+        sentence = said(SPEAK_WORDS.get(" ".join(words[1:]), "")) or " ".join(words)
     halt = False                                  # this sentence also ends what is being read
     replay = None                                 # what of the last text is read again: (parts, first, end, player)
     high = True                                   # the beep: high = on, done; low = stopped, off, nothing to do
@@ -1220,6 +1229,11 @@ def command():
             reason = "Ab jetzt lese ich nur noch die Kurzfassung vor."
         elif sentence in HELP_PHRASES:
             reason = help_text()
+        elif sentence == "/speak status":
+            reason = "Vorlesen ist %s, %s." % ("aus" if os.path.lexists(OFF) else "an", "nur die Kurzfassung"
+                                               if os.path.lexists(FIRST) else "ganze Antworten (ohne Code)")
+        elif typed:
+            high, reason = False, "Unbekannt: %s\n%s" % (prompt.strip(), help_text())
         elif sentence in RESUME_PHRASES | REPEAT_SENTENCE_PHRASES | REPEAT_TEXT_PHRASES:
             replay, reason = again(sentence)   # in place of what is read now: the texts that wait come afterwards
             high = replay is not None
@@ -1286,7 +1300,8 @@ def help_text():
               ("Ab jetzt immer ganze Antworten (ohne Code)", ALL_SENTENCES), ("Ab jetzt nur die Kurzfassung", SHORT_SENTENCES),
               ("Diese Liste", HELP_SENTENCES))
     return "Sprachbefehle fürs Vorlesen:\n" + "\n".join(
-        "%s: %s" % (title, ", ".join("„%s“" % sentence for sentence in sentences)) for title, sentences in groups)
+        "%s: %s" % (title, ", ".join("„%s“" % sentence for sentence in sentences)) for title, sentences in groups) + \
+        "\nGetippt: /speak on, off, stop, all, short, status (wie die Sätze oben; status zeigt, was eingestellt ist)"
 
 
 def again(sentence):

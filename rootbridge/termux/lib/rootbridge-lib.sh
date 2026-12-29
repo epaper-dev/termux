@@ -507,10 +507,10 @@ rb_prompt_clear_file() {
         return 0
     fi
     want="$(timeout 1 head -c 512 "$f" 2>/dev/null)"
-    # the guest can write anything there: only one of our sentences is taken (written as speak.py writes it to compare)
+    # the guest can write anything there: only one of our sentences is taken (written as speak.py writes it to compare), or /speak <word>
     sentence="$(python3 -I -c 'import re, sys; print(" ".join(re.sub(r"[\W_]+", " ", sys.argv[1].lower()).split()))' \
         "$want" 2>/dev/null)"
-    if [[ -z $want || $'\n'"$(printf '%s\n' "${RB_SPEAK_SENTENCES[@]}")"$'\n' != *$'\n'"$sentence"$'\n'* ]]; then
+    if [[ ! ${want,,} =~ ^/speak(\ [a-z]+)?$ ]] && [[ -z $want || $'\n'"$(printf '%s\n' "${RB_SPEAK_SENTENCES[@]}")"$'\n' != *$'\n'"$sentence"$'\n'* ]]; then
         echo "$(date '+%F %T') Eingabezeile nicht geleert: kein Satz zum Vorlesen in prompt-clear" >&2
         rm -f "$f"
         return 0

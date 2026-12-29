@@ -30,9 +30,10 @@ final class Guest {
     private static final String INDEX = "librbfiles.so";
     /**
      * Folders of the guest with nothing in them but files of the APK. The folder of the APK lies over each of them, so the agent can put
-     * nothing beside those files either (more settings, for example, that switch the hooks off).
+     * nothing beside those files either (more settings, for example, that switch the hooks off). The two folders above the one of /speak are made
+     * by proot for each start; a skill that the agent puts there can do no more than one in its home.
      */
-    private static final String[] CLOSED = {"/etc/claude-code", "/etc/codex", "/usr/local/lib/termux-rootbridge"};
+    private static final String[] CLOSED = {"/etc/claude-code", "/etc/claude-code/.claude/skills/speak", "/etc/codex", "/usr/local/lib/termux-rootbridge"};
     /** The exchange folder has the path that it has in Termux; session.py keeps both the same. */
     private static final String BRIDGE = "/data/data/com.termux/files/home/.rootbridge";
 

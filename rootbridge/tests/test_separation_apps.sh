@@ -195,6 +195,10 @@ cp "$T/reviewers" "$H/.rootbridge-agents/reviewers"
 mkdir -p "$OLD/etc/claude-code"; echo '{"permissions": {"deny": ["WebFetch"]}}' > "$OLD/etc/claude-code/managed-settings.json"
 rb "" agent-run codex true
 check "Eigene Richtlinien fielen weg: keine Sitzung, sondern eine Meldung" "1 0 1" "$RC $(called ' run ') $(said 'managed-settings.json: permissions')"
+rm "$OLD/etc/claude-code/managed-settings.json"
+mkdir -p "$OLD/etc/claude-code/.claude/skills/speak"; cp "$ROOT/guest/claude/speak-skill.md" "$OLD/etc/claude-code/.claude/skills/speak/SKILL.md"
+rb "" agent-run codex true
+check "Der Befehl /speak ist keine eigene Richtlinie: die Sitzung läuft" "0 1" "$RC $(called ' run ')"
 rm -r "$OLD/etc/claude-code"
 rm "$OLD/etc/termux-rootbridge.conf"; rb "" agent-run codex true
 check "Ohne die Konfiguration startet nichts"              "1 0" "$RC $(called ' run ')"

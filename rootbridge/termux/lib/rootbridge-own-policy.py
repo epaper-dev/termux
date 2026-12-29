@@ -9,6 +9,8 @@ import re
 import sys
 
 CLAUDE, CODEX = "etc/claude-code", "etc/codex"
+SKILLS = "/etc/claude-code/.claude"
+SPEAK = SKILLS + "/skills/speak/SKILL.md"
 BLOCK = re.compile(r"^# >>> termux-rootbridge >>>\n(.*?)^# <<< termux-rootbridge <<<$", re.M | re.S)
 
 
@@ -49,6 +51,20 @@ def own_requirements(text):
     return own
 
 
+def own_skills(guest):
+    """What lies in the folder of the managed skills beside /speak of the installer (drop_speak_skill in install-guest.sh knows it by the same mark)."""
+    for folder, folders, files in os.walk(guest + SKILLS):
+        for found in files + [name for name in folders if os.path.islink(os.path.join(folder, name))]:
+            at = os.path.join(folder, found)[len(guest):]
+            if os.path.islink(guest + at) or not (at.startswith(SPEAK + ".bak") or at == SPEAK and marked(guest + at)):
+                yield at
+
+
+def marked(path):
+    with open(path, "rb") as fh:
+        return b"termux-rootbridge" in fh.read()
+
+
 def own_policy(guest):
     for folder, name, entries in ((CLAUDE, "managed-settings.json", own_settings), (CODEX, "requirements.toml", own_requirements)):
         path = os.path.join(guest, folder)
@@ -58,6 +74,9 @@ def own_policy(guest):
         for found in sorted(os.listdir(path)) if os.path.isdir(path) else ():
             at = "/%s/%s" % (folder, found)
             if found.startswith(name + ".bak"):     # of the installer
+                continue
+            if at == SKILLS and not os.path.islink(guest + at):
+                yield from own_skills(guest)
                 continue
             if found != name:
                 yield at

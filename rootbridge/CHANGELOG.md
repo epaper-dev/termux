@@ -14,6 +14,10 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **`/speak on|off|stop|all|short|status`**, typed in Claude Code, switches the reading aloud like the spoken sentences and never reaches Claude. Claude Code
+  refuses a command that it does not know before any hook sees it, so the installer adds a managed skill (`/etc/claude-code/.claude/skills/speak`) with the protected
+  files. With root: `rootbridge update`; without root and with separated agents it needs the next version of the apps. Tests: `tests/test_speak.py`,
+  `tests/test_voice.sh`, `tests/test_own_policy.py`, `tests/test_update.sh`, `tests/test_agent_app_files.sh`.
 * **A restore of modes checks the kind of each name** (`rootbridge root-restore`, with root): a mode saved for a file no longer goes onto a folder that
   stands there now (it took its search right and still reported success); nothing is restored then. Backups from before have no types and are restored as before.
   Test: `tests/test_rootbackup.py`.

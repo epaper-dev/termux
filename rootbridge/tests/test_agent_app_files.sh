@@ -39,6 +39,7 @@ done; done; done
 check "Der Hook ist der aus dem Repository"         "$(tail -n +2 "$ROOT/guest/claude/rootbridge-hook.py" | sha256sum)" \
       "$(tail -n +2 "$(file /usr/local/lib/termux-rootbridge/rootbridge-hook.py)" | sha256sum)"
 check "Codex: seine Hooks"                          2 "$(grep -c 'command = "/usr/bin/python3 -I /usr/local/lib/termux-rootbridge/rootbridge-hook.py"' "$(file /etc/codex/requirements.toml)")"
+check "Der Befehl /speak"                          "$(sha256sum < "$ROOT/guest/claude/speak-skill.md")" "$(sha256sum < "$(file /etc/claude-code/.claude/skills/speak/SKILL.md)")"
 check "Die Sprache"                                 "de en" "$(cat "$(file /usr/local/lib/termux-rootbridge/language language-de)" "$(file /usr/local/lib/termux-rootbridge/language language-en)" | paste -sd' ')"
 
 # what root protects is in the apps too, but for the configuration, which comes with each start
