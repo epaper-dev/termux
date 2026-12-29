@@ -478,7 +478,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `rootbridge agent-run <Agent> <Befehl>` | intern: was ein tmux-Fenster nach `rootbridge separation setup` ausführt. Root macht das Home und den Austausch-Ordner des Agenten bereit, dann startet `su` den Gast unter der Benutzernummer des Agenten (siehe `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` mit Browser-Übergabe |
 | `rootbridge codex-login` | `codex login` mit Browser-Übergabe (`--device-auth` ohne Browser). Getrennte Agenten: eine Anmeldung für Codex und eine für die Prüfung von Claudes Commits; vor dem Wiederholen einer gespeicherten fragt es nach |
-| `rootbridge stop` | Session und Daemon stoppen, dann warten, bis die Sitzungen zu sind |
+| `rootbridge stop` | Session und Daemon stoppen, dann warten, bis die Sitzungen zu sind. Eine noch offene Shell des Gastes (`rootbridge shell`) nennt es, und auf einem Terminal fragt es, ob sie mit enden soll |
 | `rootbridge guard-off` / `guard-on` | Notschalter für die Hooks. Getrennte Agenten: mit Root ändert er auch ihre Kopie (wie `update guest`; es darf keine Sitzung laufen), ohne Root liegen die Hooks in den Apps und bleiben an |
 | `opencode` / `rootbridge attach opencode` | an die OpenCode-Sitzung `ubuntu-opencode` anhängen (Widget **OpenCode**; mit `--opencode`) |
 | `rootbridge review-off` / `review-on` | Notschalter für die Pre-Commit-Review (Claude Code neu starten; auch `codex-off` / `codex-on`). Getrennte Agenten: mit Root wie `guard-off`, ohne Root ab dem nächsten Start |

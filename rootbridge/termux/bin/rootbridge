@@ -7,7 +7,7 @@
 #   rootbridge new                   a new conversation with Claude Code, under the name of the device in Remote Control: ends the running
 #                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
 #   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
-#   rootbridge stop                  stop session and daemon
+#   rootbridge stop                  stop session and daemon (asks about shells of the guest that are still open)
 #   rootbridge status                daemon, session, guest install, audit log
 #   rootbridge login <server>        `claude mcp login <server>` with browser hand-off
 #   rootbridge codex-login [args]    `codex login` with browser hand-off (--device-auth for no browser)
@@ -597,6 +597,34 @@ cmd_start() {
     cmd_attach "$tool"
 }
 
+# The shells that are open: a file for each, named after its process, with the start time of that process (another one may get the number
+# later). The process stays the same when su or proot-distro takes its place.
+RB_SHELLS="$HOME/.cache/rootbridge-shells"
+open_shells() {
+    local file pid start
+    for file in "$RB_SHELLS"/*; do
+        [ -f "$file" ] || continue
+        pid="${file##*/}"; start="$(rb_proc_start "$pid")"
+        if [ -n "$start" ] && [ "$start" = "$(cat "$file")" ]; then echo "$pid"; else rm -f "$file"; fi
+    done
+}
+# process_tree <pid>: it and what it started, one pid per line
+process_tree() {
+    local child
+    echo "$1"
+    for child in $(pgrep -P "$1"); do process_tree "$child"; done
+}
+# end_shells <pid...>: as if their windows were closed. TERM is for what is on the side of Termux (it gives the terminal its settings back) and
+# for the programs in the shell; a shell itself ends with HUP. The user number of a separated agent is out of reach here, but its shell ends with its su
+end_shells() {
+    local pid
+    local -a pids
+    mapfile -t pids < <(for pid; do process_tree "$pid"; done)
+    kill -TERM "${pids[@]}" 2>/dev/null
+    sleep 1
+    kill -HUP "${pids[@]}" 2>/dev/null
+}
+
 # A plain guest shell in THIS terminal: no tmux, and no Claude Code session in the background
 # (session_create would start rootbridge-claude: `claude update`, Claude Code, and apt). Only the
 # daemon is started, so that `androidsu` works in the shell.
@@ -604,6 +632,7 @@ cmd_shell() {
     guest_free
     separated || command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
     daemon_start
+    mkdir -p "$RB_SHELLS" && rb_proc_start "$$" > "$RB_SHELLS/$$"
     if separated; then agent_run "$(agent_for shell)" /bin/bash -l; fi
     # shellcheck disable=SC2046  # the options are a list of words on purpose
     exec proot-distro login "$DISTRO" $(rb_login_opts)
@@ -624,10 +653,24 @@ agents_idle() {
 }
 
 cmd_stop() {
-    local t out i=0 ended=0
+    local t out i=0 ended=0 answer=""
+    local -a shells
     for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")" && ended=1; done
     daemon_stop
     echo "Session und Daemon gestoppt."
+    mapfile -t shells < <(open_shells)   # those of codex-login and the like are not in it: they end by themselves
+    if [ "${#shells[@]}" -gt 0 ]; then
+        echo "Noch offen: ${#shells[@]} Fenster mit der Shell des Gastes ($DISTRO)."
+        if [ -t 0 ] && [ -t 1 ]; then
+            printf 'Auch beenden? Was darin läuft, endet mit. [j/N] '
+            read -r answer || answer=""
+        fi
+        case "$answer" in
+            j|J|y|Y) end_shells "${shells[@]}"; ended=1 ;;
+            *) echo "Es bleibt offen. Sicherung, Update und Umschalten gehen erst, wenn es zu ist (dort: exit)."
+               ended=0 ;;   # no wait for a guest without sessions
+        esac
+    fi
     if tmux has-session -t "=$SESSION-apt" 2>/dev/null; then
         echo "Das Paket-Update läuft noch zu Ende (ansehen: tmux attach -t $SESSION-apt)."
         return 0
@@ -704,6 +747,16 @@ voice_leave_source() {
         rm -f "$VOICE_APP_MIC"
         if [ "$VOICE" = on ] && voice_running && ! voice_source; then voice_load_source || true; fi
     fi
+}
+# voice_take_back: the app of Claude does not record any more (separation off), so PulseAudio gets the microphone back. Termux needs the
+# permission for it itself. A PulseAudio that does not run gets it with the next session
+voice_take_back() {
+    [ "$VOICE" = on ] && voice_running || return 0
+    if ! pa_hangs; then
+        RB_SOUND_MIC="" voice_leave_source
+        ! voice_source || return 0
+    fi
+    echo "Das Mikrofon fehlt Termux noch: rootbridge voice grant, dann rootbridge voice start"
 }
 # mic_state: 0 a source for recording is loaded (any source but the monitors of the outputs), 1 none, 2 PulseAudio could
 # not be asked
@@ -1655,6 +1708,7 @@ separation_end() {
             rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"
             rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
             separation_choice off
+            voice_take_back
             echo "Fertig: die Agenten laufen im alten Gast." ;;
         on)
             separated && die "Die Agenten laufen schon getrennt"

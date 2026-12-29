@@ -170,7 +170,15 @@ printf '#!/bin/bash\n[ "$1" != has-session ] || [ "${3%%-apt}" = "$3" ]\n' > "$T
 ( sleep 2; rm "$T/proc/7/comm" ) &
 : > "$LOG"; "${envs[@]}" RB_PROC_DIR="$T/proc" bash "$ROOT/termux/bin/rootbridge" stop > "$T/out" 2>&1 < /dev/null; RC=$?
 check "stop ohne Root: wartet, bis die Sitzung zu ist, kein su" "0 0 weg 0" "$RC $(said 'noch eine Sitzung') $([ -e "$T/proc/7/comm" ] && echo da || echo weg) $(called '^su')"
-wait; rm "$T/stubs/tmux"
+wait
+# a shell of the guest that is still open (the note that rootbridge shell made)
+sleep 60 & OPEN=$!
+mkdir -p "$H/.cache/rootbridge-shells" "$T/proc/$OPEN"; cp "/proc/$OPEN/stat" "$T/proc/$OPEN/stat"; echo proot > "$T/proc/$OPEN/comm"
+sed 's/.*) //' "/proc/$OPEN/stat" | cut -d' ' -f20 > "$H/.cache/rootbridge-shells/$OPEN"
+: > "$LOG"; "${envs[@]}" RB_PROC_DIR="$T/proc" bash "$ROOT/termux/bin/rootbridge" stop > "$T/out" 2>&1 < /dev/null; RC=$?
+check "stop ohne Root: nennt eine offene Shell, wartet nicht auf sie, kein su" "0 1 0 ja 0" "$RC $(said 'Noch offen: 1 Fenster') $(said 'noch eine Sitzung') $(kill -0 "$OPEN" 2>/dev/null && echo ja || echo nein) $(called '^su')"
+kill "$OPEN"; rm -r "$T/proc/$OPEN" "$H/.cache/rootbridge-shells"
+rm "$T/stubs/tmux"
 backup backup --chats --work
 check "backup --chats --work ohne Root: Gespräche und Arbeitsordner sind dabei, kein su" "0 ja ja 0" \
     "$RC $([ -e "$T/big/chats-claude.enc" ] && echo ja) $([ -e "$T/big/work-claude.enc" ] && echo ja) $(called '^su')"
