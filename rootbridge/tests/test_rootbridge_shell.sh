@@ -97,12 +97,15 @@ rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" shell
 check "shell bei laufender Sitzung: tmux nie aufgerufen" 0 "$(calls '^tmux ')"
 check "shell bei laufender Sitzung: eigene Shell"      1 "$(calls '^proot-distro login ubuntu '"$ISO"'$')"
 
-# --- stop and a shell that is still open: it says so, asks on a terminal, and ends it only after a yes
-stop_on_terminal() {   # stop_on_terminal <answer>: rootbridge stop on a pseudo-terminal, what it shows in $T/out.txt
-    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" timeout 60 python3 -I - "$1" bash "$T/bin/rootbridge" stop > "$T/out.txt" <<'PY'
+# --- stop with an open shell or a running agent: on a terminal it asks, and ends them only after a yes
+stop_on_terminal() {   # stop_on_terminal <answer> [--yes]: rootbridge stop on a pseudo-terminal, what it shows in $T/out.txt (STUB_ERR: stderr into this file)
+    : > "$STUB_LOG"
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" timeout 60 python3 -I - "$1" bash "$T/bin/rootbridge" stop "${@:2}" > "$T/out.txt" <<'PY'
 import os, pty, sys
 pid, master = pty.fork()
 if pid == 0:
+    if os.environ.get("STUB_ERR"):
+        os.dup2(os.open(os.environ["STUB_ERR"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC), 2)
     os.execvp(sys.argv[2], sys.argv[2:])
 os.write(master, sys.argv[1].encode() + b"\n")
 shown = b""
@@ -127,18 +130,37 @@ WINDOW=$!
 for _ in $(seq 100); do [ ! -s "$T/shell.pid" ] || break; sleep 0.1; done
 SHELL_PID="$(cat "$T/shell.pid")"
 rb bash "$T/bin/rootbridge" stop
-check "stop ohne Terminal: nennt die offene Shell, lässt sie laufen" "0 1 0 offen" "$RC $(said 'Noch offen: 1 Fenster') $(said 'Auch beenden') $(state "$SHELL_PID")"
+check "stop ohne Terminal: nennt die offene Shell, lässt sie laufen" "0 1 0 offen" "$RC $(said 'Noch offen: 1 Fenster') $(said 'Alles beenden') $(state "$SHELL_PID")"
 stop_on_terminal n
-check "stop, Antwort nein: die Shell bleibt offen, mit Hinweis" "0 1 1 offen" "$RC $(said 'Auch beenden') $(said 'Es bleibt offen') $(state "$SHELL_PID")"
+check "stop, Antwort nein: die Shell bleibt offen" "3 1 1 offen" "$RC $(said 'Shell des Gastes (1 Fenster)') $(said 'Nichts beendet') $(state "$SHELL_PID")"
 sleep 60 & OTHER=$!
 echo 1 > "$T/home/.cache/rootbridge-shells/$OTHER"   # the number of a shell that is long gone, another process has it now
 stop_on_terminal j
 for _ in $(seq 50); do [ "$(state "$WINDOW")" = offen ] || break; sleep 0.1; done
-check "stop, Antwort ja: die Shell und ihr Fenster sind zu" "0 1 zu zu" "$RC $(said 'Noch offen: 1 Fenster') $(state "$SHELL_PID") $(state "$WINDOW")"
+check "stop, Antwort ja: die Shell und ihr Fenster sind zu" "0 1 zu zu" "$RC $(said 'Shell des Gastes (1 Fenster)') $(state "$SHELL_PID") $(state "$WINDOW")"
 check "stop: ein fremder Prozess mit alter Nummer bleibt" offen "$(state "$OTHER")"
 kill "$OTHER"
 rb bash "$T/bin/rootbridge" stop
 check "stop ohne offene Shell: kein Wort davon, keine Notiz mehr" "0 0 0" "$RC $(said 'Noch offen') $(notes)"
+stop_on_terminal n
+check "stop, nichts läuft: keine Frage" "0 0 1" "$RC $(said 'Alles beenden') $(said 'Session und Daemon gestoppt')"
+# running agents (the stub of tmux knows the sessions of all three)
+rb bash "$T/bin/rootbridge" shell   # starts the daemon
+DAEMON="$(cat "$T/bridge/.lock/pid")"
+STUB_HAS_SESSION=0 stop_on_terminal n
+check "stop, Agenten laufen, Antwort nein: nennt sie, alles läuft weiter, auch der Daemon" "3 3 0 offen" \
+    "$RC $(grep -cE '^  (claude|codex|opencode)$' "$T/out.txt") $(calls '^tmux kill-session') $(state "$DAEMON")"
+STUB_HAS_SESSION=0 STUB_ERR="$T/err.txt" stop_on_terminal n
+check "stop wie aus dem Installer (Fehler in eine Datei): fragt trotzdem, der Grund steht in der Datei" "3 1 0 Nichts beendet, alles läuft weiter" \
+    "$RC $(said 'Alles beenden') $(calls '^tmux kill-session') $(cat "$T/err.txt")"
+STUB_HAS_SESSION=0 stop_on_terminal j
+check "stop, Agenten laufen, Antwort ja: beendet sie und den Daemon" "0 3 zu" "$RC $(calls '^tmux kill-session') $(state "$DAEMON")"
+STUB_HAS_SESSION=0 stop_on_terminal n --yes
+check "stop --yes: keine Frage" "0 0 3" "$RC $(said 'Alles beenden') $(calls '^tmux kill-session')"
+rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" stop
+check "stop ohne Terminal: beendet die Agenten ohne Frage" "0 0 3" "$RC $(said 'Alles beenden') $(calls '^tmux kill-session')"
+rb bash "$T/bin/rootbridge" stop --unbekannt
+check "stop, unbekannte Option: Fehler mit Aufruf" "1 1" "$RC $(said 'Aufruf: rootbridge stop')"
 
 # --- attach still creates the session (with Claude) and attaches
 rb bash "$T/bin/rootbridge" attach

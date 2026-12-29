@@ -275,7 +275,7 @@ check "--help nennt [--no-extra-keys]"                1 "$(printf '%s\n' "$help_
 check "--help beschreibt S-TAB und KEYBOARD"          1 "$(printf '%s\n' "$help_out" | grep -c 'S-TAB = Shift+Tab, KEYBOARD')"
 check "--help zeigt den ganzen Kopf (Schritt 5)"      1 "$(printf '%s\n' "$help_out" | grep -c 'stored as CLAUDE_UPDATE')"
 check "--help läuft nicht in den Code hinein"         0 "$(printf '%s\n' "$help_out" | grep -c '^set -eu')"
-check "Test hat nie das echte rootbridge/tmux/pkill gestartet" 0 "$(grep -vc '^rootbridge stop' "$STUB_LOG")"
+check "nie das installierte rootbridge oder pkill gestartet, mit tmux nur nachgesehen" 0 "$(grep -vc '^tmux has-session\|^tmux list-windows' "$STUB_LOG")"
 
 echo
 finish

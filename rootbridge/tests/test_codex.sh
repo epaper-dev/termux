@@ -622,6 +622,7 @@ mkdir -p "$H" "$P/bin" "$GROOT/var/tmp" "$T/istubs"
 cp "$ROOT/tests/stubs/proot-distro-guest-scripts" "$T/istubs/proot-distro"
 printf '#!/bin/bash\nexit 0\n' > "$T/istubs/termux-reload-settings"
 printf '#!/bin/bash\necho "rootbridge $*" >> "$STUB_LOG"\nexit 1\n' > "$T/istubs/rootbridge"
+printf '#!/bin/bash\nexit 1\n' > "$T/istubs/tmux"   # no session: uninstall.sh must never end a real one
 # PulseAudio: the installer may end or start it (rootbridge voice stop|start); never the real one of the device
 printf '#!/bin/bash\n[ "$1" = --check ] && exit 1\nexit 0\n' > "$T/istubs/pulseaudio"
 printf '#!/bin/bash\nexit 1\n' > "$T/istubs/pactl"
@@ -790,7 +791,7 @@ irun --claude --codex
 check "Claude Neu: ein eigenes Skript des Nutzers bleibt" ja "$(has "$H/.shortcuts/Claude Neu")"
 rm -f "$H/.shortcuts/Claude Neu"
 
-# uninstall: the Codex widget and its default icon go (a stub rootbridge: uninstall.sh calls `rootbridge stop`)
+# uninstall: the Codex widget and its default icon go (tmux is a stub: uninstall.sh calls `rootbridge stop`)
 irun --claude --codex
 check "uninstall: vorher Codex-Widget und Icon da"         "ja ja" "$(has "$H/.shortcuts/Codex") $(has "$H/.shortcuts/icons/Codex.png")"
 STUB_LOG="$ILOG" HOME="$H" PREFIX="$P" PATH="$T/istubs:$PATH" bash "$UNINSTALL" --no-guest > "$T/uninstall.log" 2>&1

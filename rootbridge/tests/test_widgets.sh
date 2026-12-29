@@ -28,7 +28,7 @@ files() { ( cd "$1" && find .shortcuts .termux .rootbridge -type f 2>/dev/null |
 
 W1="Claude"; W2="Ubuntu"; W3="Codex"
 P="$T/prefix"; mkdir -p "$P/bin" "$T/stubs"
-# uninstall.sh runs `rootbridge stop` if it finds one: never the real one (it would end the user's session)
+# uninstall.sh runs `rootbridge stop` of the checkout if one is installed: with these stubs, never on the user's session
 for s in rootbridge tmux pkill pgrep; do
     printf '#!/bin/bash\necho "%s $*" >> "$STUB_LOG"\nexit 1\n' "$s" > "$T/stubs/$s"
 done
@@ -202,7 +202,8 @@ check "uninstall: Claude neu Standard-Icon entfernt" nein "$(has "$H4/.shortcuts
 check "uninstall: ptt weg"                             nein "$(has "$P/bin/ptt")"
 check "uninstall: eigenes Icon des Users bleibt"       MY-ICON "$(cat "$H4/.shortcuts/icons/$W1.png" 2>/dev/null)"
 check "uninstall: Standard-Icon wird entfernt"         nein "$(has "$H4/.shortcuts/icons/$W2.png")"
-check "uninstall: das echte rootbridge wurde nie benutzt (nur der Stub)" 1 "$(grep -c '^rootbridge stop' "$STUB_LOG")"
+check "uninstall: rootbridge stop aus dem Checkout, nicht das installierte" "0 1" \
+      "$(grep -c '^rootbridge stop' "$STUB_LOG") $(grep -c '^tmux has-session -t =ubuntu-apt' "$STUB_LOG")"
 
 # uninstall removes our scripts under every name, but not a script of the user that happens to be called "Claude"
 H8="$T/h8"; mkdir -p "$H8/.shortcuts/icons"
@@ -236,7 +237,7 @@ check "Das neue Icon unterscheidet sich vom bunten Vorgänger" 0 "$(cmp -s "$ICO
 info="$(png_info "$ICONS/logo.png")"
 check "Logo logo.png: gültiges PNG, 1024x1024, 8 Bit RGBA" "True 1024 1024 8 6 True" "$info"
 
-check "install.sh/uninstall.sh haben weder tmux noch pkill aufgerufen (Stub-Log)" 0 "$(grep -c '^tmux\|^pkill' "$STUB_LOG")"
+check "install.sh/uninstall.sh haben mit tmux nur nachgesehen und pkill nie aufgerufen (Stub-Log)" 0 "$(grep '^tmux\|^pkill' "$STUB_LOG" | grep -vc '^tmux has-session\|^tmux list-windows')"
 
 echo
 finish
