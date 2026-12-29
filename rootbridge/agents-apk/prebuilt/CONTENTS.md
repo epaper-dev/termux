@@ -1,20 +1,22 @@
-# What is inside the apps (looked at with `python3 -I`, zipfile, 2026-12-28)
+# What is inside the apps (looked at with `python3 -I`, zipfile, 2026-12-29)
 
-The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 5, built from commit 4b2099c2.
+The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 6, built from commit bb909622.
 
 ## The code and the files
 
 The same in every app of this version, byte for byte: `classes.dex`, and under `lib/arm64-v8a/` the rest. The third column says where a file comes from, or its place in the
-guest. Those with a place in the guest are what `../make-guest-files.sh` makes from `../../guest` (made again from that commit and compared: equal). The files of Termux are
-equal to the ones in the packages whose checksums `../build.sh` names, `classes.dex` is new in this version; the app of Claude was tried on a phone
-without root (Android 9), and in the other two only the manifest and the signature differ from it.
+guest. Those with a place in the guest are what `../make-guest-files.sh` makes from `../../guest` (made again from that commit and compared: equal; its list needs the sorting of `LC_ALL=C.UTF-8`). The files of Termux are
+equal to the ones in the packages whose checksums `../build.sh` names, `classes.dex` is new in this version (`Guest.java` closes the folder of
+the skill `/speak`). New against version 5 are also `speak.py`, the skill and the list of the files. In the three apps only the manifest and the signature differ.
+Version 6 was not tried on a phone when this was written.
 
 ```
-d6b5bbea3b9ba6730b0e71ac581d02261e62b4eff253b45ed2882b7ce431e179  classes.dex  ../src, built by ../build.sh
+96860d78f55a8ad3d4146eb704ae3935c876ec0a0b44d77316a0c63f2ce304d5  classes.dex  ../src, built by ../build.sh
 84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731  libandroid-shmem.so  libandroid-shmem 0.7 of Termux
 ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2  libproot-loader.so  proot 5.1.107.106 of Termux
 b1e7e4c58043d0d2d1f995d4727952d860130e62d3eaca222f5efe72682701c7  libproot.so  proot 5.1.107.106 of Termux, asks for libtalloc.so instead of libtalloc.so.2
 d7ea012ad75ea52ca84e047798737e5bf62c911f18238922bc2ba590b76a8b54  librbexchange.so  ../../termux/lib/rootbridge_exchange.py
+ffb581adfb7177dc85b8cad0b78b6f0183934bcf958c6cff9dfb2db2e6cfa243  librbf-SKILL.md.so  /etc/claude-code/.claude/skills/speak/SKILL.md
 9b11f1717685b236152754514e98f6ec84ba80fe173ade223fcd6f5132c8d03a  librbf-androidsu.so  /usr/local/bin/androidsu
 85b901050205cfce8dc6f25a16fdeea5dda2e2521c267e80cd2c7c2940d351d7  librbf-auth-url-hook.py.so  /usr/local/lib/termux-rootbridge/auth-url-hook.py
 69eda2edc5c4321e0e7bc0d15d5ed0e6cfbcc956d8c6a9e27a7ab414aeb761e0  librbf-claude-conversation.py.so  /usr/local/lib/termux-rootbridge/claude-conversation.py
@@ -52,8 +54,8 @@ bbed19cbc870cb28fbbca6ee5ebe55c0d70fbf2bbc8bf8e4fef560b7dafca6c0  librbf-setting
 001f1fec191bf9d9ec18dc22d8febe390ece3c16eb6205dda2e6d935b2868625  librbf-settings-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
 9fea66f004b9eb72c50bf21e4e940e46dec03c69c55ae5810d87ac851233be6c  librbf-speak-english.txt.so  /usr/local/lib/termux-rootbridge/speak-english.txt
 414e2f635e0799e868a814cd7173d0ffb7731ae4f7431dbfe9f5307eb3977f9d  librbf-speak-server.py.so  /usr/local/lib/termux-rootbridge/speak-server.py
-a35c68a811e4ac7c40982b253dc8de377caa0e98228ca37e69cb3b8f4eebc18e  librbf-speak.py.so  /usr/local/lib/termux-rootbridge/speak.py
-448009637d77e2c6464b42099f53d7862e5e5567c91f5205af4b653f117b4898  librbfiles.so  the list of the files for the guest (../make-guest-files.sh)
+2ee490f7ba7a786c9923c6287aef1da82a45092ca488b360752c34a585d8f0c2  librbf-speak.py.so  /usr/local/lib/termux-rootbridge/speak.py
+6cbcaa49de3d8a12829fb8019760b180e79dbf896653dd725eef2276da7032fe  librbfiles.so  the list of the files for the guest (../make-guest-files.sh)
 0b52670959d67eaaf194253a7465fb3accd64f44f9e2f5e384dc1a4e3714c3b1  librbsession.so  ../guest/session.py
 71983028b0c38e5e3efe635a3c249724d6af73dfee7c40731430b397599e6cb5  libtalloc.so  libtalloc 2.6.0 of Termux
 ```
@@ -69,10 +71,10 @@ Decoded from the apps; the source is `../AndroidManifest.xml.in`. `../build.sh` 
 
 ### `rootbridge-agent-claude.apk`
 
-SHA-256 `59e4b7794417ad065164c814444d5758c2d347ad78455b2325ba62c602244a4b`
+SHA-256 `ead150f5112377d66d9670f35fc8d7aa9c90b62247527d02168b062753b0d09e`
 
 ```
-<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="6" android:versionName="6.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -91,10 +93,10 @@ SHA-256 `59e4b7794417ad065164c814444d5758c2d347ad78455b2325ba62c602244a4b`
 
 ### `rootbridge-agent-codex.apk`
 
-SHA-256 `7d4edfdbe53907461af9081df80b039e1336928e4bfaef3023a0fa2a5dae5990`
+SHA-256 `9368154d334add8c36c4cfe2cf12a6afb368078e4315a18dc28b17f5ac34383a`
 
 ```
-<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="6" android:versionName="6.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -112,10 +114,10 @@ SHA-256 `7d4edfdbe53907461af9081df80b039e1336928e4bfaef3023a0fa2a5dae5990`
 
 ### `rootbridge-agent-opencode.apk`
 
-SHA-256 `3ec5f50b66acf19f91758b4f10bc27b182b6c588354c9b14b870ed22c91df549`
+SHA-256 `4f9a27a77f7bef531bd3ad3187ca8c318ec77d16dfff141a27ec8596a19da2d9`
 
 ```
-<manifest android:versionCode="5" android:versionName="5.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="6" android:versionName="6.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
