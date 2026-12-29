@@ -1020,6 +1020,35 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout), {"decision": "block", "reason": "Vorlesen eingeschaltet."})
         self.assertFalse(os.path.exists(off))
 
+    def test_speak_typed_as_a_command(self):
+        off, first = (os.path.join(self.bridge, n) for n in ("speak-off", "speak-first"))
+        r = self.command("/speak off")
+        self.assertEqual(json.loads(r.stdout)["decision"], "block")
+        self.assertTrue(os.path.exists(off))
+        self.assertEqual(json.loads(self.command("/speak status").stdout)["reason"],
+                         "Vorlesen ist aus, ganze Antworten (ohne Code).")
+        self.assertEqual(json.loads(self.command(" /Speak ON ").stdout)["reason"], "Vorlesen eingeschaltet.")
+        self.assertFalse(os.path.exists(off))
+        self.command("/speak short")
+        self.assertTrue(os.path.exists(first))
+        self.assertEqual(json.loads(self.command("/speak status").stdout)["reason"], "Vorlesen ist an, nur die Kurzfassung.")
+        self.command("/speak all")
+        self.assertFalse(os.path.exists(first))
+        for prompt in ("/speak", "/speak help"):
+            self.assertIn("Getippt: /speak on", json.loads(self.command(prompt).stdout)["reason"], prompt)
+        # a word it does not know stays from Claude too, and says what there is
+        reason = json.loads(self.command("/speak lauter").stdout)["reason"]
+        self.assertTrue(reason.startswith("Unbekannt: /speak lauter\nSprachbefehle"), reason)
+        # Claude Code puts it back into its input line: Termux empties that
+        with open(os.path.join(self.bridge, "prompt-clear")) as fh:
+            self.assertEqual(fh.read(), "/speak lauter")
+        os.remove(os.path.join(self.bridge, "prompt-clear"))
+        # another command, or /speak inside a prompt, goes to Claude
+        for prompt in ("/speaker on", "bitte /speak off"):
+            r = self.command(prompt)
+            self.assertEqual((r.returncode, r.stdout), (0, b""), prompt)
+        self.assertFalse(os.path.exists(os.path.join(self.bridge, "prompt-clear")))
+
     def test_a_beep_that_cannot_play_is_logged(self):
         play = self.stub("play-fails", 'cat > /dev/null; echo "kein PulseAudio" >&2; exit 2\n')
         self.command("Stoppe das Vorlesen", RB_SPEAK_BEEP="on", RB_SPEAK_PLAY=play)

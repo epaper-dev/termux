@@ -532,6 +532,7 @@ event, the first starts talking, the next stops):
   * From now on always whole answers (as `rootbridge voice speak all`): "Lies immer alles vor", "Lies mir immer alles vor", "Lese immer alles vor", "Lies ab jetzt alles vor", "Lies ab jetzt immer alles vor", "Always read everything", "Always read the whole answer"
   * From now on only the short version (as `rootbridge voice speak first`): "Lies nur die Kurzfassung vor", "Lies immer nur die Kurzfassung vor", "Lies ab jetzt nur die Kurzfassung vor", "Lies die Kurzfassung vor", "Lies mir die Kurzfassung vor", "Lese mir die Kurzfassung vor", "Lies nur die Zusammenfassung vor", "Lies nur das Wichtigste vor", "Read only the summary", "Read only the short version", "Always read only the summary"
   * Show this list: "Welche Sprachbefehle gibt es", "Zeige die Sprachbefehle", "Zeig mir die Sprachbefehle", "Zeige mir die Sprachbefehle", "Show the speech commands"
+  * Typed, it is shorter: `/speak on`, `/speak off`, `/speak stop`, `/speak all` (whole answers from now on), `/speak short` (only the short version from now on) and `/speak status` (shows what is set).
 * **Long press on Home**: Settings, Apps, Default apps, Digital assistant app, "Termux push to talk". Some phones do not show that choice (the
   Hisense A9 does not); the app is a valid assistant all the same, and with root you set it yourself:
   `rootbridge voice assistant on` (undo with `off`, check with `status`). "Force stop" of Termux in the app info drops the role, and the

@@ -126,6 +126,17 @@ check "separation off, nichts ist getrennt: Meldung"     "1 1 0" "$RC $(said 'la
 printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"\n' > "$T/stubs/am"
 rm -r "$P/var/lib/proot-distro"
 
+# --- /speak off, typed in Claude Code: the daemon empties the input line, that needs no root
+cat > "$T/tmux-claude" <<'EOF2'
+#!/bin/bash
+echo "tmux $*" >> "$STUB_LOG"
+case "$1" in list-panes) echo "claude %1" ;; capture-pane) printf '─────\n❯ /speak off\n─────\n' ;; esac
+EOF2
+chmod +x "$T/tmux-claude"; mkdir -p "$H/.rootbridge"; printf '/speak off' > "$H/.rootbridge/prompt-clear"; : > "$LOG"
+# shellcheck disable=SC2016
+"${envs[@]}" RB_TMUX="$T/tmux-claude" bash -c '. "$1/termux/lib/rootbridge-lib.sh"; rb_load_config; rb_prompt_clear' _ "$ROOT"
+check "/speak off: die Eingabezeile wird geleert, kein su" "1 0" "$(called '^tmux send-keys -t %1 C-u$') $(called '^su')"
+
 # --- the microphone: Android's own question
 grant() { : > "$LOG"; printf '\n' | "${envs[@]}" "$@" bash "$ROOT/termux/bin/rootbridge" voice grant ${GRANT_ARG:-} > "$T/out" 2>&1; }
 grant

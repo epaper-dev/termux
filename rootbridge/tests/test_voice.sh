@@ -677,6 +677,12 @@ check "Eingabezeile: ein alter Auftrag geht ohne Taste, mit Log" ";nein;1" "$(ca
 printf 'Stoppe die Sprachausgabe.' > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys.lsfail"; clear_round 2> "$T/clear.err"
 check "Eingabezeile: list-panes scheitert: Log, der Auftrag bleibt" "1;ja" "$(count "$T/clear.err" 'list-panes');$(has "$BRIDGE_DIR/prompt-clear")"
 rm -f "$T/keys.lsfail"
+echo "/speak off" > "$T/pane"; printf '/speak off' > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys"; clear_round
+check "Eingabezeile: ein getipptes /speak off wird geleert" "send-keys -t %1 C-u;nein" "$(cat "$T/keys");$(has "$BRIDGE_DIR/prompt-clear")"
+for text in "/speak off und mehr" "/speaker on" "speak off"; do
+    echo "$text" > "$T/pane"; printf '%s' "$text" > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys"; clear_round 2> "$T/clear.err"
+    check "Eingabezeile: '$text' leert nichts" ";1" "$(cat "$T/keys");$(count "$T/clear.err" 'kein Satz')"
+done
 printf 'Mein Entwurf' > "$BRIDGE_DIR/prompt-clear"; echo "Mein Entwurf" > "$T/pane"; : > "$T/keys"; clear_round 2> "$T/clear.err"
 check "Eingabezeile: ein anderer Text vom Gast leert nichts" ";nein;1" "$(cat "$T/keys");$(has "$BRIDGE_DIR/prompt-clear");$(count "$T/clear.err" 'kein Satz')"
 check "Eingabezeile: die Sätze in Termux und in speak.py sind dieselben" gleich "$( ( . "$LIB"; python3 -I - "$ROOT/guest/claude/speak.py" "${RB_SPEAK_SENTENCES[@]}" <<'PY'
@@ -1067,6 +1073,8 @@ check "Gast frisch: speak.py und rootbridge-speak"         "ja ja" "$(has "$GA/u
 check "Gast frisch: rootbridge-speak mit dem Python des Gasts" 1 "$(count "$GA/usr/local/bin/rootbridge-speak" '^exec /usr/bin/python3 -I .*/usr/local/lib/termux-rootbridge/speak.py')"
 check "Gast frisch: CLAUDE.md, ein Block mit Code Quality und dem Text fürs Vorlesen" "1 1 1" \
       "$(count "$GA/root/.claude/CLAUDE.md" '^<!-- >>> termux-rootbridge >>> -->$') $(count "$GA/root/.claude/CLAUDE.md" '^## Code quality requirements') $(count "$GA/root/.claude/CLAUDE.md" '^## Answers read aloud')"
+SKILL=etc/claude-code/.claude/skills/speak/SKILL.md
+check "Gast frisch: der Befehl /speak, nur für dich, lesbar für alle" "1 644" "$(count "$GA/$SKILL" '^disable-model-invocation: true$') $(stat -c %a "$GA/$SKILL")"
 # reading aloud and dictation apart
 GS="$T/gs"; rm -rf "$GS"; mkdir -p "$GS"
 gi "$GS" --claude yes --codex no --voice no --speak yes
@@ -1143,6 +1151,9 @@ check "Gast --voice no: keine Tastenbelegung, kein voice" "nein null" "$(has "$G
 check "Gast --voice no: kein Vorlesen (Programm, Hooks)"   "nein nein 0" "$(has "$GF/usr/local/lib/termux-rootbridge/speak.py") $(has "$GF/usr/local/bin/rootbridge-speak") $(count "$GF/etc/claude-code/managed-settings.json" 'speak.py')"
 gi "$GA" --claude yes --codex no --voice no
 check "Gast erst mit, dann --voice no: Vorlesen wieder weg" "nein nein 0" "$(has "$GA/usr/local/lib/termux-rootbridge/speak.py") $(has "$GA/usr/local/bin/rootbridge-speak") $(count "$MS" 'speak.py')"
+check "Gast erst mit, dann --voice no: /speak weg, ohne leere Ordner" nein "$(has "$GA/etc/claude-code/.claude")"
+mkdir -p "$GA/${SKILL%/*}"; echo mine > "$GA/$SKILL"; gi "$GA" --claude yes --codex no --voice no
+check "Gast --voice no: ein eigener Befehl /speak bleibt" mine "$(cat "$GA/$SKILL")"
 check "Gast --voice no: Text fürs Vorlesen weg, Code Quality bleibt" "0 1" "$(count "$GA/root/.claude/CLAUDE.md" '^## Answers read aloud') $(count "$GA/root/.claude/CLAUDE.md" '^## Code quality requirements')"
 gi "$GA" --claude yes --codex no --voice no --guidelines no
 check "Gast ohne Sprache und Richtlinien: CLAUDE.md (nur unser Block) weg" nein "$(has "$GA/root/.claude/CLAUDE.md")"

@@ -39,6 +39,8 @@ printf 'phone' > "$T/outside/secret"
 printf 'REVIEWERS=codex,opencode\n' > "$OLD/etc/termux-rootbridge.conf"; chmod 600 "$OLD/etc/termux-rootbridge.conf"
 printf '{"new":1}' > "$OLD/etc/claude-code/managed-settings.json"; chmod 664 "$OLD/etc/claude-code/managed-settings.json"
 printf 'req' > "$OLD/etc/codex/requirements.toml"
+SKILL=/etc/claude-code/.claude/skills/speak/SKILL.md
+mkdir -p "$OLD${SKILL%/*}"; printf 'speak' > "$OLD$SKILL"
 printf 'not-listed' > "$OLD/usr/local/bin/other-program"
 cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
@@ -110,6 +112,8 @@ check "guest: das Programm ist neu und ausführbar (755), Besitzer Root" "#!/bin
     "$(head -n 1 "$G/usr/local/bin/rootbridge-apt") $(stat -c %a "$G/usr/local/bin/rootbridge-apt") $(grep -c "^chown 0:0 $G/usr/local/bin/rootbridge-apt\.[A-Za-z0-9]*$" "$STUB_LOG")"
 check "guest: ein Programm, das es im Gast noch nicht gab, kommt dazu" "new-speak-play" "$(cat "$G/usr/local/bin/rootbridge-speak-play")"
 check "guest: die Einstellungen und die Konfiguration sind neu" "{\"new\":1} REVIEWERS=codex,opencode" "$(cat "$G/etc/claude-code/managed-settings.json") $(cat "$G/etc/termux-rootbridge.conf")"
+check "guest: der Befehl /speak kommt mit, samt Ordnern, und ist geschützt" "speak 755 1 1" \
+    "$(cat "$G$SKILL") $(stat -c %a "$G/etc/claude-code/.claude") $(imm "$SKILL") $(imm /etc/claude-code/.claude/skills)"
 check "guest: die Datei von Codex kommt mit" "req" "$(cat "$G/etc/codex/requirements.toml")"
 check "guest: Rechte: privat bleibt privat (600), Schreibrecht für andere fällt weg (664 -> 644), ein engerer Gast-Bestand bleibt (600 gegen 644)" "600 644 600" \
     "$(stat -c %a "$G/etc/termux-rootbridge.conf") $(stat -c %a "$G/etc/claude-code/managed-settings.json") $(stat -c %a "$G/usr/local/lib/termux-rootbridge/speak.py")"

@@ -59,7 +59,8 @@ What comes back lies in Termux for a moment, so `off` and `work` ask the apps fo
 
 The hooks, the settings and the programs of Rootbridge lie in the APK, in a folder that only Android writes (`make-guest-files.sh` collects them: they are what
 `../guest/install-guest.sh` installs). At each start the app puts them over their places in the guest, and closes `/etc/claude-code`, `/etc/codex` and
-`/usr/local/lib/termux-rootbridge`: nothing can be put beside them. Termux names the settings that fit the switches and sends
+`/usr/local/lib/termux-rootbridge`: nothing can be put beside them (but into the empty folders above the skill `/speak`, for one session: a skill there can do no
+more than one in the home). Termux names the settings that fit the switches and sends
 `/etc/termux-rootbridge.conf` of the old guest along. So a new version of the hooks is a new version of the app here.
 Managed settings of your own (a rule in `managed-settings.json`, lines in `requirements.toml`, other files in those two folders) would not count there.
 So nothing is dropped silently: with any of them in the old guest, the setup and each start stop and name them (`../termux/lib/rootbridge-own-policy.py`).
