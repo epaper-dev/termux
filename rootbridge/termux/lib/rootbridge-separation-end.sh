@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # rootbridge-separation-end.sh - the way back from the separation. It runs as Android root: `rootbridge separation off|work|remove`
 # hands this text to `su -c`. Only Android's own tools (toybox), never programs of Termux. Without root Termux runs it itself (check, back and
-# work), on the copies that rootbridge-apps.sh brought from the apps; the folder of the separation is its own then.
+# work) with its own programs, on the copies that rootbridge-apps.sh brought from the apps; the folder of the separation is its own then.
 #
 # stdin: the folder of the separation, the folder of the processes (/proc), the action, then
 #   check   nothing more: exit 0 when no session runs (rootbridge separation off, before it takes the agents out of the separation)
@@ -25,7 +25,12 @@
 #           guest, the homes, the work folders, the exchange folders), after the immutable flag is taken off; a work folder that
 #           or the shared folder holds anything stops it unless 1
 # No session may run: root sees them all. Nothing here follows a link out of the folder of the separation.
-[ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
+# As root on Android its own tools only (elsewhere: the tests). Without root the programs of Termux: the readlink -f of Android 9 opens every
+# folder on the way for reading, which an app may not do in /data
+if [ -d /system/bin ]; then
+    termux_path=$PATH; PATH=/system/bin:/system/xbin
+    [ "$(id -u)" = 0 ] || PATH=$termux_path
+fi
 export PATH
 umask 077
 

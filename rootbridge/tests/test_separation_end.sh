@@ -404,6 +404,17 @@ mkdir -p "$DEST/guest" "$DEST/workdirs/claude" "$DEST/work"; : > "$DEST/.complet
 run j remove
 check "remove ohne Arbeit im Ordner: Erfolg ohne --discard-work" "0 nein" "$RC $([ -d "$DEST" ] && echo ja || echo nein)"
 
+# --- on Android root uses only the tools of Android, never the programs of Termux in its PATH
+mkdir -p "$T/android" "$DEST/guest"; : > "$DEST/.complete"
+sed "s|/system/bin|$T/android|g" "$ROOT/termux/lib/rootbridge-separation-end.sh" > "$T/end.sh"
+printf '#!/bin/sh\necho termux >> "%s/used"\nexec "%s" "$@"\n' "$T" "$(command -v stat)" > "$T/stubs/stat"
+tools_of() {   # tools_of <uid>: whose tools the script takes under this user number
+    printf '#!/bin/sh\necho %s\n' "$1" > "$T/android/id"; chmod +x "$T/android/id"; rm -f "$T/used"
+    printf '%s\n' "$DEST" "$T/proc" check | PATH="$T/stubs:$PATH" sh "$T/end.sh" > /dev/null 2>&1
+    [ -e "$T/used" ] && echo termux || echo android
+}
+check "Die Werkzeuge: als Root nur die von Android, sonst die von Termux" "android termux" "$(tools_of 0) $(tools_of 1000)"
+
 # --- unknown word
 run j frob
 check "unbekanntes Wort: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'setup \[--yes\]|off|on|work|remove' "$T/out.txt")"

@@ -257,6 +257,9 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im alten Gast: nichts getan", nothing
+  was changed. The `readlink -f` of older Android versions opens every folder on the way for reading, which an app may not do in `/data`. Without root Rootbridge uses the programs
+  of Termux there now; as root still only Android's own. Tests: `tests/test_separation_apps.sh`, `tests/test_separation_end.sh`.
 * **The installer does not wait for the sound without end.** It stood still at "Sprache (/voice), Vorlesen und Tasten" on an Xperia. `pactl`, the start of PulseAudio and the
   question to the app of Claude had no time limit, or a long one. Now each has one. A PulseAudio that runs but does not answer is started anew; when that does not help, the
   installer says so and goes on without the microphone. `rootbridge voice status` names it too. Which of them it was on that phone is not known. Test: `tests/test_voice.sh`.

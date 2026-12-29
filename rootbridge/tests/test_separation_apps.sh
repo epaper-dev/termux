@@ -17,6 +17,9 @@ printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENC
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
 for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-apkcert.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
 mkdir "$LIB/policy"; cp "$ROOT"/guest/claude/*.template.* "$LIB/policy/"
+# the phone has tools of Android, and the ones of Android 9 cannot resolve a path in the folder of an app: the way back must not use them here
+mkdir "$T/android"; printf '#!/bin/sh\necho 1000\n' > "$T/android/id"; printf '#!/bin/sh\nexit 1\n' > "$T/android/readlink"; chmod +x "$T/android/"*
+sed -i "s|/system/bin|$T/android|g" "$LIB/rootbridge-separation-end.sh"
 echo tool > "$OLD/usr/bin/tool"; echo half > "$OLD/tmp/left"; echo link > "$OLD/.l2s/x"; echo 'REVIEWERS=codex' > "$OLD/etc/termux-rootbridge.conf"
 echo skel > "$OLD/etc/skel/.bashrc"
 echo talk > "$OLD/root/.claude/talk"; echo login > "$OLD/root/.codex/auth.json"; echo key > "$OLD/root/.ssh/id"; echo private > "$OLD/root/.bash_history"
