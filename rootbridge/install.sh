@@ -1804,7 +1804,8 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
         [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
         say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
         # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
-        # setup does not copy a guest in use. The last error is said again at the end. Through a file: a
+        # setup does not copy a guest in use. Only stderr goes into the file, so the question of stop shows on the terminal, and a no
+        # ends the chain (exit 3). The last error is said again at the end. Through a file: a
         # pipe would stay open as long as the daemon that setup starts
         SEP_ERR="$(mktemp)" || die "kein temporärer Ordner"
         if { { [ "$SEP_IN_APPS" = no ] || "$PREFIX/bin/rootbridge" separation setup --check; } \

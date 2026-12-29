@@ -7,7 +7,7 @@
 #   rootbridge new                   a new conversation with Claude Code, under the name of the device in Remote Control: ends the running
 #                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
 #   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
-#   rootbridge stop                  stop session and daemon (asks about shells of the guest that are still open)
+#   rootbridge stop [--yes]          stop the sessions, open shells of the guest and the daemon (asks first when any of them runs)
 #   rootbridge status                daemon, session, guest install, audit log
 #   rootbridge login <server>        `claude mcp login <server>` with browser hand-off
 #   rootbridge codex-login [args]    `codex login` with browser hand-off (--device-auth for no browser)
@@ -652,31 +652,39 @@ agents_idle() {
     [[ "$out" == *"check: keine Sitzung läuft"* ]] || { echo "$out"; return 1; }
 }
 
+# cmd_stop [--yes]: on a terminal it asks first when an agent or a shell is running, with --yes it does not. Without a terminal it ends the agents,
+# and a shell stays open. Exit 3: the answer was no (uninstall.sh stops then)
 cmd_stop() {
-    local t out i=0 ended=0 answer=""
-    local -a shells
-    for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")" && ended=1; done
+    local t out i=0 yes=0 answer=""
+    local -a agents=() shells running
+    case "${1:-}" in '') ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge stop [--yes]" ;; esac
+    for t in claude codex opencode; do ! session_exists "$t" || agents+=("$t"); done
+    mapfile -t shells < <(open_shells)   # those of codex-login and the like are not in it: they end by themselves
+    running=("${agents[@]}")
+    [ "${#shells[@]}" = 0 ] || running+=("Shell des Gastes (${#shells[@]} Fenster)")
+    if [ "$yes" = 0 ] && [ "${#running[@]}" -gt 0 ] && [ -t 0 ] && [ -t 1 ]; then
+        echo "Es laufen noch:"
+        printf '  %s\n' "${running[@]}"
+        printf 'Alles beenden? Was darin läuft, endet mit. [j/N] '
+        read -r answer || answer=""
+        case "$answer" in j|J|y|Y) yes=1 ;; *) echo "Nichts beendet, alles läuft weiter" >&2; return 3 ;; esac
+    fi
+    for t in "${agents[@]}"; do tmux kill-session -t "=$(session_of "$t")" 2>/dev/null; done
     daemon_stop
     echo "Session und Daemon gestoppt."
-    mapfile -t shells < <(open_shells)   # those of codex-login and the like are not in it: they end by themselves
     if [ "${#shells[@]}" -gt 0 ]; then
-        echo "Noch offen: ${#shells[@]} Fenster mit der Shell des Gastes ($DISTRO)."
-        if [ -t 0 ] && [ -t 1 ]; then
-            printf 'Auch beenden? Was darin läuft, endet mit. [j/N] '
-            read -r answer || answer=""
+        if [ "$yes" = 1 ]; then end_shells "${shells[@]}"
+        else
+            echo "Noch offen: ${#shells[@]} Fenster mit der Shell des Gastes ($DISTRO). Sicherung, Update und Umschalten gehen erst, wenn es zu ist (dort: exit)."
+            running=()   # no wait for a guest without sessions
         fi
-        case "$answer" in
-            j|J|y|Y) end_shells "${shells[@]}"; ended=1 ;;
-            *) echo "Es bleibt offen. Sicherung, Update und Umschalten gehen erst, wenn es zu ist (dort: exit)."
-               ended=0 ;;   # no wait for a guest without sessions
-        esac
     fi
     if tmux has-session -t "=$SESSION-apt" 2>/dev/null; then
         echo "Das Paket-Update läuft noch zu Ende (ansehen: tmux attach -t $SESSION-apt)."
         return 0
     fi
     # a tool needs some seconds to end after its window is gone; until then a backup or an update would refuse
-    [ "$ended" = 1 ] || return 0
+    [ "${#running[@]}" -gt 0 ] || return 0
     if separated; then
         out="$(agents_idle wait)" || echo "$out"
         return 0
@@ -2046,7 +2054,7 @@ case "${1:-}" in
     attach)       shift; cmd_attach "$@" ;;
     new)          shift; cmd_new "$@" ;;
     shell)        cmd_shell ;;
-    stop)         cmd_stop ;;
+    stop)         shift; cmd_stop "$@" ;;
     status)       cmd_status ;;
     login)        shift; cmd_login "$@" ;;
     codex-login)  shift; cmd_codex_login "$@" ;;

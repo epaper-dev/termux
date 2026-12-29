@@ -748,6 +748,7 @@ ln -sf "$(command -v bash)" "$P/bin/bash"
 cp "$ROOT/tests/stubs/proot-distro-guest-scripts" "$T/istubs/proot-distro"
 printf '#!/bin/bash\nexit 0\n' > "$T/istubs/termux-reload-settings"
 printf '#!/bin/bash\necho "rootbridge $*" >> "$STUB_LOG"\nexit 1\n' > "$T/istubs/rootbridge"
+printf '#!/bin/bash\nexit 1\n' > "$T/istubs/tmux"   # no session: uninstall.sh must never end a real one
 # the side key reader is a file: setsid "starts" it (never the real reader, it runs su), pkill ends it (unless STUB_READER_STAYS=1),
 # pgrep -f <the reader> sees it (unless STUB_READER_DIES=1: it left right after the start)
 cat > "$T/istubs/pkill" <<'EOF'

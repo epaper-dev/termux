@@ -32,6 +32,7 @@ case "\${2:-}" in
         case "\${2:-}" in
             agents-renew) printf 'claude: erneuert\ncodex: veraltet\nopencode: veraltet\n' ;;
             agents-install) [ -z "\${STUB_APPS_FAIL:-}" ] ;;
+            stop) [ -z "\${STUB_STOP_NO:-}" ] || { echo 'Nichts beendet, alles läuft weiter' >&2; exit 3; } ;;
             separation) case "\${3:-}" in
                 setup) if [ "\${4:-}" = --check ]; then
                            [ -z "\${STUB_ROOM_FAIL:-}" ] || { echo 'rootbridge: Zu wenig Platz: es fehlen rund 7 MB' >&2; exit 1; }
@@ -134,6 +135,11 @@ H="$T/h8a"; mkdir -p "$H"
 STUB_ROOM_FAIL=1 dinst '' --no-root --separation
 check "ohne Root, zu wenig Platz: keine App, der Grund steht in der letzten Zeile" "1 0 0 WICHTIG: Trennung nicht abgeschlossen: Zu wenig Platz: es fehlen rund 7 MB. Noch einmal: bash install.sh" \
       "$IRC $(calls 'agents-install') $(calls 'separation setup --yes') $(tail -n 1 "$T/install.log")"
+H="$T/h9"; mkdir -p "$H"
+STUB_STOP_NO=1 dinst $'j\n'
+check "Sitzungen nicht beenden: kein Umzug, der Grund steht in der letzten Zeile" \
+      "1 0 WICHTIG: Trennung nicht abgeschlossen: Nichts beendet, alles läuft weiter. Noch einmal: bash install.sh" \
+      "$IRC $(calls 'separation setup --yes') $(tail -n 1 "$T/install.log")"
 H="$T/h8"; mkdir -p "$H"
 STUB_NOROOT=1 dinst $'j\n' --no-root
 check "ohne Root, Frage mit ja: erst der Platz, dann dieselben Schritte" "0 on separation setup --check|agents-install --yes|stop|separation setup --yes" \
@@ -167,5 +173,11 @@ printf 'claude\ncodex\n' > "$H/.config/termux-rootbridge/agent-apps"
 uninst
 check "uninstall.sh mit Notiz, ohne Terminal: Hinweis mit dem Befehl, nichts gefragt" "0 1 1 0" \
       "$URC $(grep -c 'Apps der Agenten sind noch da' "$T/uninstall.log") $(grep -c 'pm uninstall dev.epaper.rootbridge.agent' "$T/uninstall.log") $(calls 'agents-uninstall')"
+printf '#!/bin/bash\nexit "$STUB_STOP"\n' > "$REPOCOPY/termux/bin/rootbridge"
+printf '#!/bin/bash\n' > "$T/stubs/rootbridge"; chmod +x "$T/stubs/rootbridge"   # the installed one: an older version
+STUB_STOP=3 uninst
+check "uninstall.sh, stop mit nein beantwortet: nichts deinstalliert" "1 Nichts deinstalliert." "$URC $(cat "$T/uninstall.log")"
+STUB_STOP=1 uninst
+check "uninstall.sh, rootbridge selbst ist kaputt: es geht weiter" "0 0" "$URC $(grep -c 'Nichts deinstalliert' "$T/uninstall.log")"
 
 finish

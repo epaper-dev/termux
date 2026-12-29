@@ -13,7 +13,12 @@ DO_GUEST=1
 
 say() { printf '%s\n' "$*"; }
 
-if command -v rootbridge >/dev/null 2>&1; then rootbridge stop 2>/dev/null || true; fi
+# it asks when an agent or a shell of the guest is running; after a no nothing is uninstalled. The program of this checkout: an older
+# installation does not tell of the no
+if command -v rootbridge >/dev/null 2>&1; then
+    rc=0; bash "$REPO/termux/bin/rootbridge" stop 2>/dev/null || rc=$?
+    [ "$rc" != 3 ] || { say "Nichts deinstalliert."; exit 1; }
+fi
 
 # the separation of the agents (rootbridge separation setup): the copy of the guest, the homes and the work of the agents lie in
 # /data/local/rootbridge, root's, with the immutable flag. Deleting them needs Android root and your yes; the work of the agents is
