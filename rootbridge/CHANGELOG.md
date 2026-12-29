@@ -16,7 +16,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 ### Added
 * **`/speak on|off|stop|all|short|status`**, typed in Claude Code, switches the reading aloud like the spoken sentences and never reaches Claude. Claude Code
   refuses a command that it does not know before any hook sees it, so the installer adds a managed skill (`/etc/claude-code/.claude/skills/speak`) with the protected
-  files. With root: `rootbridge update`; without root and with separated agents it needs the next version of the apps. Tests: `tests/test_speak.py`,
+  files. With root: `rootbridge update`; without root and with separated agents it needs version 6 of the apps. Tests: `tests/test_speak.py`,
   `tests/test_voice.sh`, `tests/test_own_policy.py`, `tests/test_update.sh`, `tests/test_agent_app_files.sh`.
 * **A restore of modes checks the kind of each name** (`rootbridge root-restore`, with root): a mode saved for a file no longer goes onto a folder that
   stands there now (it took its search right and still reported success); nothing is restored then. Backups from before have no types and are restored as before.
@@ -33,7 +33,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
   start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
 * **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
-  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-5` (with proot 5.1.107.106). Test: `tests/test_voice.sh`.
+  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-6` (with proot 5.1.107.106). Test: `tests/test_voice.sh`.
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
   Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
   It works with the phone locked as well, after a second choice: the installer asks for it, `rootbridge voice headset` brings it up again. `SECURITY.md` says what
