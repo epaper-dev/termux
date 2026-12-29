@@ -11,7 +11,8 @@
 #   show       <id> -> the command and the saved files
 #   restore    <id>: what is there now is saved first, then files, owners, modes and SELinux labels come back
 # A backup is a folder with command, plan (the lines), files.tar (files: their names), owners (the saved "m" and "r"
-# paths) and meta (mode, owner, group, label and name of every file).
+# paths), meta (mode, owner, group, label and name of every file) and types (the kind of each of them, line by line beside
+# meta: the first letter of ls -l).
 [ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
 export PATH
 umask 077
@@ -51,10 +52,12 @@ add_content() {
     if [ -n "$through" ] && [ -L "$path" ] && [ -f "$path" ]; then add_content "$(readlink -f "$path")"; fi
 }
 
-# add_meta <path> [-prune]: mode, owner, group and SELinux label of the path and (without -prune) of all below it
+# add_meta <path> [-prune]: mode, owner, group and SELinux label of the path and (without -prune) of all below it, and its kind
 add_meta() {
     [ -z "$(find "$@" -path "*$newline*" -print)" ] || fail "$odd_name (in $1)"
-    find "$@" -exec stat -c "%a %u %g $label %n" {} + >> "$dir/meta" || fail "Besitzer und Rechte nicht festgehalten: $1"
+    find "$@" -exec stat -c "%A %a %u %g $label %n" {} + > "$dir/meta.new" || fail "Besitzer und Rechte nicht festgehalten: $1"
+    cut -c1 "$dir/meta.new" >> "$dir/types" && cut -d' ' -f2- "$dir/meta.new" >> "$dir/meta" && rm "$dir/meta.new" \
+        || fail "$unwritten"
 }
 
 # add_owners <m|r> <path> [-prune]: add_meta for a line that a restore needs again
@@ -134,6 +137,7 @@ save() {
     : > "$dir/files"
     : > "$dir/owners"
     : > "$dir/meta"
+    : > "$dir/types"
     while IFS= read -r line && [ -n "$line" ]; do printf '%s\n' "$line" >> "$dir/plan" || fail "$unwritten"; done
     cat > "$dir/command" || fail "$unwritten"
     total=0
@@ -196,6 +200,16 @@ load() {
     [ -f "$old/plan" ] || fail "Keine Sicherung: $id"
 }
 
+# in_files <name>: files.tar of the backup brings it back (it, or a folder above it, was saved with its content)
+in_files() {
+    rel=${1#/}
+    while [ -n "$rel" ]; do
+        grep -qxF -- "$rel" "$old/files" && return 0
+        case $rel in */*) rel=${rel%/*} ;; *) rel="" ;; esac
+    done
+    return 1
+}
+
 restore() {
     load
     # a folder that was swapped for a link since would lead the writes of root somewhere else (of a folder that is gone,
@@ -205,6 +219,21 @@ restore() {
         while [ "$folder" != / ] && [ ! -e "$folder" ] && [ ! -L "$folder" ]; do folder=${folder%/*}; folder=${folder:-/}; done
         [ "$(readlink -f "$folder")" = "$folder" ] || exit 1
     done || fail "Nichts wiederhergestellt: ein Ordner von damals ist jetzt eine Verknüpfung"
+    # a saved mode must not go onto a name of another kind now (0644 of a file onto the folder that stands there takes its
+    # search right, 777 of a link onto a file). Only a link and a file may have swapped where files.tar brings the name back:
+    # that is what it undoes. Backups made before there were types are restored without this check.
+    if [ -s "$old/types" ]; then
+        (
+            while IFS= read -r line; do
+                IFS= read -r kind <&3 || exit 1
+                name=${line#* * * * }
+                [ -e "$name" ] || [ -L "$name" ] || continue
+                is=$(stat -c %A "$name" | cut -c1)
+                [ "$is" = "$kind" ] || { [ "$is" != d ] && [ "$kind" != d ] && in_files "$name"; } || exit 1
+            done
+        ) < "$old/meta" 3< "$old/types" \
+            || fail "Nichts wiederhergestellt: ein Name hat jetzt eine andere Art (Ordner statt Datei oder umgekehrt)"
+    fi
     limit_kb=1048576        # what is there now may be large: the very mistake that is undone
     # exactly what is about to be written over, as it is now: the saved paths, not the patterns of the command
     now=$({ sed 's|^|f /|' "$old/files"; cat "$old/owners"; echo; echo "root-restore $id"; } | { literal=1; save; }) \

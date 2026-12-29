@@ -604,6 +604,62 @@ class TestScript(unittest.TestCase):
         self.assertEqual(self.read("a"), "newer a\n")
         self.assertEqual(stat.S_IMODE(os.stat(self.path("b")).st_mode), 0o755)
 
+    def test_a_mode_of_a_file_does_not_go_onto_a_folder_that_stands_there_now(self):
+        # chmod 644 a, later a became a folder: the restore of the mode alone stops, and the folder keeps its search right
+        self.write("a", "a\n", 0o600)
+        self.write("b", "b\n", 0o600)
+        backup = self.backup("chmod 644 a b", "m " + self.path("a"), "m " + self.path("b"))
+        self.assertEqual(open(os.path.join(self.base, backup, "types")).read(), "-\n-\n")
+        os.remove(self.path("a"))
+        os.makedirs(self.path("a/inner"))
+        os.chmod(self.path("a"), 0o755)
+        os.chmod(self.path("b"), 0o644)
+        code, out = self.script("restore", self.base, backup)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("andere Art", out)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("a")).st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("b")).st_mode), 0o644)   # nothing at all: not b either
+        # the same kind as then: restored
+        os.rmdir(self.path("a/inner"))
+        os.rmdir(self.path("a"))
+        self.write("a", "new\n", 0o644)
+        self.assertEqual(self.script("restore", self.base, backup)[0], 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("a")).st_mode), 0o600)
+
+    def test_a_link_that_a_command_made_a_file_comes_back(self):
+        # sed -i on a link writes a file in its place: the restore brings the link back, and the file in a saved folder too
+        self.write("real", "real\n", 0o600)
+        os.symlink("real", self.path("link"))
+        self.write("d/x", "x\n", 0o600)
+        backup = self.backup("sed -i s/a/b/ link; rm -r d", "f " + self.path("link"), "f " + self.path("d"))
+        os.remove(self.path("link"))
+        self.write("link", "now a file\n", 0o644)
+        os.remove(self.path("d/x"))
+        os.symlink("real", self.path("d/x"))
+        code, out = self.script("restore", self.base, backup)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.readlink(self.path("link")), "real")
+        self.assertEqual((self.read("d/x"), os.path.islink(self.path("d/x"))), ("x\n", False))
+
+    def test_the_mode_of_a_link_does_not_go_onto_a_file_that_stands_there_now(self):
+        # chmod -R saved a link inside d; a file stands there now and no files.tar brings the link back
+        os.makedirs(self.path("d"))
+        os.symlink("nowhere", self.path("d/l"))
+        backup = self.backup("chmod -R 755 d", "r " + self.path("d"))
+        os.remove(self.path("d/l"))
+        self.write("d/l", "file\n", 0o600)
+        code, out = self.script("restore", self.base, backup)
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("d/l")).st_mode), 0o600)
+
+    def test_a_backup_without_types_is_restored_as_before(self):
+        self.write("a", "a\n", 0o600)
+        backup = self.backup("chmod 644 a", "m " + self.path("a"))
+        os.remove(os.path.join(self.base, backup, "types"))   # made before there were types
+        os.chmod(self.path("a"), 0o644)
+        self.assertEqual(self.script("restore", self.base, backup)[0], 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("a")).st_mode), 0o600)
+
     def test_a_failed_extraction_names_the_backup_of_the_state_before(self):
         # the extraction may have written some files: the message says which backup brings them back
         self.write("fake/tar", '#!/bin/sh\ncase "$*" in *-xpf*) exit 1 ;; esac\nexec %s "$@"\n' % shutil.which("tar"), 0o755)

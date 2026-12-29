@@ -47,10 +47,23 @@ esac
 export KS_PASS KEY_PASS
 package=${PACKAGE:-dev.epaper.rootbridge.agent}
 
-# load <sum> <path in the package archive of Termux>: unpacked to $work/deb
+# load <sum> <path in the package archive of Termux>: unpacked to $work/deb. Termux deletes a version from its archive as
+# soon as the next one is there: with RB_DEB_CACHE=<folder> (the workflow keeps it between its runs) a package that passed
+# its check is kept there and taken from there next time, again only after the check.
 load() {
-    curl -fsSL --retry 3 -o "$work/load.deb" "https://packages.termux.dev/apt/termux-main/pool/main/$2"
-    echo "$1  $work/load.deb" | sha256sum -c --quiet
+    local name=${2##*/} cached=""
+    [ -z "${RB_DEB_CACHE:-}" ] || cached=$RB_DEB_CACHE/$name
+    if [ -n "$cached" ] && [ -f "$cached" ] && echo "$1  $cached" | sha256sum -c --status 2>/dev/null; then
+        cp "$cached" "$work/load.deb"
+    else
+        curl -fsSL --retry 3 -o "$work/load.deb" "https://packages.termux.dev/apt/termux-main/pool/main/$2" || {
+            echo "$name could not be loaded: no network, or Termux has a new version (it deletes the old one). Then take it from" \
+                "https://packages.termux.dev/apt/termux-main/pool/main/${2%/*}/ and its sum from the signed Packages of the archive" >&2
+            exit 1
+        }
+        echo "$1  $work/load.deb" | sha256sum -c --quiet
+        [ -z "$cached" ] || { mkdir -p "$RB_DEB_CACHE" && cp "$work/load.deb" "$cached"; }
+    fi
     dpkg-deb -x "$work/load.deb" "$work/deb"
 }
 load 0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa p/proot/proot_5.1.107.106_aarch64.deb

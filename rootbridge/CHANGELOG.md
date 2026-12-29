@@ -14,6 +14,11 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **A restore of modes checks the kind of each name** (`rootbridge root-restore`, with root): a mode saved for a file no longer goes onto a folder that
+  stands there now (it took its search right and still reported success); nothing is restored then. Backups from before have no types and are restored as before.
+  Test: `tests/test_rootbackup.py`.
+* **The build of the agent apps keeps the packages of Termux** (proot and two libraries, `RB_DEB_CACHE`; the workflow keeps them between its runs and
+  checks their sums each time): a new version in the archive of Termux deletes the old one, and the build then broke with a 404.
 * **The dialog for a root request comes with the notification sound of the phone** (`ASK_SOUND=off` turns it off; silent mode counts). The sound is part of the
   dialog of our Termux:API (`api/`, extra `input_sound`), so it needs a build of it from this version on; any other one stays silent. Only with
   root: without it there is no such dialog. Test: `tests/test_daemon.sh`.
