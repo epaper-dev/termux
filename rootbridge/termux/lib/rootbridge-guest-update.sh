@@ -2,12 +2,12 @@
 # rootbridge-guest-update.sh - updates the copy of the guest of the separation. It runs as Android root: `rootbridge update` hands
 # this text to `su -c`. Only Android's own tools (toybox), never programs of Termux.
 #
-# stdin: the folder of the separation, the old guest (rootfs of proot-distro, where install.sh puts the new programs), the folder
+# stdin: the folder of the separation, the shared guest (rootfs of proot-distro, where install.sh puts the new programs), the folder
 # of the processes (/proc), the action, then (for sync) the lines of guest-sync.list
-#   sync   the programs, hooks and settings of the list come from the old guest into the copy: each file is made beside its place
+#   sync   the programs, hooks and settings of the list come from the shared guest into the copy: each file is made beside its place
 #          and renamed into it, owned by root, with the modes of the source without write for group and others, and no more read
 #          for group and others than a file that is there already had (a private setting stays private); a folder of the list is mirrored. A
-#          path with a link on the way, in the old guest or in the copy, is skipped. The files must not have the immutable flag
+#          path with a link on the way, in the shared guest or in the copy, is skipped. The files must not have the immutable flag
 #          (rootbridge protect off first, protect on after: rootbridge update does it)
 #   apt    rootbridge-apt in the copy, as root, now (its interval of APT_UPGRADE does not hold back a run that is asked for). The
 #          maintainer scripts of the packages run as Android root under proot: that is no container. So the guest gets only the
@@ -26,7 +26,7 @@ plain_path "$top" && plain_path "$src" && plain_path "$procdir" || die "unerwart
 case $action in sync|apt) ;; *) die "unbekannte Aktion: $action" ;; esac
 [ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] || die "$top gehört nicht Root: rootbridge separation setup"
 [ -e "$top/.complete" ] && [ -d "$top/guest" ] && [ ! -L "$top/guest" ] || die "Der Gast ist nicht eingerichtet: rootbridge separation setup"
-[ -d "$src" ] || die "Der alte Gast fehlt: $src"
+[ -d "$src" ] || die "Der gemeinsame Gast fehlt: $src"
 g="$top/guest"
 for c in "$procdir"/[0-9]*/comm; do
     [ -r "$c" ] || continue
@@ -74,7 +74,7 @@ oct2dec() {
     while [ -n "$s" ]; do d=${s%"${s#?}"}; s=${s#?}; v=$((v * 8 + d)); done
     echo "$v"
 }
-# put_file <path in the guest>: the file of the old guest into the copy
+# put_file <path in the guest>: the file of the shared guest into the copy
 put_file() {
     real_in "$src" "$1" && [ -f "$src$1" ] || return 0
     dest_dir "${1%/*}" || die "Der Ordner von $1 ließ sich nicht anlegen"
@@ -108,9 +108,9 @@ while IFS= read -r p || [ -n "$p" ]; do
         */)
             d=${p%/}
             real_in "$src" "$d" && [ -d "$src$d" ] || continue
-            # the files of the old guest come over; what the copy has and the old guest not any more goes, but only when both lists
+            # the files of the shared guest come over; what the copy has and the shared guest not any more goes, but only when both lists
             # were made whole (a list that was cut short would take files away that belong there)
-            inventory "$src" "$d" "$top/.update-files" || die "Die Dateien von $d im alten Gast ließen sich nicht auflisten"
+            inventory "$src" "$d" "$top/.update-files" || die "Die Dateien von $d im gemeinsamen Gast ließen sich nicht auflisten"
             while IFS= read -r f; do plain_path "$f" && put_file "$f"; done < "$top/.update-files"
             if real_in "$g" "$d" && [ -d "$g$d" ]; then
                 inventory "$g" "$d" "$top/.update-copy" || die "Die Dateien von $d in der Kopie ließen sich nicht auflisten"

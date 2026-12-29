@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Test: the separation without root (rootbridge-apps.sh): setup copies the old guest into the app of each agent, sessions start there, off
+# Test: the separation without root (rootbridge-apps.sh): setup copies the shared guest into the app of each agent, sessions start there, off
 # brings the homes and the work back, work, on and remove. Nothing real is touched: a stub of rootbridge-app-run.py stands for the apps
-# (their folders are $T/apps/<agent>/{guest,home,work}), a stub of proot-distro for the old guest.
+# (their folders are $T/apps/<agent>/{guest,home,work}), a stub of proot-distro for the shared guest.
 #   bash tests/test_separation_apps.sh
 set -u
 
@@ -90,7 +90,7 @@ elif action == "run":
         os.rename(part("fs/root"), part("home"))
     sys.exit(status)
 PY
-# proot-distro login debian --isolated -- <command>: the scripts take the old guest from GUEST_ROOT
+# proot-distro login debian --isolated -- <command>: the scripts take the shared guest from GUEST_ROOT
 cat > "$T/stubs/proot-distro" <<EOF2
 #!/bin/bash
 [ "\$1 \$2 \$3 \$4" = "login debian --isolated --" ] || exit 9
@@ -155,7 +155,7 @@ check "Codex: sein Login, keine Schlüssel, nichts von Claude" "ja nein nein" \
       "$(there "$APPS/codex/home/.codex/auth.json" "$APPS/codex/home/.ssh/id" "$APPS/codex/home/.claude")"
 check "Die Arbeit hat nur Claude, jeder Name eine eigene Datei" "one 1 0" \
       "$(cat "$APPS/claude/work/proj/b") $(stat -c %h "$APPS/claude/work/proj/b") $(find "$APPS/codex/work" -mindepth 1 | wc -l)"
-check "Nichts bleibt in /tmp des alten Gastes"             0 "$(find "$OLD/tmp" -name 'rootbridge-home*' | wc -l)"
+check "Nichts bleibt in /tmp des gemeinsamen Gastes"             0 "$(find "$OLD/tmp" -name 'rootbridge-home*' | wc -l)"
 check "Die Wahl steht in der Konfiguration"                on "$(sed -n 's/^SEPARATION=//p' "$CFG/config")"
 rb j separation setup
 check "Noch einmal: nichts zu tun"                         "0 1 0" "$RC $(said 'Nichts zu tun') $(called unpack)"
@@ -164,7 +164,7 @@ check "Noch einmal: nichts zu tun"                         "0 1 0" "$RC $(said '
 rb "" agent-run codex cat /root
 check "Eine Sitzung läuft in der App"                      "1 1" "$(called '^codex run HOME=/root .*TERM=.* -- cat /root') $(called '^codex run .* RB_SPEAK_PLAY=/bin/false ')"
 check "Der Austauschordner gehört nur Termux"              700 "$(stat -c %a "$H/.rootbridge-agents/bridge/codex")"
-check "Die Konfiguration des alten Gastes und die Einstellungen kommen mit" 1 \
+check "Die Konfiguration des gemeinsamen Gastes und die Einstellungen kommen mit" 1 \
       "$(called "^variants settings-codex-review-speak,language-de,no-microphone conf REVIEWERS=codex \$")"
 mv "$T/stubs/tmux" "$T/tmux.keep"
 printf '#!/bin/bash\necho "tmux $*" >> "$LOG"\n[ "$1" != list-windows ] || echo claude\n' > "$T/stubs/tmux"; chmod +x "$T/stubs/tmux"
@@ -193,7 +193,7 @@ check "Kein Prüfer in der App: ohne den Hook dafür"        1 "$(called '^varia
 rm "$H/.rootbridge-agents/reviewers"; rb "" agent-run codex true
 check "Die Liste fehlt, kein Werkzeug zum Prüfen: kein Hook, der jeden Commit aufhielte" 1 "$(called '^variants settings-speak,')"
 printf 'TOOL_CODEX=off\nTOOL_OPENCODE=on\nREVIEWERS=opencode\n' > "$OLD/etc/termux-rootbridge.conf"; rb "" agent-run codex true
-check "Die Liste fehlt: die Prüfer des alten Gastes"       1 "$(called '^variants settings-review-speak,.* REVIEWERS=opencode $')"
+check "Die Liste fehlt: die Prüfer des gemeinsamen Gastes"       1 "$(called '^variants settings-review-speak,.* REVIEWERS=opencode $')"
 cp "$T/reviewers" "$H/.rootbridge-agents/reviewers"
 mkdir -p "$OLD/etc/claude-code"; echo '{"permissions": {"deny": ["WebFetch"]}}' > "$OLD/etc/claude-code/managed-settings.json"
 rb "" agent-run codex true
@@ -285,7 +285,7 @@ rm "$APPS/codex.busy"
 FREE=500000 rb "" separation work
 check "work, zu wenig Platz: nichts kopiert"               "1 1 nein" "$RC $(said 'Zu wenig Platz') $(there "$OLD/root/work-from-claude")"
 rb "" separation work
-check "work: die Ordner beider Agenten im alten Gast"      "0 new mine" "$RC $(cat "$OLD/root/work-from-claude/proj/c") $(cat "$OLD/root/work-from-codex/m")"
+check "work: die Ordner beider Agenten im gemeinsamen Gast"      "0 new mine" "$RC $(cat "$OLD/root/work-from-claude/proj/c") $(cat "$OLD/root/work-from-codex/m")"
 rb "" separation off --yes --take-work
 rb j separation remove
 check "remove mit Arbeit darin: abgelehnt"                 "1 1 ja" "$RC $(said 'discard-work') $(there "$APPS/codex/work/m")"

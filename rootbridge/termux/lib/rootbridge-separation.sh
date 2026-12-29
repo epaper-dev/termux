@@ -8,13 +8,13 @@
 # processes (/proc), 1 when the agents run in the copy already (0: not yet, or not any more)
 # What is there afterwards, in the folder of the separation (root:root 711, nothing in it belongs to Termux):
 #   guest/      a copy of the guest. Root owns all of it, so no agent can change a program, a hook or a setting. proot keeps a
-#               hard link (git packs, pip) as a link into /.l2s, written with the path of the old guest: each becomes a real
+#               hard link (git packs, pip) as a link into /.l2s, written with the path of the shared guest: each becomes a real
 #               hard link again. /root is the template of the homes, /root/work is gone from it
 #   work/       what was in /root/work, for root alone until the first start of Claude hands it over (rootbridge-agent-start.sh)
 #   home/<a>/   the home of agent <a>: the user number of its app owns it, nobody else can enter
 #   bin/        proot, its loader and the libraries that proot needs; the prefix of Termux is closed to other user numbers
 #   agents      one line per agent: name and user number
-# The old guest stays where it is. Run again, it copies nothing a second time: it adds the homes of apps installed since and
+# The shared guest stays where it is. Run again, it copies nothing a second time: it adds the homes of apps installed since and
 # refreshes bin/.
 [ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
 export PATH
@@ -40,7 +40,7 @@ plain_path "$top" && plain_path "$src" && plain_path "$prefix" && plain_path "$p
 case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
 case $agents in ''|*[!a-z\ ]*) die "unerwarteter Name eines Agenten" ;; esac
 case $active in 0|1) ;; *) die "unerwartete Angabe zur Trennung" ;; esac
-# no session may run, in the old guest or in the new one: root sees them all (Termux does not see the processes of the apps
+# no session may run, in the shared guest or in the new one: root sees them all (Termux does not see the processes of the apps
 # of the agents), and the folder gets mode 700 below
 for c in "$procdir"/[0-9]*/comm; do
     [ -r "$c" ] || continue
@@ -86,7 +86,7 @@ echo "Beginne in $top"   # rootbridge reads this: from here a copy may exist (an
 mkdir -p "$top" && chown 0:0 "$top" && { [ "$active" = 1 ] || [ -e "$top/.complete" ] || chmod 700 "$top"; } || die "$top ließ sich nicht anlegen"
 g="$top/guest.part"
 
-# A copy is as old as the stop of the guest that it was made from: whoever worked in the old guest since is not in it. So a copy
+# A copy is as old as the stop of the guest that it was made from: whoever worked in the shared guest since is not in it. So a copy
 # is only ever activated in the run that made it. One that this script began and did not finish (.building is there) and that is
 # not active was never used: it is made again.
 # Any other that is not active (it was switched off, or an earlier version only copied) would roll the work back, and the work
@@ -96,7 +96,7 @@ if [ -d "$top/guest" ] && [ -e "$top/.building" ] && [ "$active" = 0 ]; then
     rm -rf "$top/guest" "$top/work" || die "Die unfertige Kopie ließ sich nicht entfernen"
 fi
 if [ -d "$top/guest" ] && [ "$active" = 0 ]; then
-    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen: sie ist veraltet (der alte Gast wurde seither benutzt). Zurück in diese Kopie: rootbridge separation on. Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den alten Gast), dann rootbridge separation remove"
+    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen: sie ist veraltet (der gemeinsame Gast wurde seither benutzt). Zurück in diese Kopie: rootbridge separation on. Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den gemeinsamen Gast), dann rootbridge separation remove"
 fi
 if [ ! -d "$top/guest" ]; then
     rm -f "$top/.complete"; : > "$top/.building" || die "Die Markierung ließ sich nicht schreiben"

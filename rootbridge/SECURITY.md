@@ -99,9 +99,9 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   them as each agent and reports every way that works. This covers the files, not the course of a hook in the agent: an agent that acts on
   purpose can still avoid its own review (a commit from a script, a made-up approval file). The agent's own program and its home are its own
   and it can change them.
-* **Updates of the separated guest.** `rootbridge update` copies programs, hooks and settings from the old guest into the protected copy as
-  Android root, and runs apt there as root. It trusts the old guest: what stands there when you run it (it is yours, installed by
-  `install.sh`) becomes root's files in the copy. A shell that still works in the old guest could change them before; run `bash install.sh`
+* **Updates of the separated guest.** `rootbridge update` copies programs, hooks and settings from the shared guest into the protected copy as
+  Android root, and runs apt there as root. It trusts the shared guest: what stands there when you run it (it is yours, installed by
+  `install.sh`) becomes root's files in the copy. A shell that still works in the shared guest could change them before; run `bash install.sh`
   first, then `rootbridge update`. `update guest` asks no dialog (you typed the command), takes no path through a link, and puts the
   `protect` flag back, also when it is cut short. `update apt` runs the maintainer scripts of the packages as **Android root** under proot,
   which is no container: it gets only `null`, `zero`, `full`, `random`, `urandom`, `tty` of `/dev` and `/proc`, no `/sys`, and asks first.
@@ -120,7 +120,7 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   copy of it, no open port; the app lets in only its own user number. Claude can still record whenever it likes while its session runs, and its app holds the
   microphone permission itself, which its number could use without Termux too. With root `rootbridge-agent-start.sh` grants it at a start with `VOICE=on` and takes it away at
   one with `VOICE=off`, unless you have decided about it in Android's settings. Without root only you can take it away there. `rootbridge voice stop` ends the
-  recordings of the sessions that run. The way back (`rootbridge separation off`) takes what the agents made into the old guest, where nothing
+  recordings of the sessions that run. The way back (`rootbridge separation off`) takes what the agents made into the shared guest, where nothing
   protects it (that is the old state): the settings and plugins of the home, the work folder. Programs of the agents (`.opencode/bin`,
   `.local/bin`, `.codex/packages`) are not taken; a hook or plugin that an agent wrote into its home is. The daemon learns that Claude records from a file `recording` in its exchange folder (the pid, touched
   every second by `rootbridge-ptt-watch` in the guest); a made-up or left-over file can only keep the music down for up to 10 s. `rootbridge voice stop` / `VOICE=off` takes the copy away at the next start. Do not enable it if you do not
@@ -144,7 +144,7 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 
 `rootbridge separation remove` deletes `/data/local/rootbridge` as Android root, without a way to undo it, after you answer yes. It refuses
 when the folder is not root's or lacks the marks `separation setup` leaves, when a guest session runs, and while work or shared files of the agents are in it
-(unless `--discard-work`). `separation work` copies that work into the old guest with `cp -a` and `chown -h`: a link in it stays a link and
+(unless `--discard-work`). `separation work` copies that work into the shared guest with `cp -a` and `chown -h`: a link in it stays a link and
 is never followed. The work of an agent is not trusted: look at it before you use it (it can hold scripts that run when you start them).
 
 ### The apps of the agents

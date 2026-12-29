@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # rootbridge-app-export.sh - writes a part of the guest as a tar to the standard output, for the app of an agent (the separation without
-# root). rootbridge separation setup runs it inside the old guest, behind the text of rootbridge-agent-home.sh: inside, a hard link of
+# root). rootbridge separation setup runs it inside the shared guest, behind the text of rootbridge-agent-home.sh: inside, a hard link of
 # proot is an ordinary file, outside it would be a link into a folder of Termux; an app may not make hard links, so each name gets its file.
 #   $1  guest: the system without /root (and without what belongs to a session: /tmp, /proc, ...), home: the home of the agent, as the list
 #       of rootbridge-agent-home.sh says, work: /root/work for Claude, an empty folder for the others

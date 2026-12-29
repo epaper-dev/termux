@@ -23,8 +23,8 @@ printf 'loader' > "$P/libexec/proot/loader"
 printf 'talloc' > "$P/lib/libtalloc.so.2.4.2"; ln -s libtalloc.so.2.4.2 "$P/lib/libtalloc.so.2"
 printf 'shmem' > "$P/lib/libandroid-shmem.so"
 # the guest: a program, a work folder with a repository, and two hard links as proot makes them (links into /.l2s, written
-# with the path of the old guest: a link that points to a link that points to the file)
-mkdir -p "$OLD/tmp/claude-0"; printf 'private' > "$OLD/tmp/claude-0/session.txt"   # what a session of the old guest left in /tmp
+# with the path of the shared guest: a link that points to a link that points to the file)
+mkdir -p "$OLD/tmp/claude-0"; printf 'private' > "$OLD/tmp/claude-0/session.txt"   # what a session of the shared guest left in /tmp
 printf 'git' > "$OLD/usr/bin/git"; printf 'config' > "$OLD/root/work/repo/.git/config"
 printf '#!/bin/sh\n' > "$OLD/root/work/run.sh"; chmod 700 "$OLD/root/work/run.sh"
 # a file with two names, one in the guest and one in the work folder (a clone with hard links)
@@ -170,7 +170,7 @@ check "Ja: Bibliothek mit ihrem Link kopiert als Datei" talloc "$(cat "$DEST/bin
 check "Ja: Bibliothek der Gemeinschaftsspeicher kopiert" shmem "$(cat "$DEST/bin/libandroid-shmem.so")"
 check "Ja: der Ordner der Trennung ist 711" 711 "$(stat -c %a "$DEST")"
 check "Ja: keine Reste" 0 "$(find "$DEST" -maxdepth 1 \( -name '*.part' -o -name '*.new' -o -name '.l2s-list' \) | wc -l)"
-check "Ja: der alte Gast ist unberührt (Hardlink-Nachbildung noch da)" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -d "$OLD/root/work/repo" ] && echo 1 || echo 0)"
+check "Ja: der gemeinsame Gast ist unberührt (Hardlink-Nachbildung noch da)" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -d "$OLD/root/work/repo" ] && echo 1 || echo 0)"
 check "Ja: die Sperre ist wieder weg" 0 "$([ -e "$T/home/.cache/rootbridge-separation-running" ] && echo 1 || echo 0)"
 check "Ja: Audit-Zeile" 1 "$(grep -c "SEPARATION-SETUP	0" "$BRIDGE_DIR/audit.log")"
 
@@ -213,7 +213,7 @@ rm -f "$DEST/.complete" "$DEST/.building"
 run j
 check "Kopie der früheren Version, nicht aktiv: Fehler, nichts überschrieben" "1 git" "$RC $(cat "$DEST/guest/usr/bin/git")"
 
-# --- a copy that this script began and no run finished (.building) and that nobody uses is made again from the old guest
+# --- a copy that this script began and no run finished (.building) and that nobody uses is made again from the shared guest
 : > "$DEST/.building"; rm -rf "$DEST/workdirs"
 run j
 check "Unfertige Kopie: neu gebaut" "0 newer" "$RC $(cat "$DEST/guest/usr/bin/git")"
@@ -264,7 +264,7 @@ check "Kaputter Link: der Name steht in der Ausgabe" 1 "$(grep -c 'usr/bin/broke
 check "Kaputter Link: der Gast steht nicht an seinem Platz" 0 "$([ -e "$DEST/guest" ] && echo 1 || echo 0)"
 rm -f "$OLD/usr/bin/broken-link"
 
-# --- a link whose name has a line break: its second line names a link of the old guest, which must stay what it is; the
+# --- a link whose name has a line break: its second line names a link of the shared guest, which must stay what it is; the
 # link itself is a link like any other, and a file in the copy afterwards
 rm -rf "$DEST"
 evil="$OLD/usr/bin/evil
@@ -273,7 +273,7 @@ mkdir -p "${evil%/*}"                    # the folder "evil<line break>" holds t
 ln -s "$OLD/.l2s/.l2s.pack0001" "$evil"
 run j
 check "Zeilenumbruch im Namen: Erfolg" 0 "$RC"
-check "Zeilenumbruch im Namen: der alte Gast ist unberührt" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -L "$evil" ] && echo 1 || echo 0)"
+check "Zeilenumbruch im Namen: der gemeinsame Gast ist unberührt" 1 "$([ -L "$OLD/usr/bin/pack-link" ] && [ -L "$evil" ] && echo 1 || echo 0)"
 check "Zeilenumbruch im Namen: der Link ist in der Kopie eine Datei" pack-content "$(cat "${DEST}/guest${evil#"$OLD"}")"
 rm -rf "$OLD/usr/bin/evil"*
 

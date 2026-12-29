@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test: the way back from the separation. `separation off` takes the agents out of the separation (the flag file), `separation work`
-# copies the work folders of the agents into the old guest, `separation remove` deletes the folder of the separation, but not while
+# copies the work folders of the agents into the shared guest, `separation remove` deletes the folder of the separation, but not while
 # an agent's work lies in it (unless --discard-work) and not while the agents run in it. Nothing real is touched: `su` runs the
 # script of root as a plain shell script, chown/chattr/stat are stubs (a test is not root).
 #   bash tests/test_separation_end.sh
@@ -123,9 +123,9 @@ run j off --yes --bogus
 check "off, unbekannte Option: Fehler mit Aufruf, nichts geändert" "1 1 ja" "$RC $(grep -c 'separation off \[--keep-work|--take-work\] \[--yes\]' "$T/out.txt") $([ -s "$CFG/separation" ] && echo ja || echo nein)"
 run j off --keep-work --take-work
 check "off, --keep-work und --take-work zusammen: Fehler mit Aufruf" "1 1" "$RC $(grep -c 'Aufruf: rootbridge separation off' "$T/out.txt")"
-# the setup ended after the old guest was last changed, and the agent changed its work folder after that
+# the setup ended after the shared guest was last changed, and the agent changed its work folder after that
 sleep 1; touch "$DEST/.complete"; sleep 1; printf 'work-of-claude' > "$DEST/workdirs/claude/proj/file.txt"
-# what the agents made goes back into the old guest before they leave (the homes into /root, the work of claude into /root/work)
+# what the agents made goes back into the shared guest before they leave (the homes into /root, the work of claude into /root/work)
 H="$DEST/home"; mkdir -p "$H/claude/.claude/projects/-root-work" "$H/claude/.cache" "$H/claude/.codex/packages" "$H/claude/.local/share/claude" \
     "$H/codex/.codex" "$OLD/root/.claude/projects/-root-work" "$OLD/root/.codex" "$H/claude/.claude/projects/linkdir"
 printf 'old' > "$OLD/root/.claude/projects/-root-work/conv.jsonl"; touch -d '2 days ago' "$OLD/root/.claude/projects/-root-work/conv.jsonl"
@@ -166,14 +166,14 @@ check "off: Erfolg, die Liste der Agenten ist weg, die Kopie bleibt, die Notiz �
 check "off bringt zurück: ein neueres Gespräch ersetzt das alte, ein neues kommt dazu" "new-and-longer fresh" "$(cat "$OLD/root/.claude/projects/-root-work/conv.jsonl") $(cat "$OLD/root/.claude/projects/-root-work/new.jsonl")"
 BAK="$(find "$OLD/root/.rootbridge-vor-rueckfuehrung" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 check "off bringt zurück: die ersetzte Datei liegt gesichert, Pfad wie im Gast" "old" "$(cat "$BAK/.claude/projects/-root-work/conv.jsonl" 2>/dev/null)"
-check "off bringt zurück: eine neuere Datei im alten Gast bleibt, eine gleiche wird nicht angefasst" "old-guest-is-newer same" "$(cat "$OLD/root/.claude/settings.json") $(cat "$OLD/root/.claude/same.txt")"
+check "off bringt zurück: eine neuere Datei im gemeinsamen Gast bleibt, eine gleiche wird nicht angefasst" "old-guest-is-newer same" "$(cat "$OLD/root/.claude/settings.json") $(cat "$OLD/root/.claude/same.txt")"
 check "off bringt zurück: die SSH-Schlüssel jedes Agenten bleiben für sich, Ersetztes ist gesichert" "of-claude of-codex earlier" \
     "$(cat "$OLD/root/.ssh/id") $(cat "$OLD/root/.ssh-codex/id") $(cat "$BAK/.ssh-codex/id")"
 check "off: eine Kopie von Claudes Schlüssel kommt nicht als Schlüssel von Codex mit" "ja nein" \
     "$([ -e "$OLD/root/.ssh/id_same" ] && echo ja || echo nein) $([ -e "$OLD/root/.ssh-codex/id_same" ] && echo ja || echo nein)"
 check "off bringt zurück: Zwischenspeicher und Programme kommen nicht mit" "nein nein nein" "$([ -e "$OLD/root/.cache/c" ] && echo ja || echo nein) $([ -e "$OLD/root/.codex/packages/big" ] && echo ja || echo nein) $([ -e "$OLD/root/.local/share/claude/bin" ] && echo ja || echo nein)"
 check "off bringt zurück: ein Link im Home wird nicht kopiert" "nein" "$([ -e "$OLD/root/.claude/link" ] || [ -L "$OLD/root/.claude/link" ] && echo ja || echo nein)"
-check "off bringt zurück: ein Link im alten Gast wird nicht gefolgt (nichts landet dahinter)" "nein" "$([ -e "$T/outside/inner.txt" ] && echo ja || echo nein)"
+check "off bringt zurück: ein Link im gemeinsamen Gast wird nicht gefolgt (nichts landet dahinter)" "nein" "$([ -e "$T/outside/inner.txt" ] && echo ja || echo nein)"
 check "off bringt zurück: die Datenbank kommt mit ihrem Journal, das alte Journal ist weg und gesichert" "db-new wal-new nein shm-old" \
     "$(cat "$OLD/root/.codex/state.sqlite") $(cat "$OLD/root/.codex/state.sqlite-wal") $([ -e "$OLD/root/.codex/state.sqlite-shm" ] && echo ja || echo nein) $(cat "$BAK/.codex/state.sqlite-shm" 2>/dev/null)"
 check "off bringt zurück: zwei Homes, dieselbe Datenbank: die Sicherung hat das Original ohne fremdes Journal" "db-from-codex db-original nein" \
@@ -258,16 +258,16 @@ rm -f "$OLD/root/work/changed-there.txt"; sleep 1; rm -f "$DEST/.back-keep"; : >
 printf 'agent' > "$DEST/workdirs/claude/proj/changed-here.txt"
 mv "$OLD/root" "$OLD/root.real"; mkdir -p "$OLD/root"; ln -s "$T/outside" "$OLD/root/work"; touch "$DEST/workdirs/claude/proj/changed-here.txt"
 run j off
-check "off, /root/work im alten Gast ist ein Link: Fehler, nichts dahinter geschrieben" "1 nein" "$RC $([ -e "$T/outside/proj" ] && echo ja || echo nein)"
+check "off, /root/work im gemeinsamen Gast ist ein Link: Fehler, nichts dahinter geschrieben" "1 nein" "$RC $([ -e "$T/outside/proj" ] && echo ja || echo nein)"
 rm -rf "$OLD/root"; mv "$OLD/root.real" "$OLD/root"
 run j off
 check "off danach wieder: Erfolg (der weitere Test geht von aus aus)" "0 nein" "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein)"
-check "off, danach: die Arbeit von claude (geändert in der Kopie) liegt in /root/work, die vom alten Gast ist in der Sicherung" "agent" "$(cat "$OLD/root/work/proj/changed-here.txt")"
+check "off, danach: die Arbeit von claude (geändert in der Kopie) liegt in /root/work, die vom gemeinsamen Gast ist in der Sicherung" "agent" "$(cat "$OLD/root/work/proj/changed-here.txt")"
 run j on; run j off
 check "off, nochmal ohne Änderung (in derselben Sekunde): nichts Neues, nichts gesichert, die Arbeit unverändert gemeldet" "1 1" "$(grep -c 'zurück: 0 Dateien übernommen, 0 ältere' "$T/out.txt") $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")" || cat "$T/out.txt"
-# only the old guest changed the work: it stays, and the reference does not move (a later change of the agent is a conflict)
+# only the shared guest changed the work: it stays, and the reference does not move (a later change of the agent is a conflict)
 before=$(stat -c %Y "$DEST/.back-done"); sleep 1; run j on; printf 'only-here' > "$OLD/root/work/only-old.txt"; run j off
-check "off, nur der alte Gast hat die Arbeit geändert: sie bleibt, die Bezugszeit rückt nicht vor" "0 only-here $before" "$RC $(cat "$OLD/root/work/only-old.txt") $(stat -c %Y "$DEST/.back-done")"
+check "off, nur der gemeinsame Gast hat die Arbeit geändert: sie bleibt, die Bezugszeit rückt nicht vor" "0 only-here $before" "$RC $(cat "$OLD/root/work/only-old.txt") $(stat -c %Y "$DEST/.back-done")"
 check "off, Sicherungsordner gehört dem Benutzer von Termux (auch der darüber)" "ja" "$(grep -q "^chown $(id -u):$(id -g) .*\.rootbridge-vor-rueckfuehrung$" "$STUB_LOG" && echo ja || echo nein)"
 # Claude has not taken the work over yet (no folder of its own): nothing is compared, the reference stays
 mv "$DEST/workdirs/claude" "$DEST/workdirs/claude.away"
@@ -323,11 +323,11 @@ run j on; run j off
 check "off, .config von Codex ist ein Link: die SSH-Schlüssel kommen trotzdem, das andere wird genannt" "newer-key 1" \
     "$(cat "$OLD/root/.ssh-codex/id") $(grep -c 'bleibt im Home von codex: .config/git' "$T/out.txt")"
 
-# --- work: the work of the agent goes into the old guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
+# --- work: the work of the agent goes into the shared guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work
 check "work: Erfolg" 0 "$RC"
 check "work: ein vorhandener Ordner mit dem Namen .part wird nicht angefasst, kein Zwischenordner bleibt" "keep 0" "$(cat "$OLD/root/work-from-claude.part/f") $(find "$OLD/root" -maxdepth 1 -name '.separation-export*' | wc -l)"
-check "work: die Arbeit von claude liegt im alten Gast" "work-of-claude" "$(cat "$OLD/root/work-from-claude/proj/file.txt" 2>/dev/null)"
+check "work: die Arbeit von claude liegt im gemeinsamen Gast" "work-of-claude" "$(cat "$OLD/root/work-from-claude/proj/file.txt" 2>/dev/null)"
 check "work: ein Link bleibt ein Link (nicht gefolgt)" "ja" "$([ -L "$OLD/root/work-from-claude/proj/link" ] && echo ja || echo nein)"
 check "work: der leere Ordner von codex wird nicht kopiert, die gesicherte eigene Datei bleibt" "nein mine" "$([ -e "$OLD/root/work-from-codex" ] && echo ja || echo nein) $(cat "$BAK/work/own.txt")"
 check "work: dem Benutzer von Termux übereignet (ohne Link zu folgen: -h), drei Ordner" 3 "$(grep -c "^chown -hR $(id -u):$(id -g) .*separation-export\.[^/]*/x$" "$STUB_LOG")"
@@ -364,7 +364,7 @@ check "remove: erst nach dem Erfolg verschwindet die Notiz, dass eine Kopie da s
 : > "$CFG/separation-copy"
 run j remove
 check "remove, wenn es den Ordner nicht (mehr) gibt: nichts zu tun, die Notiz geht" "0 nein" "$RC $([ -e "$CFG/separation-copy" ] && echo ja || echo nein)"
-check "remove: die Arbeit im alten Gast und das Telefon bleiben unberührt" "work-of-claude phone" "$(cat "$OLD/root/work-from-claude/proj/file.txt") $(cat "$T/outside/secret")"
+check "remove: die Arbeit im gemeinsamen Gast und das Telefon bleiben unberührt" "work-of-claude phone" "$(cat "$OLD/root/work-from-claude/proj/file.txt") $(cat "$T/outside/secret")"
 
 # --- remove of a folder that is not one of the separation: nothing is deleted
 mkdir -p "$T/sub/dir/other"; printf 'x' > "$T/sub/dir/other/file"

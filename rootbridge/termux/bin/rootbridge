@@ -25,17 +25,17 @@
 #                                     number (root; asks first; without root Android asks); --check only says which ones are out of date; --update
 #                                     renews those with the same signing key, whose number and files stay (the installer does it too)
 #   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (asks first; without root: into its app)
-#   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the old guest again, with what they made (conversations, memory,
-#                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the old guest as it
+#   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the shared guest again, with what they made (conversations, memory,
+#                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the shared guest as it
 #                                     is (after merging it by hand), --take-work puts the folder of the agent in its place (the old one is kept)
-#   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the old guest got since is not in it)
-#   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the old guest (root)
+#   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the shared guest got since is not in it)
+#   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the shared guest (root)
 #   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
 #                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
 #                        as each agent, to change them
 #   rootbridge update [guest|apt|all]   (without root: the apps, which hold the hooks, and the packages of each agent)
-#                        the separated guest: brings the new programs, hooks and settings from the old guest (where
+#                        the separated guest: brings the new programs, hooks and settings from the shared guest (where
 #                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
 #                        session may run
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
@@ -200,18 +200,18 @@ app_conf() {
     echo "${value:-$2}"
 }
 
-# app_reviewers <the old guest>: who reviews the commits there, separated by commas. install-guest.sh writes the ones that are installed into
+# app_reviewers <the shared guest>: who reviews the commits there, separated by commas. install-guest.sh writes the ones that are installed into
 # REVIEWERS; nobody when there is no tool for it (then it leaves the line as it was)
 app_reviewers() {
     local conf="$1/etc/termux-rootbridge.conf"
     if [ "$(app_conf TOOL_CODEX on)" = on ] || [ "$(app_conf TOOL_OPENCODE off)" = on ]; then app_conf REVIEWERS codex; else echo; fi
 }
 
-# app_own_policy <the old guest>: stops when it has managed settings of your own. The ones of the app would silently take their place, and a file with
+# app_own_policy <the shared guest>: stops when it has managed settings of your own. The ones of the app would silently take their place, and a file with
 # both could not lie where the agent cannot write
 app_own_policy() {
     local own
-    own="$(python3 -I "$RB_LIB_DIR/rootbridge-own-policy.py" "$1" "$RB_LIB_DIR/policy")" || die "Die verwalteten Einstellungen des alten Gastes ließen sich nicht prüfen"
+    own="$(python3 -I "$RB_LIB_DIR/rootbridge-own-policy.py" "$1" "$RB_LIB_DIR/policy")" || die "Die verwalteten Einstellungen des gemeinsamen Gastes ließen sich nicht prüfen"
     [ -z "$own" ] || die "Eigene verwaltete Einstellungen gelten in den Apps der Agenten nicht, dort stehen nur die von Rootbridge:
 $own
 Übertrage sie in deine Einstellungen (Claude: /root/.claude/settings.json, Codex: /root/.codex/config.toml) und nimm sie hier heraus."
@@ -227,14 +227,14 @@ app_prepare() {
     # who reviews the commits of Claude in its app: separation setup wrote it down
     RB_REVIEWERS="$(cat "$RB_SEPARATION_DIR/reviewers" 2>/dev/null || app_reviewers "$(guest_root)")"
     RB_REVIEWERS="${RB_REVIEWERS//,/ }"
-    # the configuration of the old guest, where install.sh writes it, counts from the next start on; but for the reviewers: only the
+    # the configuration of the shared guest, where install.sh writes it, counts from the next start on; but for the reviewers: only the
     # ones of that time have their program and their login in the app. The arguments of the other agents can hold their tokens: they stay here,
     # and so does everything that is no setting
     conf="$(guest_root)/etc/termux-rootbridge.conf"
     RB_GUEST_CONF="$RB_SEPARATION_DIR/guest-$1.conf"
     ( umask 077; sed -n "/^${1^^}_ARGS=/p; /^[A-Z_]*_ARGS=/d; /^REVIEWERS=/d; /^[A-Z_]*=/p" "$conf" > "$RB_GUEST_CONF.$$" && echo "REVIEWERS=${RB_REVIEWERS// /,}" >> "$RB_GUEST_CONF.$$" \
         && mv -f "$RB_GUEST_CONF.$$" "$RB_GUEST_CONF" ) 2>/dev/null \
-        || { rm -f "$RB_GUEST_CONF.$$"; die "Die Konfiguration des alten Gastes ($DISTRO) ließ sich nicht lesen: install.sh noch einmal ausführen"; }
+        || { rm -f "$RB_GUEST_CONF.$$"; die "Die Konfiguration des gemeinsamen Gastes ($DISTRO) ließ sich nicht lesen: install.sh noch einmal ausführen"; }
     # sound: through the app, reading aloud with an older one through the inputs of PulseAudio as with root (then without a microphone)
     app_sound "$1"
     RB_APP_VARIANTS="$(app_variants "$conf")"
@@ -1088,7 +1088,7 @@ cmd_status() {
         echo "Trennung:     aktiv für $(tr '\n' ' ' < "$RB_SEPARATION_FLAG" | sed 's/ $//')"
         if app_way; then echo "              ohne Root: jeder hat seine Kopie des Gastes in seiner App"
         else echo "              Kopie des Gastes: $RB_SEPARATION_DIR (rootbridge protect status, protect check, update)"; fi
-        gtitle="Alter Gast ($DISTRO), Quelle für rootbridge update (die Agenten laufen in der Kopie):"
+        gtitle="Gemeinsamer Gast ($DISTRO), Quelle für rootbridge update (die Agenten laufen im getrennten Gast):"
     fi
     if root="$(guest_root)"; then
         echo "$gtitle"
@@ -1238,9 +1238,9 @@ cmd_guard() {   # guard-off | guard-on
     rb_audit "GUARD-$1" 0 "$f"
 }
 
-# emergency_switch <cmd_codex_precommit|cmd_guard> <off|on>: both change the old guest, which is the source for the separated agents
+# emergency_switch <cmd_codex_precommit|cmd_guard> <off|on>: both change the shared guest, which is the source for the separated agents
 # too. With root the change then goes into their copy as with rootbridge update guest; without root their apps get the configuration
-# of the old guest at each start, but the hooks lie in the apps, where only another app changes them.
+# of the shared guest at each start, but the hooks lie in the apps, where only another app changes them.
 emergency_switch() {
     local out
     if separated && ! app_way; then
@@ -1687,14 +1687,14 @@ separation_end() {
             app_way || need_root "ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
             # the daemon serves the sessions only while the flag is there: none may run when it goes (a shell outside tmux too)
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
-            echo "Die Agenten starten danach wieder im alten Gast (dem von proot-distro). Vorher kommt zurück in den alten Gast, was die Agenten in der"
-            echo "Kopie gemacht haben: die Gespräche, das Gedächtnis, die Pläne, die Einstellungen und Anmeldungen (nach /root) und die Arbeit von Claude"
+            echo "Die Agenten starten danach wieder im gemeinsamen Gast (dem von proot-distro). Vorher kommt zurück in den gemeinsamen Gast, was die Agenten in der"
+            echo "Trennung gemacht haben: die Gespräche, das Gedächtnis, die Pläne, die Einstellungen und Anmeldungen (nach /root) und die Arbeit von Claude"
             echo "(nach /root/work). Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-rueckfuehrung/<Zeit>/."
-            echo "Die Kopie bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht die Kopie."
-            echo "Wieder in die Kopie: rootbridge separation on. Die Kopie ist veraltet (im alten Gast wird weitergearbeitet): für eine neue Trennung erst remove, dann setup."
+            echo "Der getrennte Gast bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht ihn."
+            echo "Wieder getrennt: rootbridge separation on. Der getrennte Gast ist dann veraltet (im gemeinsamen wird weitergearbeitet): für einen neuen erst remove, dann setup."
             echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
             if [ "$yes" = 0 ]; then
-                read -r -p "Zurück in den alten Gast? [j/N] " answer || answer=""
+                read -r -p "Zurück in den gemeinsamen Gast? [j/N] " answer || answer=""
                 case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
             fi
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
@@ -1706,8 +1706,8 @@ separation_end() {
                 trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
                 app_fetch_back || die "Aus der App kam nicht alles an: nichts geändert, die Agenten bleiben getrennt"
             fi
-            # what the agents made goes back into the old guest first; a failure leaves them separated (nothing was deleted anywhere)
-            src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert: ohne ihn gibt es kein Zurück"
+            # what the agents made goes back into the shared guest first; a failure leaves them separated (nothing was deleted anywhere)
+            src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert: ohne ihn gibt es kein Zurück"
             out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" back "$src" "$(id -u):$(id -g)" "$keepwork" | separation_script "$script" 2>&1)" \
                 || { rb_audit SEPARATION-BACK 1 "$RB_SEPARATION_DIR"; die "$out"; }
             printf '%s\n' "$out"; rb_audit SEPARATION-BACK 0 "$RB_SEPARATION_DIR"
@@ -1717,14 +1717,14 @@ separation_end() {
             rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
             separation_choice off
             voice_take_back
-            echo "Fertig: die Agenten laufen im alten Gast." ;;
+            echo "Fertig: die Agenten laufen im gemeinsamen Gast." ;;
         on)
             separated && die "Die Agenten laufen schon getrennt"
-            app_way || need_root "ohne Root lässt sich die Kopie nicht prüfen"
+            app_way || need_root "ohne Root lässt sich der getrennte Gast nicht prüfen"
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
-            echo "Die Agenten starten wieder in der Kopie des Gastes in $RB_SEPARATION_DIR (mit den Homes, Anmeldungen und der Arbeit, die darin liegen)."
-            echo "Was seit dem Umzug im alten Gast (dem von proot-distro) entstanden ist, steht nicht in der Kopie und bleibt im alten Gast."
-            read -r -p "Zurück in die Kopie? [j/N] " answer || answer=""
+            echo "Die Agenten starten wieder im getrennten Gast in $RB_SEPARATION_DIR (mit den Homes, Anmeldungen und der Arbeit, die darin liegen)."
+            echo "Was seit dem Umzug im gemeinsamen Gast (dem von proot-distro) entstanden ist, steht nicht im getrennten und bleibt dort."
+            read -r -p "Zurück in den getrennten Gast? [j/N] " answer || answer=""
             case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             separation_lock
@@ -1744,13 +1744,13 @@ separation_end() {
                 || { rm -f "$RB_SEPARATION_FLAG.new"; die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"; }
             rb_audit SEPARATION-ON 0 "$RB_SEPARATION_DIR"
             separation_choice on
-            echo "Fertig: die Agenten laufen wieder in der Kopie." ;;
+            echo "Fertig: die Agenten laufen wieder getrennt." ;;
         work|remove)
             app_way || need_root "ohne Root geht das nicht"
             [ "$what" = remove ] && separated && die "Die Agenten laufen noch getrennt: erst rootbridge separation off"
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             if [ "$what" = work ]; then
-                src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
+                src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
                 owner="$(id -u):$(id -g)"
                 if app_way; then
                     separation_lock
@@ -1786,7 +1786,7 @@ separation_end() {
 }
 
 # separation setup: moves the guest to where each agent runs under the user number of its own app (rootbridge-separation.sh,
-# as Android root): a copy that root owns, the shared work folder, a home for each agent. The old guest stays as the way back.
+# as Android root): a copy that root owns, the shared work folder, a home for each agent. The shared guest stays as the way back.
 cmd_separation() {
     local src script answer out note_before=0 yes=0
     local -a su_args
@@ -1808,7 +1808,7 @@ cmd_separation() {
     if app_way || ! rb_have_root; then app_setup "$src" "$yes"; return; fi
     script="$(cat "$RB_LIB_DIR/rootbridge-separation.sh" 2>&1)" || die "$script"
     echo "Der Gast wird nach $RB_SEPARATION_DIR kopiert (rund $(($(du -sk "$src" | cut -f1) / 1024)) MB). Dort gehört er Android-Root,"
-    echo "der Arbeitsordner wird gemeinsam für alle Agenten, jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
+    echo "der Arbeitsordner wird gemeinsam für alle Agenten, jeder Agent bekommt ein eigenes Home. Der gemeinsame Gast bleibt unberührt."
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt umziehen? [j/N] " answer
         case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
@@ -1955,7 +1955,7 @@ update_cleanup() {
 }
 
 # cmd_update [guest|apt|all]: the copy of the guest of the separation is brought up to date (rootbridge-guest-update.sh, as Android
-# root): guest = the programs, hooks and settings that install.sh put into the old guest (guest-sync.list), with the immutable flag
+# root): guest = the programs, hooks and settings that install.sh put into the shared guest (guest-sync.list), with the immutable flag
 # taken off for it and set again after; apt = rootbridge-apt in the copy. The tools of the agents (Claude, Codex, OpenCode) update
 # themselves at the start of a session (rootbridge-update in the guest, under the user number of the agent: in its own home).
 # Without root: app_update in rootbridge-apps.sh.
@@ -1966,7 +1966,7 @@ cmd_update() {
     case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
     if app_way; then apps_lib; app_update "$what"; return; fi
     need_root "ohne Root lässt sich der Gast nicht aktualisieren"
-    src="$(guest_root)" || die "Der alte Gast ($DISTRO) ist nicht installiert"
+    src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
     script="$(cat "$RB_LIB_DIR/rootbridge-guest-update.sh" 2>&1)" || die "$script"
     list="$(cat "$RB_LIB_DIR/guest-sync.list" 2>&1)" || die "$list"
     ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"

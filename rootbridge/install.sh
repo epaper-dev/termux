@@ -587,7 +587,7 @@ fi
 # brought the programs into the copy; another distribution would not reach them at all, so there is no switch.
 if [ "$DO_GUEST" = 1 ] && [ -s "$(dirname "$CFG")/separation" ]; then
     [ "$DISTRO" = "$OLD_DISTRO" ] || die "Die Agenten laufen getrennt (rootbridge separation setup): der Gast kann nicht gewechselt werden ($OLD_DISTRO bleibt). Nur Termux: bash install.sh --no-guest"
-    say "  Die Agenten laufen getrennt: dieser Lauf frischt den alten Gast auf; danach rootbridge update, damit die Kopie der Agenten ihn bekommt"
+    say "  Die Agenten laufen getrennt: dieser Lauf frischt den gemeinsamen Gast auf; danach rootbridge update, damit der getrennte Gast das Neue bekommt"
 fi
 GUEST_ALIAS="$DISTRO"; GUEST_WIDGET=Ubuntu   # the shell of the guest: its alias and its widget
 if [ "$DISTRO" = debian ]; then GUEST_WIDGET=Debian; fi
@@ -936,8 +936,8 @@ command -v python3 >/dev/null 2>&1 || die "python3 fehlt (pkg install python)"
 # the separation of the agents, the last question (it is the one that takes long; default off; a choice that was made stays: the installer then carries it on when it was cut off)
 SEP_FLAG="$(dirname "${ROOTBRIDGE_CONFIG:-$CFG}")/separation"
 if [ "$USE_SEPARATION_SET" != 1 ] && [ "$(cfg_get SEPARATION)" = on ]; then USE_SEPARATION=yes; fi
-SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
-[ "$HAVE_ROOT" = yes ] || SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder in einer eigenen kleinen App unter eigener Android-Benutzernummer? Die Hooks liegen dann in den Apps, wo kein Agent sie ändern kann. Android fragt bei jeder App, ob sie installiert werden soll; danach fragt sie, ob dieses Termux sie benutzen darf, und du erlaubst ihr den gemeinsamen Speicher und bei Claude das Mikrofon. Jeder Agent bekommt eine eigene Kopie des Gastes (je etwa ein GB), laufende Sitzungen werden beendet. Der alte Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht das Termux aus https://github.com/epaper-dev/termux"
+SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der gemeinsame Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+[ "$HAVE_ROOT" = yes ] || SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder in einer eigenen kleinen App unter eigener Android-Benutzernummer? Die Hooks liegen dann in den Apps, wo kein Agent sie ändern kann. Android fragt bei jeder App, ob sie installiert werden soll; danach fragt sie, ob dieses Termux sie benutzen darf, und du erlaubst ihr den gemeinsamen Speicher und bei Claude das Mikrofon. Jeder Agent bekommt eine eigene Kopie des Gastes (je etwa ein GB), laufende Sitzungen werden beendet. Der gemeinsame Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht das Termux aus https://github.com/epaper-dev/termux"
 if [ "$HAVE_ROOT" = no ] && [ -s "$SEP_FLAG" ] && [ ! -e "$SEP_FLAG-apps" ]; then
     USE_SEPARATION=no   # it was made with root, and without it nothing here can be changed; the stored choice stays
 elif [ "$DO_GUEST" = 1 ]; then
@@ -1836,8 +1836,8 @@ if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
     fi
 fi
 if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then
-    # the way back: asks, root, brings the conversations, the memory and the work back into the old guest
-    # the option on the command line is the consent (the question of off is skipped); everything off checks stays: no session, the old guest there
+    # the way back: asks, root, brings the conversations, the memory and the work back into the shared guest
+    # the option on the command line is the consent (the question of off is skipped); everything off checks stays: no session, the shared guest there
     if "$PREFIX/bin/rootbridge" separation off --yes; then
         cfg_set SEPARATION off "Trennung der Agenten: no"
     else

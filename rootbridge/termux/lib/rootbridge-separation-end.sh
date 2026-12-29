@@ -8,13 +8,13 @@
 #   wait    like check, but gives sessions that are just ending up to 15 seconds (rootbridge stop)
 #   agents  the name of the apps ("dev.epaper.rootbridge.agent"): the copy has to be finished (.complete); prints the agents whose app
 #           still has the number the copy knows (rootbridge separation on, after no session ran)
-#   work    the old guest (rootfs of proot-distro) and the owner of Termux ("<uid>:<gid>"): the work folder of each agent (what it
-#           made in /root/work) is copied to /root/work-from-<agent> of the old guest, owned by Termux; the shared folder to
+#   work    the shared guest (rootfs of proot-distro) and the owner of Termux ("<uid>:<gid>"): the work folder of each agent (what it
+#           made in /root/work) is copied to /root/work-from-<agent> of the shared guest, owned by Termux; the shared folder to
 #           /root/share-from-separation and the old work that no agent took over yet (work/) to /root/work-from-unclaimed; nothing
 #           there is overwritten
-#   back    the old guest and the owner of Termux, as for work, and 0, 1 or 2 for the work folder of Claude: 0 compare, 1 /root/work of the
-#           old guest stays as it is (the user decided so; a change of the agent is a conflict from then on until the user decides
-#           again), 2 the folder of the agent takes its place (the old one goes into the backup, whatever changed): what the agents made and kept goes back INTO the old guest, so that
+#   back    the shared guest and the owner of Termux, as for work, and 0, 1 or 2 for the work folder of Claude: 0 compare, 1 /root/work of the
+#           shared guest stays as it is (the user decided so; a change of the agent is a conflict from then on until the user decides
+#           again), 2 the folder of the agent takes its place (the old one goes into the backup, whatever changed): what the agents made and kept goes back INTO the shared guest, so that
 #           the conversation goes on there: the homes of the agents (conversations, memory, plans, settings, logins) into /root, the work
 #           folder of Claude into /root/work (as a whole, when only the agent changed it since the last return or the setup: the old folder goes
 #           into the backup; when both changed it, nothing is done). A file of a home is taken only when it is not there or newer here;
@@ -91,17 +91,17 @@ if [ "$action" = work ] || [ "$action" = back ]; then
         read -r keepwork || die "Eingabe unvollständig"
         case $keepwork in 0|1|2) ;; *) die "unerwartete Angabe" ;; esac
     fi
-    [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$src/root" ] && [ ! -L "$src/root" ] || die "Der alte Gast ist nicht da: $src"
+    [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$src/root" ] && [ ! -L "$src/root" ] || die "Der gemeinsame Gast ist nicht da: $src"
     found=0; skipped=0
     if [ "$action" = back ]; then
-        # First, before anything is written to the old guest: what is to be done with the work folder of Claude. It is the old /root/work
+        # First, before anything is written to the shared guest: what is to be done with the work folder of Claude. It is the old /root/work
         # that the agent took over at its first start, and it goes back as a whole (never file by file: a repository would get loose
         # refs of one side and packed refs of the other). The reference is the end of the last return, else of the setup: what changed
-        # since in /root/work of the old guest, and what in the folder of the agent. (A folder of the agent that is there counts, empty
+        # since in /root/work of the shared guest, and what in the folder of the agent. (A folder of the agent that is there counts, empty
         # or not: an empty one is what it made of the old work.)
         w="$src/root/work"; c="$top/workdirs/claude"; advance=1; stage=""; workaction=none
         if [ "$keepwork" = 1 ]; then
-            echo "/root/work des alten Gastes bleibt, wie es ist."
+            echo "/root/work des gemeinsamen Gastes bleibt, wie es ist."
             # the decision is written down: from now on a change of the agent is a conflict, also when /root/work was not edited
             rm -f "$top/.back-keep"; : > "$top/.back-keep" || die "Die Entscheidung ließ sich nicht festhalten"
             # the agent's folder in the copy is stale now, and the user's /root/work is the one that counts: only the reference of the
@@ -111,9 +111,9 @@ if [ "$action" = work ] || [ "$action" = back ]; then
         elif [ ! -d "$c" ] || [ -L "$c" ]; then
             advance=0   # Claude has not taken the work over yet: nothing was compared, so the reference stays where it was
         else
-            oref="$top/.back-done"; { [ -f "$oref" ] && [ ! -L "$oref" ]; } || oref="$top/.complete"   # /root/work of the old guest
+            oref="$top/.back-done"; { [ -f "$oref" ] && [ ! -L "$oref" ]; } || oref="$top/.complete"   # /root/work of the shared guest
             nref="$top/.back-seen"; { [ -f "$nref" ] && [ ! -L "$nref" ]; } || nref="$top/.complete"   # the folder of the agent
-            [ ! -L "$w" ] || die "/root/work im alten Gast ist ein Link: nichts getan"
+            [ ! -L "$w" ] || die "/root/work im gemeinsamen Gast ist ein Link: nichts getan"
             # a change is a modification or a change time (inode) after the reference: a tree that was put back from an archive keeps its
             # modification times, but not the time of the change. The newest of both over the whole tree, in whole seconds
             orefsec=$(stat -c %Y "$oref") && nrefsec=$(stat -c %Y "$nref") || die "Die Zeit der Bezugsdatei ließ sich nicht lesen"
@@ -130,22 +130,22 @@ if [ "$action" = work ] || [ "$action" = back ]; then
                 workaction=replace
             elif [ "$newchg" = 0 ]; then
                 echo "Die Arbeit von Claude ist seit dem letzten Mal unverändert."
-                # the old guest changed it and the agent did not: both differ now, and the reference stays (a later change of the agent
+                # the shared guest changed it and the agent did not: both differ now, and the reference stays (a later change of the agent
                 # is then a conflict, not a silent replacement)
                 [ "$oldchg" = 0 ] && [ ! -f "$top/.back-keep" ] || advance=0
             elif [ "$oldchg" = 1 ] || [ -f "$top/.back-keep" ]; then
-                die "Die Arbeit von Claude in der Kopie hat sich geändert, und /root/work des alten Gastes auch (oder es wurde früher --keep-work gewählt): nichts getan. rootbridge separation work holt die Arbeit aus der Kopie nach /root/work-from-claude; dann entweder von Hand abgleichen und rootbridge separation off --keep-work (lässt /root/work, wie es ist), oder rootbridge separation off --take-work (die Arbeit aus der Kopie ersetzt /root/work, der bisherige Ordner kommt in die Sicherung)"
+                die "Die Arbeit von Claude in der Kopie hat sich geändert, und /root/work des gemeinsamen Gastes auch (oder es wurde früher --keep-work gewählt): nichts getan. rootbridge separation work holt die Arbeit aus der Kopie nach /root/work-from-claude; dann entweder von Hand abgleichen und rootbridge separation off --keep-work (lässt /root/work, wie es ist), oder rootbridge separation off --take-work (die Arbeit aus der Kopie ersetzt /root/work, der bisherige Ordner kommt in die Sicherung)"
             else
                 workaction=replace
             fi
         fi
         stamp=$(date +%Y%m%d-%H%M%S)-$$ || die "Die Zeit ließ sich nicht lesen"   # with the process number: two returns in one second are two folders
         baseb="$src/root/.rootbridge-vor-rueckfuehrung"; bak="$baseb/$stamp"
-        # the folder of the backups is made here, fresh: a link of the old guest in its place would send root out of the guest
+        # the folder of the backups is made here, fresh: a link of the shared guest in its place would send root out of the guest
         [ ! -L "$baseb" ] || die "$baseb ist ein Link: nichts getan"
         [ -d "$baseb" ] || mkdir "$baseb" || die "$baseb ließ sich nicht anlegen"
         mkdir "$bak" || die "$bak ließ sich nicht anlegen"
-        [ "$(readlink -f "$bak")" = "$(readlink -f "$src/root")/.rootbridge-vor-rueckfuehrung/$stamp" ] || die "$bak liegt nicht im alten Gast: nichts getan"
+        [ "$(readlink -f "$bak")" = "$(readlink -f "$src/root")/.rootbridge-vor-rueckfuehrung/$stamp" ] || die "$bak liegt nicht im gemeinsamen Gast: nichts getan"
         helper="$top/.back-merge.sh"; new="$top/.back-new"; saved="$top/.back-saved"
         trap 'rm -f "$helper" "$new" "$saved"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
         : > "$new"; : > "$saved"
@@ -161,7 +161,7 @@ if [ "$action" = work ] || [ "$action" = back ]; then
             # without root the folder is a copy already, made just now: it goes there itself
             { if [ -f "$top/.claude-newest" ]; then rmdir "$stage" && mv "$c" "$stage"; else cp -a "$c/." "$stage/"; fi; } && chown -hR "$owner" "$stage" || { finish_bak; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
         fi
-        # merge <from> <to> <find expression that prunes>: one batch of paths at a time goes to the helper. In the old guest nothing
+        # merge <from> <to> <find expression that prunes>: one batch of paths at a time goes to the helper. In the shared guest nothing
         # is followed: a name that is not a plain file or folder is left alone, and each file is written only where cd -P
         # says that its folder is the path it seems to be (no link on the way). Most files are the same on both sides: for those no
         # program starts (on a phone each one costs some 30 ms, and there are thousands of files)
@@ -173,7 +173,7 @@ rc=0
 parent() { case $1 in */*) printf '%s' "${1%/*}" ;; *) printf '.' ;; esac; }   # the folder of a path below the home
 copy_db() {
     mkdir -p "$bak/$(parent "$3")" 2>/dev/null || return 1
-    # the set as it is now, for the way back when the swap fails; and in the backup the set as the old guest had it, once (when the
+    # the set as it is now, for the way back when the swap fails; and in the backup the set as the shared guest had it, once (when the
     # main file is there already, an earlier home saved the original: what is there now is that home's, with its journals)
     rbk=$(mktemp -d "$2.rollback.XXXXXX") || return 1
     kept=0; [ ! -e "$bak/$3" ] || kept=1
@@ -234,7 +234,7 @@ for p; do
             done
             [ "$newer" = 1 ] || continue
         else
-            [ "$p" -nt "$d" ] || continue                  # the file of the old guest is newer or as new: it stays
+            [ "$p" -nt "$d" ] || continue                  # the file of the shared guest is newer or as new: it stays
             cmp -s "$p" "$d" && continue
             # saved once: a second home with the same path does not take the first backup (the original) away
             mkdir -p "$bak/$(parent "$rel")" 2>/dev/null && { [ -e "$bak/$rel" ] || cp -p "$d" "$bak/$rel"; } || { echo "Sicherung nicht angelegt: $rel" >&2; rc=1; continue; }
@@ -256,7 +256,7 @@ MERGE
             [ -d "$from" ] && [ ! -L "$from" ] || return 0
             empty_dir "$from" && return 0
             rto=$(readlink -f "$to") && [ -d "$rto" ] || { echo "$to ist nicht da" >&2; failed=1; return 0; }
-            echo "Bringe $from nach ${to#"$src"} im alten Gast zurück ..."
+            echo "Bringe $from nach ${to#"$src"} im gemeinsamen Gast zurück ..."
             for x; do set -- "$@" -path "$from/$x" -o; shift; done
             if [ $# -gt 0 ]; then
                 find "$from" \( "$@" -path "$from/.back-never" \) -prune -o \( -type d -o -type f \) -print0
@@ -264,14 +264,14 @@ MERGE
                 find "$from" \( -type d -o -type f \) -print0
             fi | xargs -r -0 -n 200 sh "$helper" "$from" "$to" "$rto" "$owner" "$bak" "$new" "$saved" || failed=1
         }
-        # the homes: no caches and no programs (the old guest has its own, they are big, and what an agent put there would run in the old guest), no shell startup files (setup made them from
-        # /etc/skel, the old guest's own carry the aliases and settings of the user; a changed .bashrc goes beside it); the Claude work folder is the work folder
-        # of the old guest that the agent took over, so it goes back to its place
+        # the homes: no caches and no programs (the shared guest has its own, they are big, and what an agent put there would run in the shared guest), no shell startup files (setup made them from
+        # /etc/skel, the shared guest's own carry the aliases and settings of the user; a changed .bashrc goes beside it); the Claude work folder is the work folder
+        # of the shared guest that the agent took over, so it goes back to its place
         for h in "$top"/home/*; do
             name=${h##*/}
             case $name in ''|*[!a-z]*) continue ;; esac
             # its SSH keys and settings of git (Claude: the OpenCode that reviews its commits) stay its own: not over the ones of /root,
-            # but beside them with its name (Claude's in folders of their own, where the review hook of the old guest looks first)
+            # but beside them with its name (Claude's in folders of their own, where the review hook of the shared guest looks first)
             alone=".ssh .gitconfig .config/git"
             [ "$name" != claude ] || alone=".config/opencode .local/share/opencode .local/state/opencode"
             own=$(mktemp -d "$top/.back-own.XXXXXX") || { finish_bak; die "Der Zwischenordner ließ sich nicht anlegen: nichts getan"; }
@@ -333,7 +333,7 @@ MERGE
         esac
         exit 0   # the work folders of the other agents and the shared folder stay in the copy: rootbridge separation work copies them
     fi
-    # export_dir <folder> <name in the old guest under /root>: a folder with something in it is copied there, if the name is free
+    # export_dir <folder> <name in the shared guest under /root>: a folder with something in it is copied there, if the name is free
     export_dir() {
         [ -d "$1" ] && [ ! -L "$1" ] || return 0
         empty_dir "$1" && return 0
@@ -342,7 +342,7 @@ MERGE
             echo "$dest gibt es schon: $1 nicht kopiert (anderen Namen schaffen, dann noch einmal)" >&2
             skipped=$((skipped + 1)); return 0
         fi
-        echo "Kopiere $1 nach /root/$2 im alten Gast ..."
+        echo "Kopiere $1 nach /root/$2 im gemeinsamen Gast ..."
         # in a folder of its own (one that this run made: no file that was there is touched), then moved to its name; a link stays a
         # link (cp -a never follows one), and nothing of it is followed by chown -h
         tmpd="$(mktemp -d "$src/root/.separation-export.XXXXXX")" || die "Der Zwischenordner ließ sich nicht anlegen"
@@ -358,7 +358,7 @@ MERGE
     export_dir "$top/work" work-from-unclaimed
     export_dir "$top/share" share-from-separation
     echo "work: $found Ordner kopiert"
-    [ "$skipped" = 0 ] || die "work: $skipped Ordner nicht kopiert, weil es den Namen im alten Gast schon gibt"
+    [ "$skipped" = 0 ] || die "work: $skipped Ordner nicht kopiert, weil es den Namen im gemeinsamen Gast schon gibt"
     exit 0
 fi
 
@@ -368,7 +368,7 @@ case $discard in 0|1) ;; *) die "unerwartete Angabe" ;; esac
 if [ "$discard" = 0 ]; then
     for d in "$top"/workdirs/*; do
         [ -e "$d" ] || [ -L "$d" ] || continue
-        empty_dir "$d" || die "In ${d#"$top/"} liegt Arbeit des Agenten: rootbridge separation work holt sie in den alten Gast, oder mit --discard-work wird sie mit gelöscht"
+        empty_dir "$d" || die "In ${d#"$top/"} liegt Arbeit des Agenten: rootbridge separation work holt sie in den gemeinsamen Gast, oder mit --discard-work wird sie mit gelöscht"
     done
     empty_dir "$top/work" || die "In work/ liegt die alte Arbeit, die noch kein Agent übernommen hat: rootbridge separation work holt sie, oder --discard-work"
     empty_dir "$top/share" || die "In share/ liegen die gemeinsamen Dateien der Agenten: rootbridge separation work holt sie, oder --discard-work"

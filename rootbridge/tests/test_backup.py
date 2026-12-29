@@ -1160,7 +1160,7 @@ class TestPassword(unittest.TestCase):
 
 class TestSeparatedBackup(BackupCase):
     """With separated agents: each has a home of its own, reached through `rootbridge agent-run` (a stub that starts the helper on the
-    fake home). self.guest is the old guest; the agents do not use it any more."""
+    fake home). self.guest is the shared guest; the agents do not use it any more."""
 
     HELPER = os.path.join(HERE, "..", "guest", "lib", "rootbridge-agent-files.py")
 
@@ -1250,7 +1250,7 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         kept = os.path.join(agents, "codex/root/.rootbridge-vor-wiederherstellung")
         self.assertEqual(self.text(kept, os.listdir(kept)[0], "root/.gitconfig"), "[before]")
         self.assertIn('export TOKEN=x\nexport PATH="$HOME/.local/bin', self.text(agents, "claude/root/.bashrc"))
-        self.assertEqual(self.text(self.guest, "root/.claude/settings.json"), '{"a": 1}')   # the home of the old guest stays as it was
+        self.assertEqual(self.text(self.guest, "root/.claude/settings.json"), '{"a": 1}')   # the home of the shared guest stays as it was
         self.assertEqual(sorted(self.text(self.guest, "etc/termux-rootbridge.conf").split()), ["BRIDGE_DIR=/b", "REVIEWERS=codex"])
 
     def test_without_separation_to_separated(self):
@@ -1258,7 +1258,7 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         agents = self.empty_agents()
         r = self.separated(["restore", self.out, "--yes"], agents=agents)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/keys")))   # it stays in the old guest, as in a separation
+        self.assertFalse(os.path.exists(os.path.join(agents, "claude/root/keys")))   # it stays in the shared guest, as in a separation
         self.assertEqual(self.text(agents, "codex/root/.codex/auth.json"), "secret")
 
     def test_a_replaced_key_of_the_old_guest_is_kept(self):
@@ -1292,12 +1292,12 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         self.write(self.guest, ".l2s/.l2s.b0001.0002", "k3")   # a hard link under proot
         os.symlink(os.path.join(self.guest, ".l2s/.l2s.b0001.0002"), os.path.join(self.guest, "root/keys/b"))
         os.symlink("/etc/passwd", os.path.join(self.guest, "root/keys/link"))
-        self.write(self.guest, "root/tool/old", "of the old guest")
+        self.write(self.guest, "root/tool/old", "of the shared guest")
         self.write(self.agents, "claude/root/tool/new", "of claude")
         with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
             fh.write("secret guest root/tool\n")
         r = self.separated_backup()
-        self.assertIn("aus dem alten Gast, weil sie in keinem Home der Agenten liegen: 4 Dateien", r.stdout)
+        self.assertIn("aus dem gemeinsamen Gast, weil sie in keinem Home der Agenten liegen: 4 Dateien", r.stdout)
         for name in ("root/keys", "root/.android", "root/.bashrc"):
             self.assertNotIn("fehlt, übersprungen: %s\n" % name, r.stdout)
         home, guest = self.fresh()
@@ -1305,7 +1305,7 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         agents = self.empty_agents()
         r = self.separated(["restore", self.out, "--yes"], home=home, guest=guest, agents=agents)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual([self.text(guest, "root", n) for n in ("keys/a", "keys/b", ".android/adbkey", "tool/old")], ["k1", "k3", "adb", "of the old guest"])
+        self.assertEqual([self.text(guest, "root", n) for n in ("keys/a", "keys/b", ".android/adbkey", "tool/old")], ["k1", "k3", "adb", "of the shared guest"])
         self.assertEqual(os.listdir(os.path.join(guest, "root/tool")), ["old"])
         for name, place in (("keys/a", guest), ("tool/old", guest), ("tool/new", "(Agenten)"), (".claude/settings.json", "(Agenten)")):   # the preview
             self.assertIn("root/%s -> %s\n" % (name, os.path.join(place, "root", name)), r.stdout)
@@ -1327,7 +1327,7 @@ RB_FILES_ROOT="$STUB_AGENTS/$2" exec "$STUB_PY" -I "$STUB_HELPER" "${@:6}"
         self.write(self.guest, "root/.plain/a [1]*", "a key")
         self.write(self.agents, "claude/root/.plain/c", "a setting of claude")
         self.write(self.agents, "claude/root/.plain/deep/x/1", "of claude")
-        self.write(self.guest, "root/.plain/deep/x/2", "of the old guest")
+        self.write(self.guest, "root/.plain/deep/x/2", "of the shared guest")
         with open(os.path.join(self.home, ".config/termux-rootbridge/backup.list"), "a") as fh:
             fh.write("settings guest root/.p*\n")
         self.separated_backup()
