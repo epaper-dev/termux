@@ -52,12 +52,17 @@ EOF
 cat > "$T/stubs/proot-distro" <<'EOF'
 #!/bin/bash
 echo "proot-distro $*" >> "$STUB_LOG"
-exit 0
+[ -n "${STUB_STAY:-}" ] || exit 0
+# a shell that stays open: proot itself takes no notice of signals, the shell in it only of HUP
+trap : TERM HUP
+bash -c 'trap "" TERM; echo $$ > "$STUB_STAY"; while :; do sleep 0.2; done' &
+while kill -0 $! 2>/dev/null; do wait $!; done
 EOF
 printf '#!/bin/bash\nexit 0\n' > "$T/stubs/termux-reload-settings"   # the widget calls it: never the real one
 # attach runs `rootbridge voice start`, which ends PulseAudio servers it does not know: on a machine with PulseAudio (Termux) the
 # real programs would end (or start) the real server, so pulseaudio, pgrep and pkill are stubs that do nothing here
 for c in pulseaudio pgrep pkill; do printf '#!/bin/bash\nexit 1\n' > "$T/stubs/$c"; done
+printf '#!/bin/bash\n[ "$1" = -P ] && exec "%s" "$@"\nexit 1\n' "$(command -v pgrep)" > "$T/stubs/pgrep"   # the children of a process: the real one
 chmod +x "$T/bin/rootbridge" "$T/bin/rootbridge-daemon" "$T/stubs/tmux" "$T/stubs/proot-distro" "$T/stubs/termux-reload-settings" "$T/stubs/pulseaudio" "$T/stubs/pgrep" "$T/stubs/pkill"
 export STUB_LOG="$T/stub.log" BRIDGE_DIR="$T/bridge"
 export RB_STORAGE_DIR="$T/no-storage"   # the shared storage of the machine must not change what the tests expect
@@ -91,6 +96,49 @@ check "shell (Daemon läuft): tmux nie aufgerufen"      0 "$(calls '^tmux ')"
 rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" shell
 check "shell bei laufender Sitzung: tmux nie aufgerufen" 0 "$(calls '^tmux ')"
 check "shell bei laufender Sitzung: eigene Shell"      1 "$(calls '^proot-distro login ubuntu '"$ISO"'$')"
+
+# --- stop and a shell that is still open: it says so, asks on a terminal, and ends it only after a yes
+stop_on_terminal() {   # stop_on_terminal <answer>: rootbridge stop on a pseudo-terminal, what it shows in $T/out.txt
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" timeout 60 python3 -I - "$1" bash "$T/bin/rootbridge" stop > "$T/out.txt" <<'PY'
+import os, pty, sys
+pid, master = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+os.write(master, sys.argv[1].encode() + b"\n")
+shown = b""
+while True:
+    try:
+        part = os.read(master, 4096)
+    except OSError:
+        break
+    if not part:
+        break
+    shown += part
+print(shown.decode().replace("\r", ""))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+    RC=$?
+}
+state() { if kill -0 "$1" 2>/dev/null; then echo offen; else echo zu; fi; }
+said() { grep -c "$1" "$T/out.txt"; }
+notes() { find "$T/home/.cache/rootbridge-shells" -type f | wc -l; }
+env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" STUB_STAY="$T/shell.pid" bash "$T/bin/rootbridge" shell > /dev/null 2>&1 &
+WINDOW=$!
+for _ in $(seq 100); do [ ! -s "$T/shell.pid" ] || break; sleep 0.1; done
+SHELL_PID="$(cat "$T/shell.pid")"
+rb bash "$T/bin/rootbridge" stop
+check "stop ohne Terminal: nennt die offene Shell, lässt sie laufen" "0 1 0 offen" "$RC $(said 'Noch offen: 1 Fenster') $(said 'Auch beenden') $(state "$SHELL_PID")"
+stop_on_terminal n
+check "stop, Antwort nein: die Shell bleibt offen, mit Hinweis" "0 1 1 offen" "$RC $(said 'Auch beenden') $(said 'Es bleibt offen') $(state "$SHELL_PID")"
+sleep 60 & OTHER=$!
+echo 1 > "$T/home/.cache/rootbridge-shells/$OTHER"   # the number of a shell that is long gone, another process has it now
+stop_on_terminal j
+for _ in $(seq 50); do [ "$(state "$WINDOW")" = offen ] || break; sleep 0.1; done
+check "stop, Antwort ja: die Shell und ihr Fenster sind zu" "0 1 zu zu" "$RC $(said 'Noch offen: 1 Fenster') $(state "$SHELL_PID") $(state "$WINDOW")"
+check "stop: ein fremder Prozess mit alter Nummer bleibt" offen "$(state "$OTHER")"
+kill "$OTHER"
+rb bash "$T/bin/rootbridge" stop
+check "stop ohne offene Shell: kein Wort davon, keine Notiz mehr" "0 0 0" "$RC $(said 'Noch offen') $(notes)"
 
 # --- attach still creates the session (with Claude) and attaches
 rb bash "$T/bin/rootbridge" attach

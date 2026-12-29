@@ -283,6 +283,25 @@ check "off nach --keep-work (/root/work nicht geändert), der Agent ändert dana
 run j off --take-work
 check "off --take-work: Erfolg, die Arbeit des Agenten liegt in /root/work, die Entscheidung ist weg" "0 later2 nein" "$RC $(cat "$OLD/root/work/proj/later2.txt") $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
 
+# the app of Claude recorded, so PulseAudio had to leave the microphone alone: it gets it back with the way back
+run j on; mkdir -p "$T/home/.cache"; : > "$T/home/.cache/rootbridge-app-microphone"; echo VOICE=on >> "$CFG/config"
+printf '#!/bin/bash\nexit 0\n' > "$T/stubs/pulseaudio"
+cat > "$T/stubs/pactl" <<'STUB'
+#!/bin/bash
+# the source can be loaded only with the permission of Android
+case "$*" in
+    "load-module module-sles-source") [ -n "${STUB_MIC:-}" ] && : > "$STUB_LOG.source" ;;
+    "list short sources") [ ! -e "$STUB_LOG.source" ] || echo "1 OpenSL_ES_source" ;;
+esac
+STUB
+chmod +x "$T/stubs/pulseaudio" "$T/stubs/pactl"
+STUB_MIC=1 run j off
+check "off: PulseAudio bekommt das Mikrofon zurück" "0 ja 0" "$RC $([ -e "$STUB_LOG.source" ] && echo ja || echo nein) $(grep -c 'Mikrofon fehlt' "$T/out.txt")"
+run j on; rm "$STUB_LOG.source"; : > "$T/home/.cache/rootbridge-app-microphone"
+run j off
+check "off, Termux darf nicht aufnehmen: Erfolg, mit Hinweis" "0 1" "$RC $(grep -c 'Mikrofon fehlt Termux noch: rootbridge voice grant' "$T/out.txt")"
+rm "$T/stubs/pulseaudio" "$T/stubs/pactl"; sed -i '/^VOICE=on$/d' "$CFG/config"
+
 # a link in place of the reviewer's login is not followed (root would copy what it points to)
 login="$OLD/root/.local/share/claude-reviewer/opencode/auth.json"
 rm -f "$login" "$DEST/home/claude/.local/share/opencode/auth.json"

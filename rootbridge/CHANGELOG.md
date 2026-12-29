@@ -109,6 +109,10 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   status when the separation or its way back could not be done.
 
 ### Changed
+* **`rootbridge stop` names a shell of the guest that is still open** (`rootbridge shell`, with and without root) and asks on a terminal whether to end it as well.
+  Until now it said nothing, and the next backup, update or switch refused. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_noroot.sh`.
+* **`rootbridge separation off` gives the microphone back to PulseAudio at once.** While the app of Claude records, PulseAudio has none; after the way back
+  `rootbridge status` called it missing until the next start of Claude. When Termux lacks the permission, it says so. Test: `tests/test_separation_end.sh`.
 * **A plan is read aloud without its code**: commands, paths and keys in the text are left out, and so is a line that is mostly code; a single plain word in
   code marks stays. Without root this comes with the next version of the agents' apps. Test: `tests/test_speak.py`.
 * **`rootbridge stop` waits until the sessions it ended are really gone** (up to 15 seconds; with separated agents as root, which sees them),
