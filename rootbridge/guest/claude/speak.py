@@ -118,8 +118,9 @@ STOP_SENTENCES = ("Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Stopp
                   "Höre auf zu reden", "Hör auf zu sprechen", "Höre auf zu sprechen", "Hör auf zu lesen",
                   "Höre auf zu lesen", "Hör auf vorzulesen", "Höre auf vorzulesen", "Stop reading aloud",
                   "Stop the speech", "Stop talking now")
-OFF_SENTENCES = ("Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Sprachausgabe dauerhaft aus",
-                 "Turn speech off", "Turn reading off", "Switch speech off")
+OFF_SENTENCES = ("Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Schalte die Sprachausgabe ab",
+                 "Schalte das Vorlesen ab", "Sprachausgabe dauerhaft aus", "Turn speech off", "Turn reading off",
+                 "Switch speech off")
 ON_SENTENCES = ("Schalte die Sprachausgabe ein", "Schalte die Sprachausgabe an", "Schalte das Vorlesen ein",
                 "Schalte das Vorlesen an", "Starte die Sprachausgabe", "Starte das Vorlesen", "Turn speech on",
                 "Turn reading on", "Switch speech on")

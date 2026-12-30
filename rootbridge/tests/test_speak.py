@@ -1020,6 +1020,13 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout), {"decision": "block", "reason": "Vorlesen eingeschaltet."})
         self.assertFalse(os.path.exists(off))
 
+    def test_switch_off_also_with_ab(self):
+        off = os.path.join(self.bridge, "speak-off")
+        for sentence in ("Schalte das Vorlesen ab.", "schalte die Sprachausgabe ab"):
+            self.assertEqual(json.loads(self.command(sentence).stdout)["decision"], "block", sentence)
+            self.assertTrue(os.path.exists(off), sentence)
+            os.remove(off)
+
     def test_speak_typed_as_a_command(self):
         off, first = (os.path.join(self.bridge, n) for n in ("speak-off", "speak-first"))
         r = self.command("/speak off")
