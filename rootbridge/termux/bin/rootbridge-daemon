@@ -60,7 +60,7 @@ refuse() {
 # handle_request <id> [<exchange folder> <agent>]: a request of the bridge directory, or one that an agent of the separation
 # left in its exchange folder (it is first moved out of there, and read only if it is an ordinary file)
 handle_request() {
-    local id="$1" req work cmd mtime age out code plan saved confirmed agent="${3:-}"
+    local id="$1" req work cmd mtime age out code plan saved confirmed notsaved="" agent="${3:-}"
     local -a su_args
     RB_XDIR="${2:-}"
     RB_AGENT=""; RB_AGENT_PID=""
@@ -140,11 +140,15 @@ handle_request() {
             refuse "$id" BACKUP-FAIL "Abgelehnt: Die betroffenen Dateien ließen sich vorher nicht sichern, der Befehl wurde nicht ausgeführt. Einzelheiten stehen in Termux (backup-error.log im Ordner der Konfiguration)." "$cmd"
             rm -f "$work"; return 0
         fi
-        rb_audit BACKUP 0 "${confirmed#rootbackup }"
+        # behind a link that the command makes; by the name that the command itself gives them
+        notsaved="$(sed -n 's/^notsaved //p' <<< "$saved")"
+        notsaved="${notsaved//$'\n'/, }"
+        rb_audit BACKUP 0 "${confirmed#rootbackup }${notsaved:+ (nicht gesichert: $notsaved)}"
     fi
     read -r -a su_args <<< "$SU_ARGS"
     out="$("$RB_SU" "${su_args[@]}" "$cmd" 2>&1)"
     code=$?
+    [ -z "$notsaved" ] || out="${out:+$out$'\n'}Rootbridge: nicht gesichert, weil mehr als 50 MB zu sichern wären: $notsaved"
     write_res "$id" "$code" "$out"
     rb_audit ALLOW "$code" "$cmd"
     rm -f "$work"

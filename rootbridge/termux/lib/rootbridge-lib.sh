@@ -217,27 +217,33 @@ rb_ask_texts() {
         de) RB_T_YES="Ja";  RB_T_NO="Nein"; RB_T_LEFT="noch %d s"
             RB_T_SAVES="Sicherung vorher:"
             RB_T_PARTLY="ACHTUNG, nicht jede Änderung ist erkennbar. Sicherung nur von:"
+            RB_T_LINKED="Dateien hinter einem neuen Link nur bis 50 MB"
             RB_T_UNSEEN="ACHTUNG, nicht erkennbar, was sich ändert: keine Sicherung." ;;
         es) RB_T_YES="Sí";  RB_T_NO="No";   RB_T_LEFT="quedan %d s"
             RB_T_SAVES="Copia antes de:"
             RB_T_PARTLY="ATENCIÓN, no se ven todos los cambios. Copia solo de:"
+            RB_T_LINKED="archivos detrás de un enlace nuevo, solo hasta 50 MB"
             RB_T_UNSEEN="ATENCIÓN, no se ve qué cambia: sin copia." ;;
         *)  RB_T_YES="Yes"; RB_T_NO="No";   RB_T_LEFT="%d s left"
             RB_T_SAVES="Backup first:"
             RB_T_PARTLY="WARNING, not every change can be seen. Backup only of:"
+            RB_T_LINKED="files behind a new link only up to 50 MB"
             RB_T_UNSEEN="WARNING, cannot see what changes: no backup." ;;
     esac
 }
 
 # rb_backup_note <plan>: what the dialog says about the backup, from the output of rootbridge-rootbackup.py (nothing when
-# nothing is to be saved and nothing is unclear). It names at most 5 paths, not those of the "c", "C" and "v" lines, and
+# nothing is to be saved and nothing is unclear). It names at most 5 paths, not those of the "c", "C", "v", "V", "w" and "W" lines, and
 # stays short, so the command below it stays in sight.
 rb_backup_note() {
     local paths
-    paths="$(awk 'NR > 1 && $1 !~ /^[cCv]$/ { sub(/^. /, ""); gsub(/\[\[\]/, "["); gsub(/\[\*\]/, "*"); gsub(/\[\?\]/, "?"); if (!seen[$0]++ && ++n <= 5) list = list (n > 1 ? ", " : "") $0 }
+    paths="$(awk '{ while (/^([-+][dDe] |\?\t)/) sub(/^[^\t]*\t/, "") }     # the conditions
+                  NR > 1 && $1 !~ /^[cCvVwW]$/ { sub(/^. /, ""); gsub(/\[\[\]/, "["); gsub(/\[\*\]/, "*"); gsub(/\[\?\]/, "?"); if (!seen[$0]++ && ++n <= 5) list = list (n > 1 ? ", " : "") $0 }
                   END { if (length(list) > 200) list = substr(list, 1, 200) "…"
                         if (n > 5) list = list ", +" n - 5
                         print list }' <<< "$1")"
+    # such a file does not stop the command when it is too large (the "?" lines)
+    if [ -n "$paths" ] && [[ "$1" == *$'\n?\t'* ]]; then paths="$paths ($RB_T_LINKED)"; fi
     if [ "${1%%$'\n'*}" = unclear ]; then
         if [ -n "$paths" ]; then printf '%s %s' "$RB_T_PARTLY" "$paths"; else printf '%s' "$RB_T_UNSEEN"; fi
     elif [ -n "$paths" ]; then

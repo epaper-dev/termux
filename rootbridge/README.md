@@ -59,8 +59,9 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
   `/etc/codex/requirements.toml` for Codex) hands it over as context: you said no, no workarounds (`su`, `adb`, bridge files).
 * **What a root command changes is saved first.** Before it asks, the daemon reads from the command which files change
   (redirections, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) and says so in the dialog, or warns that it cannot tell (a script,
-  `settings put`, `find -delete`, a write through a link that the command makes itself, …). After your Yes it saves them, then runs the command; if saving fails (more than 50 MB,
-  an error), the command does not run. The backups lie in `/data/adb/rootbridge/backups`, which only Android root reads and
+  `settings put`, `find -delete`, …). After your Yes it saves them, then runs the command; if saving fails (more than 50 MB,
+  an error), the command does not run; only a file that is written through a link which the command makes itself does not stop it when it is too large, the answer then
+  says that it is not saved. The backups lie in `/data/adb/rootbridge/backups`, which only Android root reads and
   writes, for 30 days; `rootbridge root-restore` lists them and brings one back. They cover what the command names, not what
   a script does inside it or what Android keeps elsewhere.
 * **The guest is cut off from Termux.** Agent sessions and shells open with `proot-distro login --isolated` and bind in

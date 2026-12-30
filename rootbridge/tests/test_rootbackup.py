@@ -4,6 +4,7 @@ termux/lib/rootbridge-rootbackup.py reads the files from the command; termux/lib
 restores them (here as the current user, on Android as root).
 """
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -18,9 +19,14 @@ with open(os.path.join(LIB, "rootbridge-rootbackup.sh"), encoding="utf-8") as f:
     SCRIPT = f.read()
 
 
-def plan(command):
+def marked_plan(command):
     r = subprocess.run([sys.executable, "-I", ANALYZER], input=command, capture_output=True, text=True, check=True)
     return r.stdout.splitlines()
+
+
+def plan(command):
+    """marked_plan without the marks of what only a link of the command leads to."""
+    return [re.sub(r"^\?\t", "", line) for line in marked_plan(command)]
 
 
 class TestFiles(unittest.TestCase):
@@ -157,28 +163,228 @@ class TestFiles(unittest.TestCase):
                    "cp /s/a /stage && cp /stage/a /data/d")
         self.check(["ok", "N /data/d", "C /data/d\t/stage/*"], "cd /stage && cp /stage/* /data/d")
 
-    def test_a_write_through_a_link_of_the_command_is_unclear(self):
-        # what is saved before the command runs is the file behind the old link, not the one that is overwritten
-        self.check(["unclear", "l /data/l", "n /data/l", "c /data/l\t/s/new", "F /data/l"], "ln -sfn /s/new /data/l && echo x > /data/l")
-        for command in ("ln -sf /s/new /data/l; echo x >> /data/l", "ln -sfn /s/dir /data/l\necho x > /data/l/conf",
-                        "ln -sfn /s/dir /data/l && rm -r /data/l/", "ln -sfn /s/dir /data/l && rm /data/l/x",
-                        "ln -s /s/conf /data/d/ && chmod 600 /data/d/conf", "ln -s -t /data/d /s/a /s/b && cp /x/b /data/d/b",
-                        "ln -s /s/conf /data/d/ && cp /x/conf /data/d", "cd /data && ln -s /s/conf && tee conf",
-                        "ln -sfn /s/dir /data/l && cp /x/a /data/l", "ln -sfn /s/dir /data/l && mv /x/a /data/l",
-                        "ln -s /s/new /data/t && mv -T /data/t /data/l && echo x > /data/l/conf",
-                        "ln /s/a /data/hard && echo x > /data/hard", "cp -s /s/a /data/l && echo x > /data/l",
-                        "ln -s /s/* /data/d/ && echo x > /data/d/conf", "ln -s /s/a /data/d/ && chmod 600 /data/d/*",
-                        "su -c 'ln -sfn /s/dir /data/l; echo x > /data/l/conf'", "ln -s /s/a '/data/l*' && echo x > '/data/l*'"):
+    def test_a_write_through_a_link_of_the_command_names_the_file_behind_it(self):
+        # before the command runs /data/l leads to another file, or to none
+        self.check(["ok", "l /data/l", "n /data/l", "F /s/new"],
+                   "ln -sfnT /s/new /data/l && echo x > /data/l")
+        for command, line in (("ln -sf /s/new /data/l; echo x >> /data/l", "F /s/new"),
+                              ("ln -sfn /s/dir /data/l\necho x > /data/l/conf", "F /s/dir/conf"),
+                              ("ln -sfn dir /data/l && echo x > /data/l/conf", "F /data/dir/conf"),
+                              ("ln -sfn /s/dir /data/l && rm -r /data/l/", "f /s/dir/"),
+                              ("ln -sfn /s/dir /data/l && rm /data/l/x", "f /s/dir/x"),
+                              ("ln -sfn /s/dir /data/l && chmod -R 700 /data/l", "r /s/dir"),
+                              ("ln -s /s/conf /data/d/ && chmod 600 /data/d/conf", "m /s/conf"),
+                              ("ln -s -t /data/d /s/a /s/b && cp /x/b /data/d/b", "N /s/b"),
+                              ("ln -s /s/conf /data/d/ && cp /x/conf /data/d", "N /s/conf"),
+                              ("ln -s /s/a.conf /data/d/ && cp /x/a* /data/d", "N /s/a.conf"),
+                              ("cd /data && ln -s /s/conf && tee /data/conf", "F /s/conf"),
+                              ("ln -sfn /s/dir /data/l && cp /x/a /data/l", "C /s/dir\t/x/a"),
+                              ("ln -sfn /s/dir /data/l && mv /x/a /data/l", "c /s/dir\t/x/a"),
+                              ("ln -s /s/a /data/d/ && mv /x/a /data/d", "V /s/a\t/data/d\t/x/a"),
+                              ("ln -sfn /s/dir /data/l && mv /x/a /data/l", "v /s/dir\t/x/a"),
+                              ("cd /x && ln -st /data d/a && echo x > /data/a", "F /data/d/a"),
+                              ("cd /data && ln -sr conf d/l && echo x > d/l", "F /data/conf"),
+                              ("ln -s /s/new /data/t && mv -T /data/t /data/l && echo x > /data/l/conf", "F /s/new/conf"),
+                              ("ln -s /s/one /data/a; ln -sT /data/a /data/b; echo x > /data/b", "F /s/one"),
+                              ("ln /s/a /data/hard && echo x > /data/hard", "F /s/a"), ("cp -s /s/a /data/l && echo x > /data/l", "F /s/a"),
+                              ("ln -s /s/* /data/d/ && echo x > /data/d/conf", "F /s/conf"), ("ln -s /s/a /data/d/ && chmod 600 /data/d/*", "m /s/a"),
+                              ("su -c 'ln -sfn /s/dir /data/l; echo x > /data/l/conf'", "F /s/dir/conf"),
+                              ("ln -s /s/a '/data/l*' && echo x > '/data/l*'", "F /s/a"),
+                              ("ln -sfT /s/a /data/.a && chmod 600 /data/.*", "m /s/a"),
+                              ("ln -s /s/*.log /data/d/ && truncate -s 0 /data/d/*", "F /s/*.log"),
+                              ("ln -s /s/* /data/d/ && truncate -s 0 /data/d/*.log", "F /s/*.log"),
+                              ("ln -s /s/*.log /data/d/ && cp /x/* /data/d/", "C /s\t/x/*.log"),
+                              ("ln -s /s/*.log /data/d/ && mv /x/* /data/d/", "V /s/\t/data/d/\t/x/*.log"),
+                              ("ln -s /s/a /s/c /data/d || cp /x/a /data/d/a", "N /s/a"),
+                              ("ln -s /s/a /data/b || true; cp /x/a /data/b", "N /s/a")):
+            with self.subTest(command=command):
+                self.assertIn(line, [re.sub(r"^([-+][dDe] [^\t]*\t)+", "", found) for found in plan(command)])
+                self.assertIn(plan(command)[0], ("ok", "unclear") if "/x/" in command and "*" in command else ("ok",))
+
+    def test_a_pattern_of_links_names_no_other_file(self):
+        self.assertNotIn("F /s/*", plan("ln -s /s/*.log /data/d/ && truncate -s 0 /data/d/*"))
+
+    def test_a_link_whose_end_the_text_does_not_tell_is_unclear(self):
+        for command in ("ln -sfn ../x /data/l && echo x > /data/l", "ln -s /data/l/x /data/l; echo x > /data/l/conf",
+                        "cd \"$D\"; ln a /data/l; echo x > /data/l", "mkdir /data/l; ln -s /s/a /data/l; echo x > /data/l/a",
+                        "rm -r /data/l; ln -s /s/a /data/l; echo x > /data/l"):
             with self.subTest(command=command):
                 self.assertEqual(plan(command)[0], "unclear")
+        self.assertEqual(plan("ln -sT /b /a; ln -sT /a /b; echo x > /a")[0], "ok")   # a circle ends
+        self.assertEqual(plan("ln -s ../x /data/l")[0], "ok")
+        self.assertIn("c /d\t/a/x", plan("ln -sfT /a /a && ln -sf /a/x /d"))   # in the folder /d, x is replaced all the same
+
+    def test_where_ln_puts_a_link_is_a_condition(self):
+        for command, line in (("ln -s /s /d && rm /d/x", "-d /d\tf /s/x"), ("ln -sfn /s /d && rm /d/x", "-D /d\tf /s/x"),
+                              ("ln -s /s/a /d && echo x > /d/a", "+d /d\tF /s/a"), ("ln -s /s/a /d/ && echo x > /d/a", "F /s/a"),
+                              ("ln -s /s /d && mv -T /d /e && rm /e/x", "-d /d\tf /s/x"),
+                              ("ln -s /s '/d*' && rm '/d*/x'", "-d /d*\tf /s/x")):
+            with self.subTest(command=command):
+                self.assertIn(line, plan(command))
+
+    def test_the_old_target_counts_only_when_it_can_still_be_written(self):
+        for command, line, there in (("ln -sfT /s/n /d/l && echo x > /d/l", "F /d/l", False),
+                                     ("ln -sfn /s/n /d/l && echo x > /d/l", "+D /d/l\tF /d/l", True),
+                                     ("ln -sfn /s/n /d/l && echo x > /d/l", "F /d/l", False),
+                                     ("true && ln -sfT /s/n /d/l && cat /x | tee /d/l", "F /d/l", False),
+                                     ("ln -sfT /s/n /d/l && rm /d/l/x", "f /d/l/x", False),
+                                     ("ln -sf /s/n /d/a && ln -sfT /s/n /d/l && cp /x/a /d/l", "C /d/l\t/x/a", False),
+                                     ("ln -sf /s/a /d/ && cp /x/a /d", "C /d\t/x/a", False), ("ln -sf /s/a /d/ && cp /x/a /d", "c /d\t/x/a", True),
+                                     ("ln -sf /s/a /d/ && cp /x/* /d", "C /d\t/x/*", True),
+                                     ("ln -sf /s/a /d/ && mv /x/a /d", "-d /d\tv /d\t/x/a", True),
+                                     ("ln -sfT /s/n /d/l; echo x > /d/l", "F /d/l", True),
+                                     ("ln -sfT /s/n /d/t && cp -anT /d/t /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("ln -sfT /s/n /d/t && mv -nT /d/t /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("ln -siT /s/n /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("! ln -sfT /s/n /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("! ln -sfT /s/n /d/l || echo x > /d/l", "F /s/n", True),
+                                     ("test -e /y ||\nln -sfT /s/n /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("ln -sfT /s/n /d/l | cat && echo x > /d/l", "F /d/l", True),
+                                     ("test -e /y || ln -sfT /s/n /d/l && echo x > /d/l", "F /d/l", True),
+                                     ("ln -sfT /s/n /d/l && false || echo x > /d/l", "F /d/l", True),
+                                     ("ln -sfT /s/n /d/l && echo x > '/d/l' && echo x > /d/*", "F /d/*", True)):
+            with self.subTest(command=command, line=line):
+                self.assertEqual(line in plan(command), there)
+
+    def test_a_link_that_a_later_one_replaces(self):
+        first, second = "ln -sfT /s/big /d/l", "ln -sfT /s/new /d/l && echo x > /d/l"
+        for command, there in ((first + " && cat /d/l && " + second, False), (first + "; " + second, False),
+                               ("ln -sf /x/a /d/ && ln -sf /s/big /d/ && ln -sf /s/new/big /d/ && echo x > /d/big", False),
+                               ("ln -sfn /s/big /d/l && " + second, False),
+                               (first + " && ln -sfT /s/new /d/l; echo x > /d/l", True), (first + " && " + second + "; echo x > /d/l", True),
+                               (first + " && ln -siT /s/new /d/l && echo x > /d/l", True),
+                               (first + " && ln -sfT /s/new /d/other && echo x > /d/l", True),
+                               (first + " && echo x > /d/l && " + second, True)):
+            with self.subTest(command=command):
+                out = plan(command)
+                self.assertIn("F /s/new" if "/d/big" not in command else "F /s/new/big", out + ["F /s/new"] * ("/d/other" in command))
+                self.assertEqual("F /s/big" in out, there)
+
+    def test_ln_n_does_not_go_into_the_folder_behind_a_link(self):
+        self.assertNotIn("c /s/big\t/s/new", plan("ln -sfT /s/big /d/l && ln -sfn /s/new /d/l"))
+        self.assertIn("c /s/big\t/s/new", plan("ln -sfT /s/big /d/l && ln -sf /s/new /d/l"))
+
+    def test_a_link_that_is_removed_leads_nowhere(self):
+        for removed in ("rm -f /d/l", "unlink /d/l", "rm -rf /d"):
+            self.assertNotIn("F /s/big", plan("ln -sfT /s/big /d/l && %s && echo x > /d/l" % removed))
+        for command in ("rm -f /d/l;", "rm -i /d/l &&", "rm -r /d/l/ &&", "rm /d/lx &&", "! rm /d/l &&"):   # it may still be there
+            self.assertIn("F /s/big", plan("ln -sfT /s/big /d/l && %s echo x > /d/l" % command))
+        # when the first ln fails, /d/a is a folder and rm removes the link in there: /b/l still leads to the file
+        self.assertIn("F /s/big", plan("ln -sfT /s/big /b/l; ln -sfT /b /d/a; rm /d/a/l && echo x > /b/l"))
+
+    def test_only_what_a_new_link_leads_to_is_marked(self):
+        for command, marked, unmarked in (("ln -sfT /s/n /d/l && echo x > /d/l", ["?\tF /s/n"], ["l /d/l"]),
+                                          ("ln -sfn /s/n /d/l; echo x > /d/l", ["?\t-D /d/l\tF /s/n"], ["F /d/l"]),
+                                          ("ln -sfT /s/n /d/l && echo x > /d/l && echo x > /s/n", ["?\tF /s/n"], ["F /s/n"]),
+                                          ("ln -sfT /s /d/l && cp /x/a /d/l/", ["?\tN /s/", "?\tC /s\t/x/a"], []),
+                                          ("ln -sfT /in /x/in && cp /x/in/a /d", [], ["C /d\t/in/a"]),
+                                          ("ln -sfT /in /x/in && mv /x/in/a /d", ["?\tf /in/a"], ["c /d\t/in/a", "v /d\t/in/a"]),
+                                          ("ln -sfT /s/a /d/a && mv /x/a /d", ["?\tV /s/a\t/d\t/x/a"], [])):
+            with self.subTest(command=command):
+                out = marked_plan(command)
+                for line in marked + unmarked:
+                    self.assertIn(line, out)
+                self.assertFalse([line for line in out if line.startswith("?") and line[2:] in unmarked and line not in marked])
+
+    def test_a_command_that_leaves_alone_what_is_there(self):
+        # line: how the file behind the link is named, when it is written at last
+        for command, line in (("ln -sT /s/big /x/l && cp -anT /x/l /d/l", "-e /d/l\tF /s/big"),
+                              ("ln -sT /s/big /x/l && cp -an /x/l /d/", "-e /d/l\tF /s/big"),
+                              ("ln -sT /s/big /x/l && mv -nT /x/l /d/l", "-e /d/l\tF /s/big"),
+                              ("ln -sT /s/big /x/d/l && cp -rnT /x/d /d", "-e /d/l\tF /s/big"),
+                              ("ln -sT /s/big /x/d/l && mv -nT /x/d /d", "-e /d\tF /s/big"),
+                              ("ln -sT /s/big /d/l; true", "-e /d/l\tF /s/big"), ("ln -sfT /s/big /d/l; true", "F /s/big"),
+                              ("ln -sT /s/big /d/l", "F /s/big"),   # then ln has not failed
+                              ("ln -sfT /s/big /d/l; ln -sT /s/big /d/l; true", "F /s/big"),
+                              ("ln -sT /s/big /d/l; ln -sfT /s/big /d/l; true", "F /s/big"),
+                              ("ln -sT /s/big /x/l && rm -f /d/l && cp -anT /x/l /d/l", "F /s/big"),
+                              ("ln -sT /s/big /x/l && rm -rf /d/* && cp -anT /x/l /d/l", "F /s/big"),
+                              ("ln -sT /s/big /x/l && mv /d /e && cp -anT /x/l /d/l", "F /s/big"),
+                              ("rm /d/l; ln -sT /s/big /d/l; true", "F /s/big"),
+                              ("rm /d/other; ln -sT /s/big /d/l; true", "-e /d/l\tF /s/big")):
+            with self.subTest(command=command):
+                out = plan(command + " && echo x > /d/l")
+                self.assertIn(line, out)
+                self.assertEqual("F /s/big" in out, line == "F /s/big")
+
+    def test_a_link_in_one_of_two_folders_is_not_sure(self):
+        # when the first ln fails, /d/a is a folder and the second one makes its link there: /b/l is still the old file
+        out = plan("ln -sfT /b /d/a; ln -sfT /s/n /d/a/l && echo x > /b/l")
+        self.assertIn("F /b/l", out)
+        self.assertIn("F /s/n", out)
+        self.assertNotIn("F /b/l", plan("ln -sfT /b /d/a && ln -sfT /s/n /d/a/l && echo x > /b/l"))
+
+    def test_a_pattern_reaches_a_link_only_with_a_source_of_its_name(self):
+        out = plan("ln -sfT /s/big /d/a.log && cp /x/*.log /d")
+        self.assertEqual(out[0], "unclear")
+        self.assertEqual([line for line in out if line.endswith("N /s/big")], ["+e /x/a.log\tN /s/big"])
+        self.assertIn("+e /x/a.log\tV /s/big\t/d\t/x/a.log", plan("ln -sfT /s/big /d/a.log && mv /x/*.log /d"))
+        self.assertFalse([line for line in plan("ln -sfT /s/big /d/a.txt && cp /x/*.log /d") if "/s/big" in line and " /s/big" == line[-7:]])
+
+    def test_a_source_behind_a_link_that_the_command_makes(self):
+        out = plan("ln -sfT /sdcard/in /x/in && mv /x/in/a /d")
+        for line in ("f /sdcard/in/a", "v /d\t/sdcard/in/a", "c /d\t/sdcard/in/a"):
+            self.assertIn(line, out)
+        self.assertNotIn("v /d\t/x/in/a", out)
+        self.assertIn("C /d\t/sdcard/in/*", plan("ln -sfT /sdcard/in /x/in && cp /x/in/* /d"))
+
+    def test_a_link_behind_a_link(self):
+        for command, line in (("ln -sT /real /alias && ln -sT /t /alias/config && cp /src/config /alias", "N /t"),
+                              ("ln -sT /real /alias && ln -sT /t /alias/config && echo x > /real/config", "F /t"),
+                              ("ln -sT /real /alias && ln -s /s/t /alias/ && echo x > /alias/t", "F /s/t"),
+                              ("ln -sfT /real /alias; ln -sfT t /alias/config; echo x > /alias/config", "F /real/t"),
+                              ("ln -sn /real /alias && ln -sT /t /alias/config && echo x > /alias/config", "-D /alias\tF /t")):
+            with self.subTest(command=command):
+                out = plan(command)
+                self.assertEqual(out[0], "ok")
+                self.assertIn(line, out)
+
+    def test_a_folder_takes_its_links_along(self):
+        for command, line in (("mv -T /stage /live && echo x > /live/conf", "F /t"), ("mv /stage /live/ && echo x > /live/stage/conf", "F /t"),
+                              ("mv -T /stage /live/ && echo x > /live/conf", "F /t"),
+                              ("cp -r /stage/. /live && echo x > /live/conf", "F /t"), ("cp -a /stage/* /live/ && echo x > /live/conf", "F /t")):
+            with self.subTest(command=command):
+                self.assertIn(line, plan("ln -sT /t /stage/conf && " + command))
+        self.assertNotIn("F /t", plan("ln -sT /t /stage/conf && cp -a /stage/* /live/ && echo x > /live/other"))
+        self.assertEqual(plan("ln -sT /t /stage/conf && mv /stage /live && echo x > /live/conf")[0], "unclear")
+        self.assertEqual(plan("ln -sT /t /stage/conf && mv /stage /live")[0], "ok")
+
+    def test_a_link_in_a_folder_that_is_copied_over(self):
+        link = "ln -sfT /real.conf /live/tree/sub/conf && "
+        for command, line in (("ln -sfT /live /alias && " + link + "cp -R /stage/tree /alias", "+e /stage/tree/sub/conf\tN /real.conf"),
+                              (link + "cp -r /stage/* /live", "N /real.conf"),
+                              (link + "cp -rT /stage/tree /live/tree", "N /real.conf"),
+                              (link + "cp -a /stage/other/. /live/tree/", "N /real.conf"),
+                              ("cp -r /x /stage/tree; " + link + "cp -r /stage/tree /live/", "N /real.conf"),
+                              ("ln -sf /s/* /live/tree/sub/ && cp -r /stage/tree /live/", "C /s\t/stage/tree/sub/*"),
+                              (link + "mv /stage/tree /live/", "V /real.conf\t/live/\t/stage/tree/sub/conf"),
+                              (link + "mv -T /stage/tree /live/tree", "V /real.conf\t/live\t/stage/tree/sub/conf")):
+            with self.subTest(command=command):
+                self.assertIn(line, plan(command))
+        for command in ("cp /stage/tree /live/", "cp -r /stage/other /live/", "cp -rn /stage/tree /live/"):
+            with self.subTest(command=command):
+                self.assertFalse([line for line in plan(link + command) if line.endswith("/real.conf") and "e /live" not in line])
+
+    def test_a_folder_that_a_command_before_ln_may_have_made(self):
+        for command in ("cp -rn /template /stage", "mkdir /stage", "mount /dev/block/x /stage"):
+            with self.subTest(command=command):
+                self.assertEqual(plan(command + " && ln -s /config/live.conf /stage && echo x > /stage/live.conf")[0], "unclear")
+
+    def test_only_a_copy_that_keeps_links_takes_one_along(self):
+        for options, kept in (("", False), ("-f", False), ("-rL", False), ("-p", False), ("-La", True), ("-a", True), ("-P", True), ("-r", True)):
+            with self.subTest(options=options):
+                self.assertEqual("F /s/a" in plan("ln -sT /s/a /d/l && cp %s /d/l /e/ && echo x > /e/l" % options), kept)
+
+    def test_a_link_that_nothing_writes_through(self):
         for command in ("ln -sfn /s/new /data/l && ls /data/l/", "ln -sfn /s/new /data/l && cat /data/l > /data/out",
                         "echo x > /data/l && ln -sfn /s/new /data/l", "ln -s /s/new /data/l && rm /data/l",
-                        "ln -s /s/a /data/bin/a && ln -s /s/b /data/bin/b", "ln -s /s/a /data/bin/ && chmod 755 /data/bin/b",
-                        "ln -s /s/new /data/t && mv -T /data/t /data/l", "ln -s /s/new /data/l && echo x > /data/lx",
-                        "ln -s /s/a '/data/l*' && echo x > /data/lx", "mv /s/a /data/b && chmod 600 /data/b",
-                        "cp /s/a /data/b && chmod 600 /data/b"):
+                        "ln -s /s/a /data/bin/ && chmod 755 /data/bin/b", "ln -s /s/new /data/l && echo x > /data/lx",
+                        "ln -s /s/a /data/l || cp /x/a /data/l", "ln -s /s/a /data/l || echo x > /data/l",
+                        "ln -s /s/a '/data/l*' && echo x > /data/lx",
+                        "ln -sfT /s/a.log /data/.a.log && truncate -s 0 /data/*.log", "ln -s /s/* /data/ && echo x > /data/.a"):
             with self.subTest(command=command):
-                self.assertEqual(plan(command)[0], "ok")
+                out = plan(command)
+                self.assertEqual((out[0], [line for line in out if re.match("[^cv] /s/", line)]), ("ok", []))
 
     def test_no_clobber_overwrites_nothing(self):
         self.check(["ok"], "cp -n /s/a /data/d", "cp --no-clobber /s/a /data/d", "cp -rn /s/a /s/b /data/d")
@@ -457,12 +663,62 @@ class TestScript(unittest.TestCase):
         self.assertIn(self.path("link"), shown)
         self.assertNotIn(self.path("target"), shown)
 
-    def test_move_from_another_filesystem_writes_through_a_link(self):
-        # stat names another device for every file
+    def other_filesystems(self):
+        """The environment in which stat names another device for every file."""
         real = shutil.which("stat")
         self.write("fake/stat", '#!/bin/sh\n[ "$2" != %d ] || { echo "$3"; exit 0; }\nexec ' + real + ' "$@"\n', 0o755)
-        env = dict(os.environ, PATH=self.path("fake") + os.pathsep + os.environ["PATH"])
-        self.assertIn(self.path("target"), self.move_onto_a_link(env))
+        return dict(os.environ, PATH=self.path("fake") + os.pathsep + os.environ["PATH"])
+
+    def test_move_from_another_filesystem_writes_through_a_link(self):
+        self.assertIn(self.path("target"), self.move_onto_a_link(self.other_filesystems()))
+
+    def test_move_onto_a_link_that_the_command_makes(self):
+        # new link -> second -> target: only a move that has to copy writes through both
+        self.write("new", "n\n")
+        self.write("target", "kept\n")
+        os.symlink("target", self.path("second"))
+        others = self.other_filesystems()
+        for before, new, may_write in (("", "new", True), ("cp /x %s && " % self.path("made/file"), "made/file", True),
+                                       ("test -e x && ", "missing", False)):
+            lines = plan(before + "ln -sT %s %s && mv %s %s" % tuple(map(self.path, ("second", "link", new, "link"))))[1:]
+            for env, saved in ((None, False), (others, may_write)):
+                code, out = self.script("save", self.base, *lines, "f " + self.path("new"), "", "mv", env=env)
+                self.assertEqual(code, 0, out)
+                shown = self.script("show", self.base, out.split()[1])[1].splitlines()
+                self.assertEqual((self.path("second") in shown, self.path("target") in shown), (saved, saved), new)
+
+    def test_move_into_a_folder_behind_a_link_that_the_command_makes(self):
+        # the entry there is replaced by a move on the same filesystem, a link as the link
+        self.write("a", "n\n")
+        self.write("target", "kept\n")
+        os.mkdir(self.path("dir"))
+        os.symlink("../target", self.path("dir/a"))
+        lines = plan("ln -sfn %s %s && mv %s %s" % (self.path("dir"), self.path("alias"), self.path("a"), self.path("alias")))[1:]
+        for env, saved in ((None, False), (self.other_filesystems(), True)):
+            code, out = self.script("save", self.base, *lines, "", "mv", env=env)
+            self.assertEqual(code, 0, out)
+            shown = self.script("show", self.base, out.split()[1])[1].splitlines()
+            self.assertEqual((self.path("dir/a") in shown, self.path("target") in shown), (True, saved))
+
+    def test_a_move_without_a_source_saves_nothing_behind_a_link(self):
+        self.write("target", "kept\n")
+        os.symlink("target", self.path("link"))
+        env = self.other_filesystems()
+        for before, saved in (("", False), ("echo x > %s && " % self.path("missing"), True)):
+            lines = plan(before + "mv %s %s" % (self.path("missing"), self.path("link")))[1:]
+            code, out = self.script("save", self.base, *lines, "", "mv", env=env)
+            self.assertEqual(code, 0, out)
+            shown = self.script("show", self.base, out.split()[1])[1].splitlines()
+            self.assertEqual(self.path("target") in shown, saved)
+
+    def test_a_file_that_two_lines_name_counts_once(self):
+        with open(self.path("big"), "wb") as f:
+            f.write(b"x" * (30 * 1024 * 1024))
+        os.symlink("big", self.path("link"))
+        big = self.path("big")
+        shown = self.script("show", self.base, self.backup("x", "f " + big, "F " + self.path("link"), "N " + big))[1].splitlines()
+        self.assertEqual(shown.count(big), 1)
+        self.assertIn(self.path("link"), shown)
 
     def test_copy_of_a_folder_saves_what_it_overwrites(self):
         self.write("new/sub/f", "new\n")
@@ -506,6 +762,68 @@ class TestScript(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("Mehr als 50 MB", out)
         self.assertEqual(os.listdir(self.base), [])
+
+    def test_a_large_file_behind_a_new_link_does_not_stop_the_command(self):
+        self.write("old", "old\n")
+        self.write("new", "new\n")
+        os.mkdir(self.path("d"))
+        for name in ("big", "d/big"):
+            self.write(name, "")
+            os.truncate(self.path(name), 60 * 1024 * 1024)
+        os.symlink(self.path("big"), self.path("link"))
+        big, old, new = self.path("big"), "f " + self.path("old"), "?\tF " + self.path("new")
+        for large, said in (("F " + big, big), ("F " + self.path("link"), self.path("link")), ("f " + self.path("d"), self.path("d")),
+                            ("f " + self.path("b[i]g*"), self.path("b[i]g*")), ("C " + self.path("d") + "\t" + big, self.path("d")),
+                            ("+e " + big + "\tF " + big, big)):
+            code, out = self.save("x", "?\t" + large, old, new)
+            self.assertEqual((code, out.splitlines()[:-1]), (0, ["notsaved " + said]))
+            shown = self.script("show", self.base, out.split()[-1])[1].splitlines()
+            self.assertIn(self.path("old"), shown)
+            self.assertIn(self.path("new"), shown)
+            self.assertNotIn(big, shown)
+        self.assertEqual(self.save("x", "?\tF " + big), (0, "notsaved %s\nrootbackup -\n" % big))
+        for lines in (("?\tF " + big, "F " + big), ("F " + big, new)):   # the command names it itself: that one does stop it
+            code, out = self.save("x", *lines)
+            self.assertEqual(code, 1, out)
+            self.assertIn("Mehr als 50 MB", out)
+
+    def test_what_the_command_names_itself_comes_first(self):
+        for name in ("a", "b"):
+            with open(self.path(name), "wb") as f:
+                f.write(b"x" * (30 * 1024 * 1024))
+        code, out = self.save("x", "?\tF " + self.path("a"), "f " + self.path("b"))
+        self.assertEqual((code, out.splitlines()[0]), (0, "notsaved " + self.path("a")))
+        shown = self.script("show", self.base, out.split()[-1])[1].splitlines()
+        self.assertIn(self.path("b"), shown)
+        self.assertNotIn(self.path("a"), shown)
+
+    def test_a_file_behind_a_new_link_comes_back(self):
+        self.write("old", "old\n", 0o640)
+        self.write("new", "new\n", 0o600)
+        backup = self.backup("x", "?\tF " + self.path("new"), "f " + self.path("old"), "?\tm " + self.path("old"))
+        self.write("old", "x\n")
+        self.write("new", "x\n", 0o644)
+        self.assertEqual(self.script("restore", self.base, backup)[0], 0)
+        self.assertEqual((self.read("old"), self.read("new")), ("old\n", "new\n"))
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("new")).st_mode), 0o600)
+
+    def test_a_condition_decides_when_the_backup_is_made(self):
+        self.write("big", "")
+        os.truncate(self.path("big"), 60 * 1024 * 1024)
+        self.write("old", "old\n")
+        os.mkdir(self.path("dir"))
+        os.symlink(self.path("dir"), self.path("link"))
+        os.symlink(self.path("nowhere"), self.path("loose"))
+        for condition, name in (("-d", "dir"), ("-d", "link"), ("+D", "link"), ("+d", "old"), ("+d", "none"), ("+e", "none"),
+                                ("-e", "old"), ("-e", "link"), ("-e", "loose")):
+            backup = self.backup("x", "%s %s\tf %s" % (condition, self.path(name), self.path("big")), "f " + self.path("old"))
+            shown = self.script("show", self.base, backup)[1].splitlines()
+            self.assertIn(self.path("old"), shown)
+            self.assertNotIn(self.path("big"), shown, "%s %s" % (condition, name))
+        for condition, name in (("+d", "dir"), ("+d", "link"), ("+D", "dir"), ("-D", "link"), ("-d", "none"), ("-d", "old"), ("-e", "none"), ("+e", "loose")):
+            line = "+d %s\t+e %s\t%s %s\tf %s" % (self.path("dir"), self.path("link"), condition, self.path(name), self.path("old"))
+            shown = self.script("show", self.base, self.backup("x", line))[1].splitlines()
+            self.assertIn(self.path("old"), shown, "%s %s" % (condition, name))
 
     def test_a_name_with_brackets_takes_no_other_file(self):
         self.write("report[1].pdf", "new\n")

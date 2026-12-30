@@ -266,9 +266,10 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
-* **The dialog warns when a root command writes through a link that it makes itself** (`ln -sfn new /x/l && echo … > /x/l`, only with root): the backup is made
-  before the link moves, so it holds the file behind the old link, not the one that is overwritten, and the dialog promised a backup. Say No and have the two
-  steps sent one by one, then each is saved. Tests: `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
+* **A root command that writes through a link which it makes itself is saved as well** (`ln -sfn new /x/l && echo … > /x/l`, only with root): the backup is made
+  before the link moves, so it held the file behind the old link, and the one that was overwritten was lost. Now the file behind the new link is saved too; the
+  dialog names it, or warns when the text does not tell where the link leads. If such a file is too large
+  for the backup (50 MB), the command runs all the same, and its answer says that the file is not saved. Tests: `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
 * **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im gemeinsamen Gast: nichts getan", nothing
   was changed. The `readlink -f` of older Android versions opens every folder on the way for reading, which an app may not do in `/data`. Without root Rootbridge uses the programs
   of Termux there now; as root still only Android's own. Tests: `tests/test_separation_apps.sh`, `tests/test_separation_end.sh`.
