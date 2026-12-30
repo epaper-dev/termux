@@ -195,7 +195,7 @@ app_new_agents() {
 # app_restart_daemon: a daemon that runs learns where the exchange folders are now
 app_restart_daemon() { ! daemon_pid >/dev/null || { daemon_stop; daemon_start; }; }
 
-# app_copy <agent>: the parts of the old guest go into the app. What an earlier run left there goes first: no session ever ran in it.
+# app_copy <agent>: the parts of the shared guest go into the app. What an earlier run left there goes first: no session ever ran in it.
 app_copy() {
     local agent="$1" script part uid
     script="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-app-export.sh")" || return 1
@@ -212,7 +212,7 @@ app_kb() { [ -d "$1" ] || { echo 0; return; }; du -sk "$1" 2>/dev/null | cut -f1
 # app_free_kb: what is free for Termux and the apps (one storage)
 app_free_kb() { df -Pk "$HOME" | { read -r _; read -r _ _ _ free _; echo "$free"; }; }
 
-# app_home_kb <agent> <the old guest>: the size of what its home gets
+# app_home_kb <agent> <the shared guest>: the size of what its home gets
 app_home_kb() (
     # shellcheck disable=SC2034  # for rootbridge-agent-home.sh
     name="$1" guest="$2" tpl="$2/root"
@@ -224,7 +224,7 @@ app_home_kb() (
     cd "$tpl" && du -skc $paths 2>/dev/null | tail -n 1 | cut -f1
 )
 
-# app_copy_room <the old guest> <agent...>: says how much their copies need, and ends the command when there is not enough room
+# app_copy_room <the shared guest> <agent...>: says how much their copies need, and ends the command when there is not enough room
 app_copy_room() {
     local src="$1" agent system home need=0 most=0 free short
     shift
@@ -235,7 +235,7 @@ app_copy_room() {
         [ "$agent" != claude ] || need=$((need + $(app_kb "$src/root/work")))
         [ "$home" -le "$most" ] || most="$home"
     done
-    need=$((need + most))      # a home is put together in /tmp of the old guest first
+    need=$((need + most))      # a home is put together in /tmp of the shared guest first
     free="$(app_free_kb)"
     echo "Jeder Agent bekommt in seiner App eine eigene Kopie des Gastes ($*): zusammen rund $((need / 1024)) MB, frei sind $((free / 1024)) MB."
     short=$((need + RB_APPS_RESERVE_KB - free))
@@ -256,7 +256,7 @@ app_copy_room_first() {
     [ ${#new[@]} -eq 0 ] || app_copy_room "$src" "${new[@]}"
 }
 
-# app_setup <the old guest> <1: do not ask>
+# app_setup <the shared guest> <1: do not ask>
 app_setup() {
     local src="$1" yes="$2" agent answer
     local -a NEW
@@ -270,7 +270,7 @@ app_setup() {
     app_own_policy "$src"
     app_copy_room "$src" "${NEW[@]}"
     case " ${NEW[*]} " in *" claude "*) echo "Claude übernimmt den Arbeitsordner." ;; esac
-    echo "Jeder Agent bekommt ein eigenes Home. Der alte Gast bleibt unberührt."
+    echo "Jeder Agent bekommt ein eigenes Home. Der gemeinsame Gast bleibt unberührt."
     if [ "$yes" = 0 ]; then
         read -r -p "Jetzt umziehen? [j/N] " answer || answer=""
         case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
@@ -293,7 +293,7 @@ app_setup() {
         fi
         if [ "$agent" = claude ]; then
             # from now on: the copy in the app is newer than the start of this run. The reviewers are the ones of this copy, whatever a later
-            # run of the installer makes of the old guest
+            # run of the installer makes of the shared guest
             touch "$RB_SEPARATION_DIR/.complete" && app_reviewers "$src" > "$RB_SEPARATION_DIR/reviewers" || die "In $RB_SEPARATION_DIR ließ sich nicht schreiben"
         fi
         echo "$agent" >> "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"
@@ -331,7 +331,7 @@ app_size() {
         && [[ "$size" =~ ^[0-9]+$ ]] && echo "$size"
 }
 
-# app_room <home|workdirs> <agent...>: ends the command when there is no room for what app_fetch brings and for the copy of it in the old guest
+# app_room <home|workdirs> <agent...>: ends the command when there is no room for what app_fetch brings and for the copy of it in the shared guest
 # (the work of Claude at home is not copied again, it is moved there)
 app_room() {
     local kind="$1" agent size need=0 free
@@ -369,7 +369,7 @@ app_remove() {
     for agent in $(app_paired); do
         app_has_guest "$agent" && [ "$1" = 0 ] || continue
         work="$(app_ask "$agent" run PATH=/usr/bin:/bin -- ls -A /root/work < /dev/null)" || die "Der Arbeitsordner von $agent ließ sich nicht lesen: nichts gelöscht"
-        [ -z "$work" ] || die "Im Arbeitsordner von $agent liegt etwas: rootbridge separation work holt es in den alten Gast, oder mit --discard-work wird es mit gelöscht"
+        [ -z "$work" ] || die "Im Arbeitsordner von $agent liegt etwas: rootbridge separation work holt es in den gemeinsamen Gast, oder mit --discard-work wird es mit gelöscht"
     done
     for agent in $(app_paired); do
         app_ask "$agent" remove || die "Der Gast in der App von $agent ließ sich nicht löschen"

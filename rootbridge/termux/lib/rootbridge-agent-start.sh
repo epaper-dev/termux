@@ -123,7 +123,7 @@ mkdir -p "$t" && chown 0:0 "$top/tmp" && chmod 711 "$top/tmp" && chown -h "0:$ui
 [ -d "$t/proot" ] && [ ! -L "$t/proot" ] || { rm -f "$t/proot" && mkdir "$t/proot"; } || die "tmp/$name/proot ließ sich nicht anlegen"
 chown -h "$uid:$uid" "$t/proot" && chmod 700 "$t/proot" || die "tmp/$name/proot ließ sich nicht herrichten"
 
-# the /tmp of the agent: its own (tmp/<agent>/guest, bound over /tmp of the guest). The /tmp of the copy is the one of the old guest,
+# the /tmp of the agent: its own (tmp/<agent>/guest, bound over /tmp of the guest). The /tmp of the copy is the one of the shared guest,
 # with what its sessions left there (for Claude Code the files of the conversations that go on), and it belongs to root: the first
 # start of Claude takes it over (a copy with files of their own: a file of /tmp that is a hard link of a file of the guest must not
 # become Claude's by the chown), the others start with an empty one
@@ -135,8 +135,8 @@ if [ ! -e "$tg" ] && [ ! -L "$tg" ]; then
         rm -rf "$new.part"
         mkdir "$new.part" || die "Das /tmp von $name ließ sich nicht anlegen"
         if [ "$name" = claude ] && [ -d "$top/guest/tmp" ] && [ ! -L "$top/guest/tmp" ]; then
-            # only what came from the old guest: it is owned by the owner of the copy (root). What an agent made in /tmp of the copy
-            # before it had a /tmp of its own is not Claude's and stays where it is (in a folder of the old guest, with a file of
+            # only what came from the shared guest: it is owned by the owner of the copy (root). What an agent made in /tmp of the copy
+            # before it had a /tmp of its own is not Claude's and stays where it is (in a folder of the shared guest, with a file of
             # another number in it, the whole folder). The sockets of sessions that are over lead nowhere and cp cannot copy
             # them: they go. The rest has to be copied whole, or the start stops (nothing is deleted before the copy is in place).
             find "$top/guest/tmp" -type s -user "$ro" -delete || die "Die Sockets in /tmp der Kopie ließen sich nicht entfernen"

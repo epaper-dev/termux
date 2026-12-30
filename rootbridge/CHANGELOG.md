@@ -26,7 +26,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 * **The dialog for a root request comes with the notification sound of the phone** (`ASK_SOUND=off` turns it off; silent mode counts). The sound is part of the
   dialog of our Termux:API (`api/`, extra `input_sound`), so it needs a build of it from this version on; any other one stays silent. Only with
   root: without it there is no such dialog. Test: `tests/test_daemon.sh`.
-* **The emergency switches work for separated agents**: with root `guard-off|on` and `review-off|on` change the old guest and then the protected copy, as
+* **The emergency switches work for separated agents**: with root `guard-off|on` and `review-off|on` change the shared guest and then the protected copy, as
   `rootbridge update guest` does (no session may run). Without root `review-off|on` counts from the next start on, and `guard-off` says that the hooks
   lie in the apps. Tests: `tests/test_update.sh`, `tests/test_separation_apps.sh`.
 * **A new conversation with one tap** (widget `Claude neu`, `rootbridge new`; with and without root): after a question it ends the running conversation and
@@ -85,7 +85,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   hook uses them when they are there (delete the three folders, and it uses OpenCode's own login again). The list of your own protected files is saved too, and `SEPARATION` counts as the device's
   configuration. With separated agents `REVIEWERS` stays as it is on this phone: Claude's home has the programs of those reviewers.
   The su of Magisk loses the output of a pipe while the errors go to a terminal, and the backup stopped; the errors take a pipe now, too.
-  What no agent has (the files of your own list, the adb keys) comes from the old guest and goes back there, not into Claude's home.
+  What no agent has (the files of your own list, the adb keys) comes from the shared guest and goes back there, not into Claude's home.
 * More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
@@ -109,6 +109,8 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   status when the separation or its way back could not be done.
 
 ### Changed
+* **The guest of proot-distro is called the shared guest** (was: the old guest) in the messages, the installer and the guides: without the separation all agents run in it
+  together. The other one is the separated guest. The old guest is now only the one that a change of the distribution (`--distro`) leaves behind.
 * **`rootbridge stop` asks before it ends anything** (with and without root): on a terminal it names the running agents and the open shells of the guest
   (`rootbridge shell`), and ends all of them or nothing. `--yes` does not ask. Until now it ended the agents at once and said nothing about a shell, and the
   next backup, update or switch refused. Without a terminal it ends the agents as before and names an open shell. `uninstall.sh` and the
@@ -127,8 +129,8 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   keeps its copy until you delete it.
 * The `$` of the Termux prompt has the colour of the text. Termux paints it bright white, which is white on white on the light E-Paper
   scheme and only an outline with Android's high-contrast text; the block of the installer in `.bashrc` changes that colour and nothing else.
-* **`rootbridge separation off` brings everything back into the old guest first** (the way back is two-track: one can go back at any time, with
-  the conversation and the memory). Before the agents leave the separation, root merges what they made into the old guest: the homes
+* **`rootbridge separation off` brings everything back into the shared guest first** (the way back is two-track: one can go back at any time, with
+  the conversation and the memory). Before the agents leave the separation, root merges what they made into the shared guest: the homes
   (conversations, memory, plans, settings, logins; no `.cache`, no programs such as `.codex/packages`, `.opencode/bin`, `.local/bin`, no
   `.bashrc`/`.profile` that setup made from `/etc/skel`) into `/root`. A file is taken only when it is not there or newer; the older file
   that it replaces is kept (once) in `/root/.rootbridge-vor-rueckfuehrung/<time>/`, which belongs to the Termux user; nothing is deleted, no
@@ -158,26 +160,26 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   The updates of the copy are `rootbridge update` (below).
 
 * **`rootbridge update` for the separated guest** (sixth piece of the user separation, second half). A copy that `rootbridge separation setup`
-  made does not follow `bash install.sh` (that updates the old guest): `rootbridge update guest` copies the programs, hooks and
+  made does not follow `bash install.sh` (that updates the shared guest): `rootbridge update guest` copies the programs, hooks and
   settings of `guest-sync.list` (the guest scripts, `/usr/local/lib/termux-rootbridge`, `/etc/claude-code`, `/etc/codex`,
-  `/etc/termux-rootbridge.conf`: so also the new `rootbridge-speak-play` and `speak.py` for a copy made before) from the old guest into
+  `/etc/termux-rootbridge.conf`: so also the new `rootbridge-speak-play` and `speak.py` for a copy made before) from the shared guest into
   the copy, as root, each file made beside its place and renamed into it, never through a link, a folder of the list mirrored (what the
-  old guest does not have any more goes). The `protect` flag is taken off for it and set again, also when the copy fails.
+  shared guest does not have any more goes). The `protect` flag is taken off for it and set again, also when the copy fails.
   `rootbridge update apt` asks first, then runs `rootbridge-apt` in the copy as Android root now (under proot, no container: only a few
   devices and `/proc`, no `/sys`; the interval of `APT_UPGRADE` does not hold back a run that is asked for; `off` still does); without a word both, the programs first. No session may run, and none starts meanwhile. The tools of the agents
   keep updating themselves at the start of a session (`rootbridge-update` under the number of the agent, in its own home). Modes: what
   the source has without write for group and others, and no more read than a file in the copy had. `bash install.sh` runs again while the
-  agents are separated: it refreshes the old guest (the source of the programs) and says to run `rootbridge update` next; another distribution
+  agents are separated: it refreshes the shared guest (the source of the programs) and says to run `rootbridge update` next; another distribution
   (`--distro`) is still refused then. Test:
   `tests/test_update.sh`.
 
 * **`rootbridge separation on`**: after `off` (or when the list of the agents is gone) the copy of the guest is used again. `setup` refuses a
   finished copy that is not active, and `remove` refuses while work lies in it: there was no way back into the copy. `on` asks, root checks
   that the copy is finished (`.complete`), that no session runs and which agents still have their app under the number the copy knows
-  (`rootbridge-separation-end.sh agents`), and the list of the agents is written from that. What the old guest got since the move is not
+  (`rootbridge-separation-end.sh agents`), and the list of the agents is written from that. What the shared guest got since the move is not
   in the copy. The message of `setup` names `on`. A refused `setup` no longer closes the folder of a finished copy (mode 700 shut the agents out); `on` opens it again (711). Test: `tests/test_separation_end.sh`.
 * **Its own `/tmp` for each agent** (found in the first start in the separated guest: Claude Code could not use `/tmp/claude-0`, which the
-  copy had taken over from the old guest, owned by root). Each agent gets a `/tmp` of its own (`tmp/<agent>/guest`, bound over `/tmp` of
+  copy had taken over from the shared guest, owned by root). Each agent gets a `/tmp` of its own (`tmp/<agent>/guest`, bound over `/tmp` of
   the guest, owned by its number, mode 1777). `tmp/<agent>` is root's now (group = the number of the agent, mode 710: the agent only
   walks through it and cannot rename or replace what is in it); the temporary folder of proot moved to `tmp/<agent>/proot`. Claude takes over the `/tmp` of the copy at its first start, as it takes the old work folder,
   so the files of the conversations that go on are there; the copy keeps an empty `/tmp`; Codex and OpenCode start with an empty one.
@@ -201,7 +203,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   `tests/test_agent_run.sh`.
 * **The way back from the separation** (sixth piece of the user separation, last part): `rootbridge separation off` (root checks first that no session runs, a shell outside tmux included; the agents start in the old
   guest again; the copy stays but is outdated, so a new separation needs `remove` and `setup`), `separation work` (the work of each
-  agent from its work folder into `/root/work-from-<agent>` of the old guest, the shared folder into `/root/share-from-separation`, old
+  agent from its work folder into `/root/work-from-<agent>` of the shared guest, the shared folder into `/root/share-from-separation`, old
   work that no agent took over into `/root/work-from-unclaimed`; owned by Termux, links stay links, nothing overwritten) and `separation remove [--discard-work]` (deletes
   `/data/local/rootbridge` after taking the immutable flag off; refuses while a session runs, while the folder is not root's or not one
   of the separation, and while work or shared files lie in it unless `--discard-work`). Root work is `rootbridge-separation-end.sh` (only
@@ -210,8 +212,8 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   file `epaper.json` is in the home of Claude, which only its number can enter: `rootbridge theme light|dark` now runs
   `rootbridge-theme-edit.sh` in the guest under that number (as the command itself, handed over as base64, like the protection check;
   root is not involved and touches nothing that an agent controls), and restarts Claude Code as before with `THEME_RESTART=on`. The same
-  script changes the file of the old guest when the agents are not separated. `rootbridge status` names the separation, its agents and the
-  copy, and calls the guest of proot-distro the old guest, the source of `rootbridge update`; the details of the copy are `rootbridge
+  script changes the file of the shared guest when the agents are not separated. `rootbridge status` names the separation, its agents and the
+  copy, and calls the guest of proot-distro the shared guest, the source of `rootbridge update`; the details of the copy are `rootbridge
   protect status` and `protect check`. Tests: `tests/test_agent_run.sh`, `tests/test_theme_follow.sh`.
 
 ### Changed
@@ -257,7 +259,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
-* **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im alten Gast: nichts getan", nothing
+* **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im gemeinsamen Gast: nichts getan", nothing
   was changed. The `readlink -f` of older Android versions opens every folder on the way for reading, which an app may not do in `/data`. Without root Rootbridge uses the programs
   of Termux there now; as root still only Android's own. Tests: `tests/test_separation_apps.sh`, `tests/test_separation_end.sh`.
 * **The installer does not wait for the sound without end.** It stood still at "Sprache (/voice), Vorlesen und Tasten" on an Xperia. `pactl`, the start of PulseAudio and the
@@ -375,7 +377,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   is the receiver's to check. The state of the guest
   scripts (`/var/lib/termux-rootbridge`: locks, the stamps of the updates) is a folder of its own for each agent, as the one
   of the guest is root's. Only `/root/work` is carried over: with another `WORKDIR` (Termux config or config of the guest)
-  neither the move nor a start happens. A copy is only ever activated in the run that made it: the old guest goes on being used
+  neither the move nor a start happens. A copy is only ever activated in the run that made it: the shared guest goes on being used
   until then, so a finished copy that is not active is old and `separation setup` refuses it (nothing is overwritten, nothing is
   lost; to start anew remove the folder as root after saving the work folders), and a copy that this script began and no run
   finished (`.building`) is made again. An app that was installed again with another user number stops the setup before
@@ -387,18 +389,18 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   typed at the terminal.
   Not yet: `/sdcard` is not bound in (the numbers of the apps have no storage
   permission; the work lives in `/root/work`), the package update of the guest does not start (the system is root's),
-  `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the old guest, which
+  `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the shared guest, which
   the agents no longer run in), `install.sh` leaves the guest alone (only `--no-guest` runs: what it would change in the
-  guest does not reach the copy), and `status` still looks at the old guest. To be seen on the device: a new hard link made
+  guest does not reach the copy), and `status` still looks at the shared guest. To be seen on the device: a new hard link made
   by an agent (proot's emulation writes into `/.l2s` of the guest, which an agent cannot write). Test:
   `tests/test_agent_run.sh`.
 * **`rootbridge separation setup` moves the guest to where the agents will run under their own user numbers** (second piece of the
-  user separation; until the next piece the agents still run in the old guest). The command asks, then copies the guest to `/data/local/rootbridge`
+  user separation; until the next piece the agents still run in the shared guest). The command asks, then copies the guest to `/data/local/rootbridge`
   as Android root: root owns everything there, so no agent can change a program, a hook or a setting; the hard links of proot
   become files; `/root/work` moves out into a folder that only root enters until the first start of Claude takes it over; each installed agent app gets a
   home that only its user number enters; proot, its loader and its libraries are copied (the prefix of Termux is closed to
   other user numbers). It refuses while a session runs (a copy of a guest in use is half written) and when less than 3 GB
-  would stay free. The old guest stays as the way back. Run again, it copies nothing a second time and adds the homes of
+  would stay free. The shared guest stays as the way back. Run again, it copies nothing a second time and adds the homes of
   apps installed since. Test: `tests/test_separation.sh`.
 * **`rootbridge agents-install DIR` installs the apps of the agents** (first piece of the user separation; nothing uses them yet).
   On Android a process gets network only if its user number belongs to an installed app with the INTERNET permission, so

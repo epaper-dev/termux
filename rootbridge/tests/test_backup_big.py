@@ -57,7 +57,7 @@ class TestBig(unittest.TestCase):
 
     def run_tool(self, args, root, agents="", stdin="", **extra):
         os.makedirs(root, exist_ok=True)
-        guest = root if not agents else os.path.join(root, "guest")   # the old guest
+        guest = root if not agents else os.path.join(root, "guest")   # the shared guest
         os.makedirs(os.path.join(guest, "root"), exist_ok=True)
         env = dict(os.environ, HOME=self.home, RB_GUEST_ROOT=guest, BKPW="test", RB_SELF=self.stub, STUB_ROOT=root, STUB_PY=sys.executable,
                    STUB_HELPER=HELPER, RB_SEPARATED=agents)

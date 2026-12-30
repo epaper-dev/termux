@@ -58,7 +58,7 @@ printf 'export ANTHROPIC_API_KEY=sk-private' > "$R/.bashrc"; printf 'export TOKE
 mkdir -p "$DEST/guest/usr/bin"; printf 'tool' > "$DEST/guest/usr/bin/tool"; mkdir -p "$DEST/guest/tmp"; ln "$DEST/guest/usr/bin/tool" "$DEST/guest/tmp/hardlink"
 mkdir -p "$DEST/guest/tmp/claude-0"; printf 'conversation' > "$DEST/guest/tmp/claude-0/task.txt"
 printf 'private-of-codex' > "$DEST/guest/tmp/codex-file"
-python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$DEST/guest/tmp/dead.sock"   # a socket of a session that is over   # the /tmp of the old guest, in the copy
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$DEST/guest/tmp/dead.sock"   # a socket of a session that is over   # the /tmp of the shared guest, in the copy
 mkdir -p "$DEST/guest/etc/skel"; printf 'skel-bashrc\n' > "$DEST/guest/etc/skel/.bashrc"; printf 'skel-profile' > "$DEST/guest/etc/skel/.profile"
 mkdir -p "$DEST/guest/etc"; echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
 printf 'history' > "$R/.bash_history"
@@ -726,10 +726,10 @@ printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHO
 run theme purple
 check "Theme: unbekanntes Wort: Fehler" 1 "$RC"
 
-# --- rootbridge status names the separation and the old guest as the source
+# --- rootbridge status names the separation and the shared guest as the source
 run status
 check "Status: nennt die Trennung, ihre Agenten und die Kopie" "1 1" "$(grep -c '^Trennung:     aktiv für claude codex$' "$T/out.txt") $(grep -c "Kopie des Gastes: $DEST" "$T/out.txt")"
-check "Status: der Gast von proot-distro heißt alter Gast (Quelle für update)" 1 "$(grep -c 'Alter Gast (debian), Quelle für rootbridge update\|Alter Gast (debian):    nicht gefunden' "$T/out.txt")"
+check "Status: der Gast von proot-distro heißt gemeinsamer Gast (Quelle für update)" 1 "$(grep -c 'Gemeinsamer Gast (debian), Quelle für rootbridge update\|Gemeinsamer Gast (debian):    nicht gefunden' "$T/out.txt")"
 
 # --- rootbridge protect check: the check script is the command itself (no file in the exchange folder that the agent could replace)
 # and the list of the protected files comes on its standard input

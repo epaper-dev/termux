@@ -51,7 +51,7 @@ ones, build them under another name, `PACKAGE=dev.epaper.rootbridge.agenttest LA
 
 ## The separation without root
 
-`install.sh --separation` offers it. `rootbridge separation setup` pairs the apps and copies the old guest into each (`../termux/lib/rootbridge-apps.sh`): the system for all, the home as with
+`install.sh --separation` offers it. `rootbridge separation setup` pairs the apps and copies the shared guest into each (`../termux/lib/rootbridge-apps.sh`): the system for all, the home as with
 root (`rootbridge-agent-home.sh`), the work folder for Claude. From then on the sessions run in the apps. `separation off` brings the homes and the work of
 Claude back, `work` copies the work folders, `on` goes into the apps again, `remove` deletes the guests in them.
 What comes back lies in Termux for a moment, so `off` and `work` ask the apps for the sizes first and stop when there is no room. `rootbridge backup` and
@@ -61,9 +61,9 @@ The hooks, the settings and the programs of Rootbridge lie in the APK, in a fold
 `../guest/install-guest.sh` installs). At each start the app puts them over their places in the guest, and closes `/etc/claude-code`, `/etc/codex` and
 `/usr/local/lib/termux-rootbridge`: nothing can be put beside them (but into the empty folders above the skill `/speak`, for one session: a skill there can do no
 more than one in the home). Termux names the settings that fit the switches and sends
-`/etc/termux-rootbridge.conf` of the old guest along. So a new version of the hooks is a new version of the app here.
+`/etc/termux-rootbridge.conf` of the shared guest along. So a new version of the hooks is a new version of the app here.
 Managed settings of your own (a rule in `managed-settings.json`, lines in `requirements.toml`, other files in those two folders) would not count there.
-So nothing is dropped silently: with any of them in the old guest, the setup and each start stop and name them (`../termux/lib/rootbridge-own-policy.py`).
+So nothing is dropped silently: with any of them in the shared guest, the setup and each start stop and name them (`../termux/lib/rootbridge-own-policy.py`).
 This is weaker than with root. The agent cannot change these files, but the rest of the guest is its own: it can replace the Python that runs the hooks, move the
 folders around them, and change the configuration until the next start. And it has the user number of the app: it can
 read the secret of the pairing and start proot by itself, with other files in their places. Android does not tell a service who sent a request, so the app cannot

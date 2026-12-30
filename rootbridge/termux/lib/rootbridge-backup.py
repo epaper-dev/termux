@@ -37,7 +37,7 @@ names never goes into the settings, also when a settings line names a folder aro
 With separated agents (RB_SEPARATED names them, RB_SELF is the rootbridge command) the backup is the same, only the way to the
 files of the guest's home differs: each agent hands its own ones over, and gets them back, through rootbridge-agent-files.py under its
 own user number (agent_of says whose a path is). So a backup of either variant can be restored on the other. The rest of the guest
-(/etc/termux-rootbridge.conf) is the one of the old guest, from where rootbridge update brings it to the agents.
+(/etc/termux-rootbridge.conf) is the one of the shared guest, from where rootbridge update brings it to the agents.
 
 Environment: ROOTBRIDGE_CONFIG (the config; the private files next to it), RB_GUEST_ROOT (the root of the guest; else
 found under $PREFIX/var/lib/proot-distro like the installer), RB_SEPARATED and RB_SELF
@@ -151,12 +151,12 @@ AGENT_PATHS = {agent: paths + tuple(OWN_NAMES[agent].values()) for agent, paths 
 # Claude follow too (as rootbridge-agent-home.sh fills it)
 SHARED_PATHS = (".git-credentials", ".config/git/credentials", ".config/gh/hosts.yml")
 REVIEW_PATHS = (".codex/AGENTS.md",)
-# what else a home of an agent has (as rootbridge-agent-home.sh fills it). The rest of /root stays in the old guest when the agents are
+# what else a home of an agent has (as rootbridge-agent-home.sh fills it). The rest of /root stays in the shared guest when the agents are
 # separated: keys that only your own list names, the ones of adb
 HOME_PATHS = (".claude", ".claude.json", ".local/share/claude", ".local/state/claude", ".local/bin/claude", ".config/gh", ".local/share/rootbridge",
               ".profile", ".bash_logout", "work", "share") + OWN_PATHS + SHARED_PATHS + tuple(OWN_NAMES["claude"].values())
-OLD_GUEST = None   # with separated agents: the files (relative to /root) that this backup took from the old guest
-# your voice for Articulino: the agents hear the one of the guest (root hands each a copy at the start), which comes from the old guest;
+OLD_GUEST = None   # with separated agents: the files (relative to /root) that this backup took from the shared guest
+# your voice for Articulino: the agents hear the one of the guest (root hands each a copy at the start), which comes from the shared guest;
 # one that was recorded in a session of Claude counts only while the guest has none
 VOICE_FILE = "root/.local/share/rootbridge/voice.wav"
 
@@ -184,7 +184,7 @@ def in_a_home(rel):
 
 
 def goes_to_old_guest(rel, from_old):
-    """True when a restore for separated agents puts rel (relative to /) into the old guest (from_old: old_guest_of)."""
+    """True when a restore for separated agents puts rel (relative to /) into the shared guest (from_old: old_guest_of)."""
     home, _, name = rel.partition("/")
     return home != "root" or not in_a_home(name) and (from_old is None or name in from_old)
 
@@ -285,7 +285,7 @@ def file_behind(root, rel):
 
 
 def collect_old_guest(old, wanted, entries, stage):
-    """The files that no home of an agent is meant to have, and none has, from the old guest into stage; OLD_GUEST names them."""
+    """The files that no home of an agent is meant to have, and none has, from the shared guest into stage; OLD_GUEST names them."""
     global OLD_GUEST
     OLD_GUEST = []
     if not old:
@@ -315,7 +315,7 @@ def collect_old_guest(old, wanted, entries, stage):
                 unreadable(e)
             OLD_GUEST.append(rel[len("root/"):])
     if OLD_GUEST:
-        say("  aus dem alten Gast, weil sie in keinem Home der Agenten liegen: %d Dateien" % len(OLD_GUEST))
+        say("  aus dem gemeinsamen Gast, weil sie in keinem Home der Agenten liegen: %d Dateien" % len(OLD_GUEST))
 
 
 def give_agents(home, no_user):
@@ -616,7 +616,7 @@ OLD_GUEST_ARC = "t/.rootbridge-old-guest"   # OLD_GUEST as JSON, in k.enc (null:
 
 
 def old_guest_of(secrets):
-    """The files that a backup of separated agents took from the old guest; None for one without separation. An earlier backup does not say
+    """The files that a backup of separated agents took from the shared guest; None for one without separation. An earlier backup does not say
     it: one with separated agents took none, and it never has a .bashrc under that name."""
     with tarfile.open(fileobj=io.BytesIO(secrets), mode="r:gz") as tar:
         names = tar.getnames()
@@ -1013,7 +1013,7 @@ def backup(folder):
     if AGENTS:
         with tempfile.TemporaryDirectory(dir=stage_dir(), prefix=".stage-") as stage:
             collect_agents(entries, stage)
-            # what comes from the old guest goes into k.enc, also when a settings line names it: keys may be among it
+            # what comes from the shared guest goes into k.enc, also when a settings line names it: keys may be among it
             old_guest = [("secret", "guest", "root/" + glob.escape(rel)) for rel in OLD_GUEST]
             settings, secrets = pack_both(entries + old_guest, stage)
     else:
@@ -1473,7 +1473,7 @@ def copy_ops(trees, roots, distro, keep_keys):
 
 
 def restore_separated(trees, roots, distro, keep, stage, no_user, from_old):
-    """copy_all with separated agents: the guest part goes into a staged guest first, from there to the agents and the old guest
+    """copy_all with separated agents: the guest part goes into a staged guest first, from there to the agents and the shared guest
     (from_old: old_guest_of)."""
     old = roots["guest"]
     for agent in AGENTS:   # before anything is written
@@ -1498,7 +1498,7 @@ def restore_separated(trees, roots, distro, keep, stage, no_user, from_old):
             if not goes_to_old_guest("root/" + rel, from_old):
                 continue
             if not old:
-                say("  kein alter Gast, bleibt in der Sicherung: root/%s" % rel)
+                say("  kein gemeinsamer Gast, bleibt in der Sicherung: root/%s" % rel)
             os.makedirs(os.path.dirname(os.path.join(guest, "root", rel)), exist_ok=True)
             os.rename(os.path.join(home, rel), os.path.join(guest, "root", rel))
             replaced = file_behind(old, "root/" + rel) if old else None
@@ -1506,12 +1506,12 @@ def restore_separated(trees, roots, distro, keep, stage, no_user, from_old):
                 os.makedirs(os.path.dirname(os.path.join(guest, kept, "root", rel)), exist_ok=True)
                 shutil.copy2(replaced, os.path.join(guest, kept, "root", rel), follow_symlinks=False)
         if os.path.isdir(os.path.join(guest, kept)):
-            say("  im alten Gast ersetzt; was dort vorher war, liegt in %s" % os.path.join(old, kept))
+            say("  im gemeinsamen Gast ersetzt; was dort vorher war, liegt in %s" % os.path.join(old, kept))
         voice = os.path.join(homes, VOICE_FILE)
-        if os.path.isfile(voice):   # also into the old guest: rootbridge update guest brings it from there to all agents
+        if os.path.isfile(voice):   # also into the shared guest: rootbridge update guest brings it from there to all agents
             os.makedirs(os.path.dirname(os.path.join(guest, VOICE_FILE)), exist_ok=True)
             shutil.copy2(voice, os.path.join(guest, VOICE_FILE))
-        # Termux, the old guest and the agents: all of it or nothing
+        # Termux, the shared guest and the agents: all of it or nothing
         apply_ops(live + (plan_copy(guest, old) if old else []), lambda: give_agents(home, no_user))
     say("Für die Agenten übernehmen, was in den Gast zurückkam (Konfiguration, deine Stimme):  rootbridge update guest")
     say("Der Codex, der Claudes Commits prüft, hat eine eigene Anmeldung und braucht sie neu, wenn sie fehlt:  rootbridge codex-login")

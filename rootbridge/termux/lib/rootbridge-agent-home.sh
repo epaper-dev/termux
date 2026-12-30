@@ -1,7 +1,7 @@
 # shellcheck shell=sh disable=SC2154  # name, guest, tpl and new: set by the caller
 # rootbridge-agent-home.sh - what the home of an agent gets from /root of the guest at its first start: the one list for both variants.
 # Only functions, no program: with root its text is put before rootbridge-agent-start.sh, without root before what rootbridge separation
-# setup runs in the old guest. The caller defines die and sets
+# setup runs in the shared guest. The caller defines die and sets
 #   name   the agent (claude, codex, opencode)
 #   guest  the folder of the guest, tpl its /root (the template), new the folder to fill, which has to be there and empty
 # Not all of /root, only the paths of these lists: the GitHub login and the shell settings are
