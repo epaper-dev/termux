@@ -302,8 +302,20 @@ n="$(su_runs)"
 run_client 'eval true'
 contains "Unklarer Befehl: Warnung im Dialog" "hint=WARNING, cannot see what changes: no backup.||eval true" "$(cat "$T/ask.extras")"
 check "Unklar ohne Dateien: nur der Befehl läuft" "0 $(( n + 1 ))" "$CODE $(su_runs)"
-run_client "ln -sfn $T/noch-nicht $T/link && echo x > $T/link"
-contains "Link anlegen und durch ihn schreiben: Warnung im Dialog" "hint=WARNING, not every change can be seen. Backup only of: $T/link||ln -sfn" "$(cat "$T/ask.extras")"
+echo ziel > "$T/ziel"; echo ablage > "$T/ablage"; ln -s "$T/ablage" "$T/link"
+run_client "ln -sfn $T/ziel $T/link && echo weg > $T/link"
+b2="$(ls -td "$T/backups"/[0-9]* | head -n 1)"
+check "Link umsetzen und durch ihn schreiben: gesichert ist die Datei hinter dem neuen Link" "0 weg ziel" \
+    "$CODE $(cat "$T/ziel") $(tar -xOf "$b2/files.tar" "${T#/}/ziel")"
+contains "Link umsetzen und durch ihn schreiben: der Dialog nennt sie" "hint=Backup first: $T/link, $T/ziel (files behind a new link only up to 50 MB)||ln -sfn" "$(cat "$T/ask.extras")"
+printf 'j\n' | bash "$ROOT/termux/bin/rootbridge" root-restore "${b2##*/}" > "$T/out" 2>&1
+check "Zurückholen: der Link und die Datei sind wie vorher" "$T/ablage ziel" "$(readlink "$T/link") $(cat "$T/ziel")"
+truncate -s 60M "$T/gross"
+run_client "ln -sfn $T/gross $T/link && echo klein > $T/link && echo fertig"
+check "Zu große Datei hinter dem neuen Link: der Befehl läuft" "0 klein" "$CODE $(cat "$T/gross")"
+contains "... und die Antwort nennt sie" "fertig
+Rootbridge: nicht gesichert, weil mehr als 50 MB zu sichern wären: $T/gross" "$OUT"
+contains "... das Protokoll auch" "(nicht gesichert: $T/gross)" "$(cat "$BRIDGE_DIR/audit.log")"
 echo x > "$T/backups/x"
 run_client "echo y > $T/backups/x"
 check "Sicherung gescheitert: 99, Befehl nicht ausgeführt" "99 x" "$CODE $(cat "$T/backups/x")"

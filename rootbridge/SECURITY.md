@@ -17,7 +17,8 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
   Yes or No answers it.
 * **What a root command changes is saved first.** The daemon reads from the command which files change; the dialog names
   them, or warns that it cannot tell. After your Yes they are saved, then the command runs; a backup that fails (more than
-  50 MB, an error, no confirmation from the backup script) means the command does not run. The backups lie in
+  50 MB, an error, no confirmation from the backup script) means the command does not run. Only a file behind a link that the command makes
+  itself does not stop it when it is too large: the dialog says so in general, the answer and the log name it. The backups lie in
   `/data/adb/rootbridge/backups`, which only Android root reads and writes, for 30 days; `rootbridge root-restore` brings
   them back, and refuses when a folder has become a link since. The root part runs with Android's own tools only, never with
   programs of Termux.

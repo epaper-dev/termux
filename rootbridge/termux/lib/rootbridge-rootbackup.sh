@@ -6,7 +6,8 @@
 # stdin: the mode, the folder of the backups, then
 #   save       the lines of rootbridge-rootbackup.py ("<kind> <path pattern>"), an empty line, the command
 #              -> a line "rootbackup <id>", "rootbackup -" when none of the files is there (yet): the daemon runs the
-#                 command only with this line
+#                 command only with this line. Before it "notsaved <path>" for each line with "?" whose files were too large:
+#                 the path as the command names it, a link on the phone or a pattern may lead to others
 #   list       -> one line per backup: id and the first line of the command
 #   show       <id> -> the command and the saved files
 #   restore    <id>: what is there now is saved first, then files, owners, modes and SELinux labels come back
@@ -44,12 +45,42 @@ add_content() {
     case $path in *"$newline"*) fail "$odd_name: $path" ;; esac
     case "$base/" in "${path%/}"/*) fail "Die Sicherung würde sich selbst einschließen: $path" ;; esac
     case "$path/" in "$base"/*) fail "Der Befehl ändert die Sicherungen selbst: $path" ;; esac
-    kb=$(du -sk "$path" 2>/dev/null)
-    kb=${kb%%[!0-9]*}
-    total=$((total + ${kb:-0}))
-    [ "$total" -le "$limit_kb" ] || fail "Mehr als $((limit_kb / 1024)) MB zu sichern (bei $path)"
-    printf '%s\n' "${path#/}" >> "$dir/files" || fail "$unwritten"
+    case $names in
+        *"$newline$path$newline"*) ;;     # it is in there already: a file that two lines name counts once
+        *)  names=$names$path$newline
+            if [ -n "$extra" ]; then
+                extra_fits || return 0
+            else
+                kb=$(du -sk "$path" 2>/dev/null)
+                kb=${kb%%[!0-9]*}
+                total=$((total + ${kb:-0}))
+            fi
+            found=1
+            [ "$total" -le "$limit_kb" ] || fail "Mehr als $((limit_kb / 1024)) MB zu sichern (bei $path)"
+            printf '%s\n' "${path#/}" >> "$dir/files" || fail "$unwritten" ;;
+    esac
     if [ -n "$through" ] && [ -L "$path" ] && [ -f "$path" ]; then add_content "$(readlink -f "$path")"; fi
+}
+
+# archive_size: the bytes of an archive of the names on stdin, cut off behind the limit
+archive_size() {
+    cat > "$dir/sizing" || fail "$unwritten"
+    tar -cf - -C / -T "$dir/sizing" 2>/dev/null | head -c $((limit_kb * 1024 + 1)) | wc -c
+    rm "$dir/sizing"
+}
+
+# extra_fits: 1 when $path has no room in the archive any more; then $said counts as not saved
+extra_fits() {
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+        size=$(printf '%s\n' "${path#/}" | archive_size) || fail "$unwritten"
+    else
+        size=$(stat -c %s "$path") || fail "Nicht lesbar: $path"
+        [ ${#size} -le 9 ] || size=999999999            # the shell of Android counts with 32 bits
+        size=$((size + 2048 + 4 * ${#path}))            # with its header, a long name and the rest of the last block
+    fi
+    if [ $((used + size)) -le $((limit_kb * 1024)) ]; then used=$((used + size)); return 0; fi
+    case $newline$skipped in *"$newline$said$newline"*) ;; *) skipped=$skipped$said$newline ;; esac
+    return 1
 }
 
 # add_meta <path> [-prune]: mode, owner, group and SELinux label of the path and (without -prune) of all below it, and its kind
@@ -62,9 +93,17 @@ add_meta() {
 
 # add_owners <m|r> <path> [-prune]: add_meta for a line that a restore needs again
 add_owners() {
+    found=1
     printf '%s %s\n' "$1" "$2" >> "$dir/owners" || fail "$unwritten"
     shift
     add_meta "$@"
+}
+
+# device <path>: its filesystem; of what the command only makes, the one of the nearest folder above it that is there
+device() {
+    near=$1
+    while [ -n "$near" ] && [ ! -e "$near" ]; do near=${near%/*}; done
+    stat -c %d "${near:-/}"
 }
 
 # save_file <kind> <file>: one file of a line (the kinds: rootbridge-rootbackup.py)
@@ -72,9 +111,7 @@ save_file() {
     f=$2
     if [ "$1" = v ]; then   # mv of $from to $f; to another filesystem it copies, and toybox then writes through a link
         [ ! -d "$f" ] || f=$f/${from##*/}
-        [ -L "$f" ] && [ -f "$f" ] && [ -e "$from" ] && [ "$(stat -c %d "$from")" != "$(stat -c %d "${f%/*}/")" ] \
-            || return 0
-        found=1
+        [ -L "$f" ] && [ -f "$f" ] && [ "$(device "$from")" != "$(device "${f%/*}/")" ] || return 0
         add_content "$(readlink -f "$f")"
         return 0
     fi
@@ -87,7 +124,6 @@ save_file() {
         l) [ -L "$f" ] || return 0 ;;                         # ln -n: only a link there is replaced itself
     esac
     case $1 in [FNC]) through=1 ;; *) through="" ;; esac      # a capital: the command writes through a link
-    found=1
     case $1 in
         m) add_owners m "$(readlink -f "$f")" -prune ;;
         r) add_owners r "$(readlink -f "$f")" ;;
@@ -112,6 +148,18 @@ copy_tree() {
         fi
     done
     unset IFS
+}
+
+# holds <condition> <path>: +d a folder is there, -d none is; +D and -D: a link to a folder is none; +e something is there,
+# -e nothing is
+holds() {
+    there=-
+    case $1 in
+        ?e) if [ -e "$2" ] || [ -L "$2" ]; then there=+; fi ;;
+        ?d) if [ -d "$2" ]; then there=+; fi ;;
+        ?D) if [ -d "$2" ] && [ ! -L "$2" ]; then there=+; fi ;;
+    esac
+    [ "$1" = "$there${1#?}" ]
 }
 
 # save_matches <kind> <pattern>: save_file for each file that the pattern matches, else for the pattern itself
@@ -141,38 +189,23 @@ save() {
     while IFS= read -r line && [ -n "$line" ]; do printf '%s\n' "$line" >> "$dir/plan" || fail "$unwritten"; done
     cat > "$dir/command" || fail "$unwritten"
     total=0
-    found=""            # something is there to save
-    while IFS= read -r line; do
-        kind=${line%% *}
-        pattern=${line#* }
-        case $kind in
-            [cCv]) into=${pattern%%"$tab"*}             # "<destination> TAB <source>"
-                   set +f; IFS=
-                   set -- ${pattern#*"$tab"}            # the sources that match, else the pattern itself
-                   set -f; unset IFS
-                   for from in "$@"; do
-                       name=${from##*/}
-                       case $name in                            # the name of a file that is there is no pattern
-                           *[[*?]*) if [ -e "$from" ]; then
-                                        name=$(printf '%s\n' "$name" | sed 's/[[*?]/[&]/g')
-                                    elif [ ! -L "$from" ] && [ -d "${from%/*}" ]; then
-                                        continue        # a pattern that matches nothing in a folder that is there: cp copies nothing
-                                    fi ;;
-                       esac
-                       case $kind in
-                           v) save_matches v "$into" ;;
-                           *) case $name in .|..) continue ;; esac      # .* matches these too
-                              tree_kind=$kind                           # T: cp of a folder, file by file
-                              if [ "$kind" = C ] && [ -d "$from" ]; then tree_kind=T; fi
-                              save_matches "$tree_kind" "$into/$name" ;;    # what has its name in the destination
-                       esac
-                   done ;;
-            *) save_matches "$kind" "$pattern" ;;
-        esac
-    done < "$dir/plan"
+    names=$newline      # the paths in "files"
+    found=""            # something is saved
+    skipped=""          # what was too large of the lines with "?"
+    save_lines
     while IFS= read -r name; do add_meta "/$name"; done < "$dir/files"
     kb=$(du -sk "$dir/meta")
     [ $((total + ${kb%%[!0-9]*})) -le "$limit_kb" ] || fail "Mehr als $((limit_kb / 1024)) MB zu sichern"
+    if grep -q "^?$tab" "$dir/plan"; then    # they get the room that is left
+        cp "$dir/files" "$dir/before" || fail "$unwritten"
+        used=10240                              # the end of an archive
+        [ ! -s "$dir/files" ] || used=$(archive_size < "$dir/files") || fail "$unwritten"
+        save_lines extra
+        tail -n +$(($(wc -l < "$dir/before") + 1)) "$dir/files" > "$dir/added" || fail "$unwritten"
+        while IFS= read -r name; do add_meta "/$name"; done < "$dir/added"
+        rm "$dir/before" "$dir/added"
+        [ -z "$skipped" ] || printf '%s' "$skipped" | sed 's/^/notsaved /; s/\[\([[*?]\)\]/\1/g'
+    fi
     if [ -z "$found" ]; then
         rm -rf "$dir"
         echo "rootbackup -"
@@ -190,6 +223,59 @@ save() {
     fi
     mv "$dir" "$base/$stamp" || fail "$unwritten"
     echo "rootbackup $stamp"
+}
+
+# save_lines [extra]: the files of the lines without "?" (extra: of those with it)
+save_lines() {
+    extra=${1:-}
+    while IFS= read -r line; do
+        case $line in
+            "?$tab"*) [ -n "$extra" ] || continue; line=${line#*"$tab"} ;;
+            *) [ -z "$extra" ] || continue ;;
+        esac
+        while :; do     # the conditions in front of a line
+            case $line in [-+][dDe]" "*) ;; *) break ;; esac
+            pattern=${line%%"$tab"*}
+            holds "${pattern%% *}" "${pattern#* }" || continue 2
+            line=${line#*"$tab"}
+        done
+        kind=${line%% *}
+        pattern=${line#* }
+        said=${pattern%%"$tab"*}
+        case $kind in
+            [cCvVwW]) into=${pattern%%"$tab"*}            # "<destination> TAB <source>"
+                   if [ "$kind" = V ] || [ "$kind" = W ]; then
+                       pattern=${pattern#*"$tab"}
+                       link_folder=${pattern%%"$tab"*}
+                   fi
+                   set +f; IFS=
+                   set -- ${pattern#*"$tab"}            # the sources that match, else the pattern itself
+                   set -f; unset IFS
+                   for from in "$@"; do
+                       name=${from##*/}
+                       case $name in                            # the name of a file that is there is no pattern
+                           *[[*?]*) if [ -e "$from" ]; then
+                                        name=$(printf '%s\n' "$name" | sed 's/[[*?]/[&]/g')
+                                    elif [ ! -L "$from" ] && [ -d "${from%/*}" ]; then
+                                        continue        # a pattern that matches nothing in a folder that is there: cp copies nothing
+                                    fi ;;
+                       esac
+                       case $kind in [vV]) [ -e "$from" ] || continue ;; esac    # mv has nothing to move
+                       case $kind in
+                           [vw]) save_matches v "$into" ;;
+                           [VW]) [ "$(device "$from")" = "$(device "$link_folder/")" ] || case $into in
+                                  */) save_matches N "$into$name" ;;
+                                  *) save_matches N "$into" ;;
+                              esac ;;
+                           *) case $name in .|..) continue ;; esac      # .* matches these too
+                              tree_kind=$kind                           # T: cp of a folder, file by file
+                              if [ "$kind" = C ] && [ -d "$from" ]; then tree_kind=T; fi
+                              save_matches "$tree_kind" "$into/$name" ;;    # what has its name in the destination
+                       esac
+                   done ;;
+            *) save_matches "$kind" "$pattern" ;;
+        esac
+    done < "$dir/plan"
 }
 
 # load: reads the id and sets old to that backup
