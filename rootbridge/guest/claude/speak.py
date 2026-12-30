@@ -56,7 +56,8 @@ also says when Piper or the voice is missing.
 
 Environment (tests, other voices): PIPER_VOICE (.onnx file), RB_SPEAK_PIPER_PYTHON (the Python of the venv of Piper), RB_SPEAK_PLAY (play of sox),
 RB_SPEAK_DIR (bridge directory), RB_SPEAK_LOG (log file), RB_SPEAK_ENGLISH (the list of English words),
-RB_SPEAK_ARTICULINO (its venv, the model in model/), RB_SPEAK_VOICE_SAMPLE (your voice), RB_SPEAK_SERVER (speak-server.py),
+RB_SPEAK_ARTICULINO (its venv, the model in model/), RB_SPEAK_VOICE_SAMPLE (your voice), RB_SPEAK_OWN_VOICE (where
+a new recording goes when that one cannot be written; both programs), RB_SPEAK_SERVER (speak-server.py),
 RB_SPEAK_SOCKET (its socket), RB_SPEAK_SERVER_START (how long to wait for it), RB_SPEAK_REC (rec of sox),
 RB_SPEAK_OFFER_SECONDS (how long --offer-record waits for an answer).
 Python >= 3.8, standard library only.
@@ -204,7 +205,11 @@ PROC = os.environ.get("RB_SPEAK_PROC", "/proc")
 ENGLISH = os.environ.get("RB_SPEAK_ENGLISH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "speak-english.txt"))
 ARTICULINO = os.environ.get("RB_SPEAK_ARTICULINO", "/opt/articulino")   # venv of setup-guest.sh, the model in model/
 VOICE_SAMPLE = os.environ.get("RB_SPEAK_VOICE_SAMPLE", os.path.expanduser("~/.local/share/rootbridge/voice.wav"))
-NEVER_RECORD = os.path.join(os.path.dirname(VOICE_SAMPLE), "voice-never")   # "nie" to --offer-record
+# a separated agent (with root) gets a voice that only root can write: its own recording goes here, and once there it is used instead
+OWN_VOICE = os.environ.get("RB_SPEAK_OWN_VOICE", VOICE_SAMPLE)
+if os.path.exists(OWN_VOICE):
+    VOICE_SAMPLE = OWN_VOICE
+NEVER_RECORD = os.path.join(os.path.dirname(OWN_VOICE), "voice-never")   # "nie" to --offer-record
 OFFER_SECONDS = float(os.environ.get("RB_SPEAK_OFFER_SECONDS", 60))   # --offer-record: no answer, Claude Code starts
 SERVER = os.environ.get("RB_SPEAK_SERVER", os.path.join(os.path.dirname(os.path.abspath(__file__)), "speak-server.py"))
 # -2: the protocol with the language first (\x01<language>\n); a server of before still running (it ends after half an hour
@@ -1000,8 +1005,8 @@ def record():
         return 1
     mark_stopped()   # the waiting texts too: none may play into the microphone
     stop()
-    os.makedirs(os.path.dirname(VOICE_SAMPLE), exist_ok=True)
-    tmp = VOICE_SAMPLE + ".new.wav"
+    os.makedirs(os.path.dirname(OWN_VOICE), exist_ok=True)
+    tmp = OWN_VOICE + ".new.wav"
     print("Aufnahme läuft %d Sekunden: sprich jetzt ruhig ein paar Sätze." % RECORD_SECONDS, flush=True)
     rc = subprocess.call([REC, "-q", "-t", "pulseaudio", "default", "-r", str(SERVER_RATE), "-c", "1", "-b", "16", tmp,
                           "trim", "0", str(RECORD_SECONDS), "silence", "1", "0.1", "1%", "reverse",
@@ -1019,12 +1024,12 @@ def record():
         print("Zu wenig Sprache aufgenommen (%.1f s, rec Exit %d); die alte Aufnahme bleibt." % (seconds, rc),
               file=sys.stderr)
         return 1
-    os.replace(tmp, VOICE_SAMPLE)
+    os.replace(tmp, OWN_VOICE)
     try:   # an earlier "nie" no longer holds (setup-guest.sh keeps Piper for it)
         os.remove(NEVER_RECORD)
     except OSError:
         pass
-    print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (VOICE_SAMPLE, seconds))
+    print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (OWN_VOICE, seconds))
     return 0
 
 

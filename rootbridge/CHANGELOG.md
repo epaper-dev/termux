@@ -266,6 +266,9 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **Recording your voice anew works in a separated session with root** (`rootbridge-speak --record`): the voice that root hands to the agents lies in a folder
+  of root, so nothing could be saved there. The new one now goes into the home of Claude and is used from the next text on; Codex keeps the one it was given.
+  Without root it always went into the home. With root: `rootbridge update`. Tests: `tests/test_speak.py`, `tests/test_agent_run.sh`.
 * **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im gemeinsamen Gast: nichts getan", nothing
   was changed. The `readlink -f` of older Android versions opens every folder on the way for reading, which an app may not do in `/data`. Without root Rootbridge uses the programs
   of Termux there now; as root still only Android's own. Tests: `tests/test_separation_apps.sh`, `tests/test_separation_end.sh`.

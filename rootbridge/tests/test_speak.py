@@ -219,13 +219,14 @@ class TestServer(unittest.TestCase):
             fh.write("A")
         self.sock = os.path.join(d, "s.sock")
         self.lock = self.sock + ".lock"
+        self.own = os.path.join(d, "own.wav")
         server = os.path.join(HERE, "..", "guest", "claude", "speak-server.py")
         with open(self.lock, "a") as lock:   # as speak.py starts it: with its start lock, which the server then holds
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.proc = subprocess.Popen([sys.executable, "-I", "-c", "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                                           "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')",
                                           os.path.join(d, "lib"), server, self.sock, d, self.voice, str(lock.fileno())],
-                                         env=dict(os.environ, RB_SPEAK_SERVER_IDLE="2"), stderr=subprocess.PIPE,
+                                         env=dict(os.environ, RB_SPEAK_SERVER_IDLE="2", RB_SPEAK_OWN_VOICE=self.own), stderr=subprocess.PIPE,
                                          pass_fds=(lock.fileno(),))
         end = time.time() + 10
         while not os.path.exists(self.sock) and time.time() < end and self.proc.poll() is None:
@@ -270,6 +271,12 @@ class TestServer(unittest.TestCase):
         with open(self.voice, "w") as fh:
             fh.write("B")
         os.utime(self.voice, (time.time() + 5, time.time() + 5))   # a new mtime also on a coarse clock
+        self.assertEqual(self.say("Zwei"), "B:Zwei|")
+
+    def test_the_first_own_recording_of_a_separated_agent_too(self):
+        self.assertEqual(self.say("Eins"), "A:Eins|")
+        with open(self.own, "w") as fh:
+            fh.write("B")
         self.assertEqual(self.say("Zwei"), "B:Zwei|")
 
     def test_computes_at_a_lower_priority(self):
@@ -740,6 +747,23 @@ class TestPlayer(unittest.TestCase):
         r = self.run_speak(["--record"], RB_SPEAK_REC=rec, STUB_SECONDS="6", **env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.getsize(env["RB_SPEAK_VOICE_SAMPLE"]) > 24000 * 2 * 5)
+
+    def test_a_separated_agent_records_into_its_home(self):
+        env = self.articulino()
+        handed, own = env["RB_SPEAK_VOICE_SAMPLE"], os.path.join(self.tmp.name, "home", "share", "voice.wav")
+        env["RB_SPEAK_OWN_VOICE"] = own
+        self.run_speak(["Hallo."], **env)
+        self.assertTrue(self.wait_for(lambda: self.out_file("server.starts")))
+        self.assertIn(" %s " % handed, self.out_file("server.starts"))
+        rec = self.stub("rec", STUB_REC.split("\n", 1)[1])
+        r = self.run_speak(["--record"], RB_SPEAK_REC=rec, STUB_SECONDS="6", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(own, r.stdout.decode())
+        self.assertTrue(os.path.getsize(own) > 24000 * 2 * 5)
+        self.assertEqual(os.path.getsize(handed), 0, "the voice of root stays as it is")
+        self.assertTrue(self.wait_for(lambda: not os.path.exists(env["RB_SPEAK_SOCKET"])), "the server still runs")
+        self.run_speak(["Hallo."], **env)
+        self.assertTrue(self.wait_for(lambda: " %s " % own in self.out_file("server.starts")))
 
     def test_a_recording_ends_an_earlier_nie(self):
         env = self.articulino(voice=False)
