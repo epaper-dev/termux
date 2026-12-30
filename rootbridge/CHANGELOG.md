@@ -94,6 +94,8 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 * More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
+* "Schalte das Vorlesen ab" and "Schalte die Sprachausgabe ab" switch the reading off, like the sentences with "aus" (the first one reached Claude). Without root
+  and with separated agents this comes with the next version of the apps. Tests: `tests/test_speak.py`, `tests/test_voice.sh`.
 * **A phone without root is a variant of its own.** Termux always brings a `su`, a script that only looks for the real one, so every phone
   counted as rooted: the installer asked for keys and the separation, and commands failed late. Now the real `su` is looked for (never
   started), `--root` / `--no-root` (`PHONE_ROOT=auto|on|off`) decide it by hand, and without root the installer leaves out what cannot work,
