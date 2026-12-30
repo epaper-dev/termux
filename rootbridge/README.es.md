@@ -60,7 +60,7 @@ La Termux:API de este repositorio, `api/`, los muestra en el idioma del teléfon
   para Codex) la entrega como contexto: rechazaste, sin rodeos (`su`, `adb`, archivos del puente).
 * **Lo que cambia un comando root se guarda antes.** Antes de preguntar, el daemon lee en el comando qué archivos cambian
   (redirecciones, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) y lo dice en el diálogo, o avisa de que no puede saberlo (un
-  script, `settings put`, `find -delete`, …). Tras tu Sí los guarda y solo entonces ejecuta el comando; si la copia falla
+  script, `settings put`, `find -delete`, una escritura a través de un enlace que crea el propio comando, …). Tras tu Sí los guarda y solo entonces ejecuta el comando; si la copia falla
   (más de 50 MB, un error), no se ejecuta. Las copias quedan 30 días en `/data/adb/rootbridge/backups`, que solo el root de
   Android lee y escribe; `rootbridge root-restore` las muestra y recupera una. Cubren lo que el comando nombra, no lo que
   hace un script por dentro ni lo que Android guarda en otro sitio.

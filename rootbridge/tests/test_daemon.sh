@@ -302,6 +302,8 @@ n="$(su_runs)"
 run_client 'eval true'
 contains "Unklarer Befehl: Warnung im Dialog" "hint=WARNING, cannot see what changes: no backup.||eval true" "$(cat "$T/ask.extras")"
 check "Unklar ohne Dateien: nur der Befehl läuft" "0 $(( n + 1 ))" "$CODE $(su_runs)"
+run_client "ln -sfn $T/noch-nicht $T/link && echo x > $T/link"
+contains "Link anlegen und durch ihn schreiben: Warnung im Dialog" "hint=WARNING, not every change can be seen. Backup only of: $T/link||ln -sfn" "$(cat "$T/ask.extras")"
 echo x > "$T/backups/x"
 run_client "echo y > $T/backups/x"
 check "Sicherung gescheitert: 99, Befehl nicht ausgeführt" "99 x" "$CODE $(cat "$T/backups/x")"

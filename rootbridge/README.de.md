@@ -58,7 +58,7 @@ Die Termux:API dieses Repositorys, `api/`, zeigt sie in der Sprache des Telefons
   `/etc/codex/requirements.toml` für Codex) gibt sie als Kontext weiter: Du hast abgelehnt, keine Umgehung (`su`, `adb`, Bridge-Dateien).
 * **Was ein Root-Befehl ändert, wird vorher gesichert.** Vor der Rückfrage liest der Daemon aus dem Befehl, welche Dateien
   sich ändern (Umleitungen, `sed -i`, `cp`, `mv`, `rm`, `chmod` …), und nennt sie im Dialog, oder warnt, dass er es nicht
-  erkennen kann (ein Skript, `settings put`, `find -delete` …). Nach deinem Ja sichert er sie und führt erst dann den Befehl
+  erkennen kann (ein Skript, `settings put`, `find -delete`, ein Schreiben durch einen Link, den der Befehl selbst anlegt …). Nach deinem Ja sichert er sie und führt erst dann den Befehl
   aus; scheitert die Sicherung (mehr als 50 MB, ein Fehler), läuft er nicht. Die Sicherungen liegen 30 Tage in
   `/data/adb/rootbridge/backups`, das nur Android-Root liest und schreibt; `rootbridge root-restore` zeigt sie und holt eine
   zurück. Sie erfassen, was der Befehl nennt, nicht was ein Skript darin tut oder was Android anderswo speichert.
