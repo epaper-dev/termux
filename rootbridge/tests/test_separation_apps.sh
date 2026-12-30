@@ -15,7 +15,7 @@ OLD="$P/var/lib/proot-distro/containers/debian/rootfs"
 mkdir -p "$T/bin" "$LIB" "$T/stubs" "$CFG" "$T/proc" "$APPS" "$OLD"/{etc/skel,usr/bin,tmp,proc,dev,.l2s,root/work/proj,root/.claude,root/.codex,root/.ssh}
 printf 'DISTRO=debian\nPHONE_ROOT=off\nTOOL_CLAUDE=on\nTOOL_CODEX=on\nTOOL_OPENCODE=off\n' > "$CFG/config"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-apkcert.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
+for f in rootbridge-lib.sh rootbridge-separation-end.sh rootbridge-separation-ahead.sh rootbridge-merge.sh rootbridge-agent-home.sh rootbridge-app-export.sh rootbridge-apps.sh rootbridge-own-policy.py rootbridge-apkcert.py rootbridge-backup.py rootbridge_stream.py backup.list; do cp "$ROOT/termux/lib/$f" "$LIB/"; done
 mkdir "$LIB/policy"; cp "$ROOT"/guest/claude/*.template.* "$LIB/policy/"
 # the phone has tools of Android, and the ones of Android 9 cannot resolve a path in the folder of an app: the way back must not use them here
 mkdir "$T/android"; printf '#!/bin/sh\necho 1000\n' > "$T/android/id"; printf '#!/bin/sh\nexit 1\n' > "$T/android/readlink"; chmod +x "$T/android/"*
@@ -273,9 +273,32 @@ check "off: die Programme des Agenten bleiben in der App"  nein "$(there "$OLD/r
 check "off: in Termux bleibt keine Kopie der Homes"        "nein nein" "$(there "$H/.rootbridge-agents/home" "$H/.rootbridge-agents/workdirs")"
 check "off: die Shell-Datei, die keiner änderte, kommt nicht mit" nein "$(there "$OLD/root/.bashrc-codex")"
 rb j separation setup
-check "Nach off: die Kopie ist veraltet, kein neues Einrichten" "1 1 0" "$RC $(said 'veraltet') $(called unpack)"
+check "Nach off: kein neues Einrichten, on führt zurück" "1 1 0" "$RC $(said 'rootbridge separation on') $(called unpack)"
 rb j separation on
 check "on: beide laufen wieder in ihren Apps"              "0 claude,codex" "$RC $(paste -sd, "$CFG/separation")"
+check "on ohne Änderung: der Arbeitsordner bleibt, nichts übernommen" "1 2" "$(said 'seit dem letzten Mal unverändert') $(said ': 0 Dateien übernommen, 0 ältere')"
+rb "" separation off --yes; sleep 1
+echo there > "$OLD/root/.claude/talk"; touch -d '+2 minutes' "$OLD/root/.claude/talk"; echo there > "$OLD/root/.codex/s.jsonl"; echo other-login > "$OLD/root/.codex/auth.json"; echo there > "$OLD/root/work/proj/e"; rm "$OLD/root/work/proj/c"
+echo old > "$OLD/root/other-file"; mkdir -p "$OLD/root/.codex/packages"; echo x > "$OLD/root/.codex/packages/p"
+FREE=500000 rb j separation on
+check "on, zu wenig Platz: nichts geändert, nicht getrennt" "1 1 later nein" "$RC $(said 'Zu wenig Platz') $(cat "$APPS/claude/home/.claude/talk") $(there "$CFG/separation")"
+rb n separation on
+check "on, Antwort nein: nichts geändert"                  "0 nein 0" "$RC $(there "$CFG/separation") $(called ' run ')"
+rb j separation on
+check "on: Gespräche jedes Agenten kommen in seine App, ohne su" "0 there there 0" "$RC $(cat "$APPS/claude/home/.claude/talk") $(cat "$APPS/codex/home/.codex/s.jsonl") $(called '^su')"
+check "on: Codex behält seine Anmeldung, Programme und Fremdes bleiben draußen" "login nein nein nein" \
+      "$(cat "$APPS/codex/home/.codex/auth.json") $(there "$APPS/codex/home/.codex/packages/p" "$APPS/claude/home/other-file" "$APPS/claude/home/.codex/s.jsonl")"
+check "on: die Arbeit ist die aus dem gemeinsamen Gast, die bisherige gesichert" "there nein new" \
+      "$(cat "$APPS/claude/work/proj/e") $(there "$APPS/claude/work/proj/c") $(cat "$APPS"/claude/home/.rootbridge-vor-hinweg/*/work/proj/c)"
+check "on: kein Zwischenordner bleibt, auch nicht in Termux" "nein nein nein" "$(there "$APPS/claude/home/.rootbridge-hinweg" "$APPS/codex/home/.rootbridge-hinweg" "$H/.rootbridge-agents/.claude-newest")"
+echo new > "$APPS/claude/work/proj/c"
+rb "" separation off --yes; sleep 1; echo here > "$APPS/claude/work/proj/f"; echo there > "$OLD/root/work/proj/g"
+check "off danach: die Sicherung des Hinwegs bleibt in der App" "0 nein" "$RC $(there "$OLD/root/.rootbridge-vor-hinweg")"
+rb "" separation on --yes
+check "on, beide Seiten geändert: Fehler, nicht getrennt"  "1 1 nein" "$RC $(said 'on --keep-work') $(there "$CFG/separation")"
+rb "" separation on --yes --keep-work
+check "on --keep-work: die Arbeit in der App bleibt"       "0 here nein" "$RC $(cat "$APPS/claude/work/proj/f") $(there "$APPS/claude/work/proj/g")"
+rm "$APPS/claude/work/proj/f"
 rb j separation remove
 check "remove, solange sie getrennt laufen: abgelehnt"     "1 0" "$RC $(called ' remove ')"
 echo mine > "$APPS/codex/work/m"; touch "$APPS/codex.busy"
@@ -289,6 +312,10 @@ check "work: die Ordner beider Agenten im gemeinsamen Gast"      "0 new mine" "$
 rb "" separation off --yes --take-work
 rb j separation remove
 check "remove mit Arbeit darin: abgelehnt"                 "1 1 ja" "$RC $(said 'discard-work') $(there "$APPS/codex/work/m")"
+mkdir "$T/live"; for a in claude codex; do mv "$APPS/$a/work" "$T/live/$a"; mkdir "$APPS/$a/work"; done
+rb j separation remove
+check "remove, nur in der Sicherung des Hinwegs liegt noch Arbeit: abgelehnt" "1 1 0" "$RC $(said 'die separation on ersetzt hat') $(called ' remove ')"
+for a in claude codex; do rmdir "$APPS/$a/work"; mv "$T/live/$a" "$APPS/$a/work"; done
 rb j separation remove --discard-work
 check "remove --discard-work: Apps leer, Markierungen weg" "0 nein nein nein nein nein" \
       "$RC $(there "$APPS/claude" "$APPS/codex" "$H/.rootbridge-agents" "$CFG/separation-apps" "$CFG/separation-copy")"

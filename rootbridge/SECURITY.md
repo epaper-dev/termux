@@ -140,6 +140,13 @@ sandbox against a hostile agent or a compromised guest. Read the limits before r
 * **Bypass mode is bypass mode.** Everything not covered above runs unattended by design. Use it with projects
   and MCP servers you trust.
 
+### The way ahead into the separation
+
+`rootbridge separation on` takes conversations, settings and logins, and for Claude the work folder, out of the shared guest, where nothing protected them: an
+agent there could have changed those of another one, and settings can name commands. Each agent gets only its own (and the logins that all share), into its home, which it
+could write anyway. The protected files, hooks and programs of the separated guest are not touched. The shared guest packs the files itself; Termux unpacks them without
+root, root only copies ordinary files and follows no link (without root this happens in the app, under the number of the agent). What is in the work folder is as trusted as the shared guest was.
+
 ### The way back from the separation
 
 `rootbridge separation remove` deletes `/data/local/rootbridge` as Android root, without a way to undo it, after you answer yes. It refuses

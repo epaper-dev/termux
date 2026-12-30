@@ -28,7 +28,9 @@
 #   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the shared guest again, with what they made (conversations, memory,
 #                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the shared guest as it
 #                                     is (after merging it by hand), --take-work puts the folder of the agent in its place (the old one is kept)
-#   rootbridge separation on         the agents run in the copy again (after off; root checks it and the apps; what the shared guest got since is not in it)
+#   rootbridge separation on [--keep-work|--take-work] [--yes]   the agents run separated again (after off), with what was made in the shared guest since
+#                                     (conversations, memory, the work of Claude); if both changed the work: --keep-work leaves it as it is in the
+#                                     separated guest, --take-work puts the one of the shared guest in its place
 #   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the shared guest (root)
 #   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
@@ -1664,20 +1666,100 @@ separation_script() {
     "$RB_SU" "${su_args[@]}" "$1"
 }
 
+# separation_ahead <the shared guest> <0|1|2: the work folder of Claude, as for off> <agents, one per line> <rootbridge-separation-end.sh>: brings what was
+# made in the shared guest into the separated ones. The shared guest writes a tar itself: outside of it a hard link of proot (the packs of git) is a link
+separation_ahead() {
+    local src="$1" keep="$2" wanted="$3" script="$4" owner out work homes agent uid home wd part pack take stage="" need
+    apps_lib
+    owner="$(id -u):$(id -g)"
+    pack="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-app-export.sh" 2>&1)" || die "$pack"
+    take="$(cat "$RB_LIB_DIR/rootbridge-merge.sh" "$RB_LIB_DIR/rootbridge-separation-ahead.sh" 2>&1)" || die "$take"
+    if app_way; then
+        trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
+        ! grep -qx claude <<< "$wanted" || app_claude_newest || die "Der Arbeitsordner von claude ließ sich nicht lesen: nichts geändert"
+    fi
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead "$src" "$owner" "$keep" | separation_script "$script" 2>&1)" \
+        || { rb_audit SEPARATION-AHEAD 1 "$RB_SEPARATION_DIR"; die "$(grep -v '^home ' <<< "$out")"; }
+    grep -v '^home \|^work ' <<< "$out" || true
+    work="$(sed -n 's/^work //p' <<< "$out")"
+    [ -n "$work" ] || die "Die Prüfung der Arbeitsordner gab keine Antwort: nichts geändert"
+    if app_way; then homes="$(sed 's/$/ 0/' <<< "$wanted")"
+    else homes="$(sed -n 's/^home //p' <<< "$out" | while read -r agent uid; do ! grep -qx "$agent" <<< "$wanted" || echo "$agent $uid"; done)"; fi
+    grep -q '^claude ' <<< "$homes" || work=none   # its app is not there: its work folder stays as it is
+    # the parts are there twice for a while: as they come, and in their place
+    need=0
+    while read -r agent _; do [ -z "$agent" ] || need=$((need + 2 * $(app_data_kb "$agent" "$src"))); done <<< "$homes"
+    [ "$work" != replace ] || need=$((need + 2 * $(app_kb "$src/root/work")))
+    [ "$(app_free_kb)" -gt $((need + RB_APPS_BACK_RESERVE_KB)) ] \
+        || die "Zu wenig Platz: rund $((need / 1024)) MB und $((RB_APPS_BACK_RESERVE_KB / 1024)) MB Reserve, frei sind $(($(app_free_kb) / 1024)) MB. Nichts geändert"
+    if ! app_way; then
+        stage="$(umask 077; mkdir -p "$HOME/.cache" && mktemp -d "$HOME/.cache/rootbridge-hinweg.XXXXXX")" || die "Der Zwischenordner ließ sich nicht anlegen"
+        # shellcheck disable=SC2064  # the paths are fixed now on purpose
+        trap "rm -f '$RB_SEPARATION_LOCK'; rm -rf '${stage:?}'" EXIT
+    fi
+    # Claude last: when another one fails, the work folder is as before, and the next try is no conflict
+    while read -r agent uid home wd <&3; do
+        [ -n "$agent" ] || continue
+        echo "$agent: hole, was im gemeinsamen Gast neu ist ..."
+        for part in data work; do
+            [ "$part" = data ] || [ "$agent $work" = "claude replace" ] || continue
+            proot-distro login "$DISTRO" --isolated -- sh -c "$pack" sh "$part" "$agent" 0 < /dev/null | ahead_unpack "$agent" "$part" "$stage"
+            [ "${PIPESTATUS[*]}" = "0 0" ] || {
+                rb_audit SEPARATION-AHEAD 1 "$agent"
+                # shellcheck disable=SC2016  # for the shell in the guest
+                ! app_way || app_ask "$agent" run PATH=/usr/bin:/bin -- sh -c 'rm -rf "$1/.rootbridge-hinweg"' sh /root < /dev/null
+                die "Aus dem gemeinsamen Gast kam nicht alles an: die Agenten bleiben dort. Noch einmal versuchen"
+            }
+        done
+        part=none
+        if [ "$agent $work" = "claude replace" ]; then
+            part=replace
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark half | separation_script "$script" 2>&1)" || die "$out"
+        fi
+        if app_way; then
+            # shellcheck disable=SC2016  # for the shell in the guest
+            out="$(app_ask "$agent" run PATH=/usr/bin:/bin -- sh -c "$take" sh "$agent" /root /root/work "$part" < /dev/null 2>&1)"
+        else
+            out="$(printf '%s\n' "$agent" "$home" "$wd" "$part" \
+                "$stage/$agent" "$RB_SEPARATION_DIR" "$uid:$uid" \
+                | separation_script "$take" 2>&1)"
+        fi || {
+            [ "$part" = none ] || ! grep -qx 'work whole' <<< "$out" \
+                || printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark whole | separation_script "$script" || true
+            rb_audit SEPARATION-AHEAD 1 "$agent"
+            die "$(grep -vx 'work whole' <<< "$out")"
+        }
+        printf '%s\n' "$out"
+    done 3< <(sort -r <<< "$homes")
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark "$work" | separation_script "$script" 2>&1)" || die "$out"
+    rb_audit SEPARATION-AHEAD 0 "$RB_SEPARATION_DIR"
+}
+
+# ahead_unpack <agent> <part> <folder>: the tar on the input goes into <folder>/<agent>/<part> of Termux, without root into the home in the app
+ahead_unpack() {
+    if app_way; then
+        # shellcheck disable=SC2016  # for the shell in the guest
+        app_ask "$1" run PATH=/usr/bin:/bin -- sh -c 'umask 077; cd "$1" || exit 1; [ "$2" != data ] || rm -rf .rootbridge-hinweg
+            mkdir -p ".rootbridge-hinweg/$2" && tar --no-same-owner -xf - -C ".rootbridge-hinweg/$2"' sh /root "$2"
+    else
+        ( umask 077; mkdir -p "$3/$1/$2" && tar --no-same-owner -xf - -C "$3/$1/$2" )
+    fi
+}
+
 separation_end() {
     local what="$1" src script out answer discard=0 owner keepwork=0 yes=0
     shift
     case $what in
-        off) while [ $# -gt 0 ]; do
+        off|on) while [ $# -gt 0 ]; do
                  case "$1" in
-                     --keep-work|--take-work) [ "$keepwork" = 0 ] || die "Aufruf: rootbridge separation off [--keep-work|--take-work] [--yes]"
+                     --keep-work|--take-work) [ "$keepwork" = 0 ] || die "Aufruf: rootbridge separation $what [--keep-work|--take-work] [--yes]"
                                               [ "$1" = --keep-work ] && keepwork=1 || keepwork=2 ;;
                      --yes) yes=1 ;;
-                     *) die "Aufruf: rootbridge separation off [--keep-work|--take-work] [--yes]" ;;
+                     *) die "Aufruf: rootbridge separation $what [--keep-work|--take-work] [--yes]" ;;
                  esac
                  shift
              done ;;
-        on|work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation $what" ;;
+        work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation work" ;;
         remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
                 [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
     esac
@@ -1691,13 +1773,13 @@ separation_end() {
             echo "Trennung gemacht haben: die Gespräche, das Gedächtnis, die Pläne, die Einstellungen und Anmeldungen (nach /root) und die Arbeit von Claude"
             echo "(nach /root/work). Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-rueckfuehrung/<Zeit>/."
             echo "Der getrennte Gast bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht ihn."
-            echo "Wieder getrennt: rootbridge separation on. Der getrennte Gast ist dann veraltet (im gemeinsamen wird weitergearbeitet): für einen neuen erst remove, dann setup."
+            echo "Wieder getrennt: rootbridge separation on. Was bis dahin im gemeinsamen Gast entsteht, kommt dabei mit."
             echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
             if [ "$yes" = 0 ]; then
                 read -r -p "Zurück in den gemeinsamen Gast? [j/N] " answer || answer=""
                 case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
             fi
-            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            script="$(cat "$RB_LIB_DIR/rootbridge-merge.sh" "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             # no session may start between the check of root (it sees the processes of the apps of the agents, Termux does not) and the flag
             separation_lock
             out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | separation_script "$script" 2>&1)" || die "$out"
@@ -1722,10 +1804,14 @@ separation_end() {
             separated && die "Die Agenten laufen schon getrennt"
             app_way || need_root "ohne Root lässt sich der getrennte Gast nicht prüfen"
             for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
-            echo "Die Agenten starten wieder im getrennten Gast in $RB_SEPARATION_DIR (mit den Homes, Anmeldungen und der Arbeit, die darin liegen)."
-            echo "Was seit dem Umzug im gemeinsamen Gast (dem von proot-distro) entstanden ist, steht nicht im getrennten und bleibt dort."
-            read -r -p "Zurück in den getrennten Gast? [j/N] " answer || answer=""
-            case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
+            echo "Die Agenten starten danach wieder getrennt. Vorher kommt mit, was im gemeinsamen Gast (dem von proot-distro) neu ist: für jeden Agenten seine"
+            echo "Gespräche, sein Gedächtnis, seine Pläne, Einstellungen und Anmeldungen (nur Codex behält in jedem getrennten Gast seine eigene Anmeldung), für"
+            echo "Claude auch die Arbeit in /root/work. Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-hinweg/<Zeit>/."
+            if [ "$yes" = 0 ]; then
+                read -r -p "Zurück in den getrennten Gast? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            fi
             script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
             separation_lock
             # root checks that no session runs, that the copy is finished and which agents still have their app
@@ -1735,10 +1821,13 @@ separation_end() {
                 for t in $(app_paired); do
                     ! app_has_guest "$t" || { app_idle check "$t" || die "Nichts geändert"; out+="$t: Benutzernummer der App"$'\n'; }
                 done
+                [ -n "$out" ] || die "In den Apps liegt keine fertige Kopie: rootbridge separation setup"
             else
                 out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" agents "$RB_AGENT_PACKAGE" | separation_script "$script" 2>&1)" || die "$out"
             fi
             printf '%s\n' "$out"
+            # what is new in the shared guest first; a failure leaves the agents there (nothing was deleted anywhere)
+            separation_ahead "$src" "$keepwork" "$(sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' <<< "$out")" "$script"
             mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
                 && [ -s "$RB_SEPARATION_FLAG.new" ] && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" \
                 || { rm -f "$RB_SEPARATION_FLAG.new"; die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"; }

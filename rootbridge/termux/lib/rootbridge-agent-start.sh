@@ -95,6 +95,11 @@ if [ ! -e "$top/home/.filled-$name" ]; then
     trap - EXIT
     : > "$top/home/.filled-$name"
 fi
+# what separation on replaced before the first start (rootbridge-separation-ahead.sh)
+old="$top/guest/root/.rootbridge-vor-hinweg-$name"
+if [ -d "$old" ] && [ ! -L "$old" ] && [ ! -e "$home/.rootbridge-vor-hinweg" ] && [ ! -L "$home/.rootbridge-vor-hinweg" ]; then
+    chown -hR "$uid:$uid" "$old" && mv "$old" "$home/.rootbridge-vor-hinweg" || die "Die Sicherung von $name ließ sich nicht in sein Home legen"
+fi
 
 # the work folder of the agent. The move left the old /root/work in work/ (root:group, with group rights): Claude takes it over,
 # built beside the place and put there whole; no other agent keeps a right to it (not the group)

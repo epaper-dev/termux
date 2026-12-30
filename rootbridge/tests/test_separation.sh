@@ -204,7 +204,7 @@ cp "$FLAG" "$T/flag.keep"; rm -f "$FLAG"
 printf 'newer' > "$OLD/usr/bin/git"
 run j
 check "Fertige, nicht aktive Kopie: Fehler" 1 "$RC"
-check "Fertige, nicht aktive Kopie: der Grund steht in der Ausgabe" 1 "$(grep -c 'veraltet' "$T/out.txt")"
+check "Fertige, nicht aktive Kopie: der Grund steht in der Ausgabe" 1 "$(grep -c 'rootbridge separation on' "$T/out.txt")"
 check "Fertige, nicht aktive Kopie: nichts überschrieben, keine Trennung eingeschaltet" "git 0" "$(cat "$DEST/guest/usr/bin/git") $([ -e "$FLAG" ] && echo 1 || echo 0)"
 check "Fertige, nicht aktive Kopie: der Ordner bleibt offen für die Agenten (711, nicht auf 700 gesperrt)" 711 "$(stat -c %a "$DEST")"
 

@@ -41,6 +41,8 @@ case "\${2:-}" in
                        [ -n "\${STUB_SETUP_FAIL:-}" ] && { printf 'rootbridge: Gast: 9 MB\nZu wenig Platz: es fehlen rund 7 MB\n' >&2; exit 1; }
                        if [ -n "\${STUB_NOROOT:-}" ]; then echo claude > "\$HOME/.config/termux-rootbridge/separation"; : > "\$HOME/.config/termux-rootbridge/separation-apps"; exit 0; fi
                        printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
+                on) [ -z "\${STUB_ON_FAIL:-}" ] || { echo "rootbridge: \$STUB_ON_FAIL" >&2; exit 1; }
+                    printf 'claude\ncodex\nopencode\n' > "\$HOME/.config/termux-rootbridge/separation" ;;
                 off) [ -n "\${STUB_OFF_FAIL:-}" ] && exit 1; rm -f "\$HOME/.config/termux-rootbridge/separation" ;;
             esac ;;
             *) exit 0 ;;
@@ -125,6 +127,18 @@ dinst '' --no-separation
 check "--no-separation: separation off --yes aufgerufen, nicht mehr getrennt, aus gespeichert, Erfolg" "1 nein off 0" "$(calls 'separation off --yes') $(separated_now) $(cget SEPARATION) $IRC"
 dinst '' --no-separation
 check "--no-separation ohne Trennung: nichts aufgerufen" "0" "$(calls 'separation')"
+
+# --- --separation after a way back: into the separated guest that is there, no new one
+: > "$H/.config/termux-rootbridge/separation-copy"
+STUB_ON_FAIL='Die Arbeit hat sich auf beiden Seiten geändert' dinst '' --separation
+check "--separation nach dem Rückweg, on scheitert: kein neues Einrichten, der Grund steht in der letzten Zeile" \
+      "1 0 nein WICHTIG: Die Agenten laufen noch im gemeinsamen Gast: Die Arbeit hat sich auf beiden Seiten geändert" "$IRC $(calls 'separation setup') $(separated_now) $(tail -n 1 "$T/install.log")"
+STUB_ON_FAIL='In x liegt keine fertige Kopie: rootbridge separation setup' dinst ''
+check "--separation, die Kopie wurde nie fertig: das Einrichten geht weiter" "0 1 ja" "$IRC $(calls 'separation setup --yes') $(separated_now)"
+rm "$H/.config/termux-rootbridge/separation"
+dinst ''
+check "--separation nach dem Rückweg: erst die Sitzungen beenden, dann on" "0 0 stop|separation on --yes ja" \
+      "$IRC $(calls 'separation setup') $(grep -E '^rootbridge (stop|separation)' "$LOG" | sed 's|^rootbridge ||' | paste -sd'|') $(separated_now)"
 
 # --- without root: the same steps, each agent in its app; only claude is installed here, so only it counts
 H="$T/h7"; mkdir -p "$H"

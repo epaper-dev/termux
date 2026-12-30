@@ -96,7 +96,7 @@ if [ -d "$top/guest" ] && [ -e "$top/.building" ] && [ "$active" = 0 ]; then
     rm -rf "$top/guest" "$top/work" || die "Die unfertige Kopie ließ sich nicht entfernen"
 fi
 if [ -d "$top/guest" ] && [ "$active" = 0 ]; then
-    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen: sie ist veraltet (der gemeinsame Gast wurde seither benutzt). Zurück in diese Kopie: rootbridge separation on. Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den gemeinsamen Gast), dann rootbridge separation remove"
+    die "In $top liegt eine fertige Kopie des Gastes, in der die Agenten nicht laufen. Wieder darin laufen, mit dem Neuen aus dem gemeinsamen Gast: rootbridge separation on. Zum neuen Anlegen erst rootbridge separation work (holt die Arbeit der Agenten in den gemeinsamen Gast), dann rootbridge separation remove"
 fi
 if [ ! -d "$top/guest" ]; then
     rm -f "$top/.complete"; : > "$top/.building" || die "Die Markierung ließ sich nicht schreiben"

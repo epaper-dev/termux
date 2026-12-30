@@ -992,6 +992,9 @@ put_data "$REPO/termux/lib/rootbridge-theme-edit.sh" "$PREFIX/lib/termux-rootbri
     || [ $? = 1 ] || die "rootbridge-theme-edit.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-separation-end.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-separation-end.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-separation-end.sh ließ sich nicht schreiben"
+for f in rootbridge-merge.sh rootbridge-separation-ahead.sh; do
+    put_data "$REPO/termux/lib/$f" "$PREFIX/lib/termux-rootbridge/$f" 644 || [ $? = 1 ] || die "$f ließ sich nicht schreiben"
+done
 put_data "$REPO/termux/lib/rootbridge-protect.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-protect.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-protect-check.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect-check.sh" 644 \
@@ -1774,7 +1777,20 @@ fi
 
 # the separation, in one go: the apps that are missing (with root the checksums are shown, without it Android asks), the move of
 # the guest, the protection. A run that is cut off is carried on by the next one (the choice is stored). Nothing here ends the installer.
-if [ "$DO_GUEST" = 1 ] && [ "$USE_SEPARATION" = yes ]; then
+SEP_GO="$USE_SEPARATION"
+if [ "$DO_GUEST" = 1 ] && [ "$SEP_GO" = yes ] && [ ! -s "$SEP_FLAG" ] && [ -e "$SEP_FLAG-copy" ]; then
+    # after separation off the separated guest is still there: back into it, with what was made in the shared one. (A copy that was never finished:
+    # setup, below, makes it.) Only stderr goes into the file: rootbridge stop asks on stdout, so its question shows on the terminal, as below
+    SEP_ERR="$(mktemp)" || die "kein temporärer Ordner"
+    if ! { "$PREFIX/bin/rootbridge" stop && "$PREFIX/bin/rootbridge" separation on --yes; } 2> "$SEP_ERR" && ! grep -q 'keine fertige Kopie' "$SEP_ERR"; then
+        SEP_GO=no
+        SEP_NOTE="Die Agenten laufen noch im gemeinsamen Gast: $(tail -n 1 "$SEP_ERR" | sed 's/^rootbridge: //')"
+        SEP_RC=1
+    fi
+    cat "$SEP_ERR" >&2
+    rm -f "$SEP_ERR"
+fi
+if [ "$DO_GUEST" = 1 ] && [ "$SEP_GO" = yes ]; then
     # an agent that has no number yet (a separation made when only one app was there) gets its app and a second run of setup
     SEP_MISSING=""
     SEP_IN_APPS=no      # the variant without root, also when the phone got root after it

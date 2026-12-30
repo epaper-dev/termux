@@ -121,6 +121,8 @@ printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"; echo "Error: Activity class do
 rb separation setup
 check "separation setup ohne die Apps: fragt nach ihnen, kein su" "1 1 1 0" \
       "$RC $(said 'Keine App eines Agenten ist da') $(called '^am start -n dev.epaper.rootbridge.agent.claude/') $(called '^su')"
+rb separation on
+check "separation on ohne getrennten Gast: Fehler, kein su" "1 0" "$RC $(called '^su')"
 rb separation off
 check "separation off, nichts ist getrennt: Meldung"     "1 1 0" "$RC $(said 'laufen nicht getrennt') $(called '^su')"
 printf '#!/bin/bash\necho "am $*" >> "$STUB_LOG"\n' > "$T/stubs/am"

@@ -7,7 +7,8 @@ RB_APPS_BACK_RESERVE_KB=500000  # and that much on the way back, which must not 
 # what of /root in the app does not come to Termux, for tar and du: folders of their own, and the caches and programs that
 # rootbridge-separation-end.sh (merge) would leave out anyway
 RB_APPS_NOT_IN_HOME=(--exclude='./work/*' --exclude='./share/*' --exclude=./.cache --exclude=./.npm --exclude=./.codex/packages
-    --exclude=./.local/share/claude --exclude=./.local/bin --exclude=./.opencode/bin)
+    --exclude=./.local/share/claude --exclude=./.local/bin --exclude=./.opencode/bin
+    --exclude=./.rootbridge-vor-hinweg --exclude=./.rootbridge-hinweg)
 
 # app_paired: the agents whose app is paired with this Termux
 app_paired() {
@@ -183,7 +184,7 @@ app_new_agents() {
         fi
         [ "$state" != "ohne App" ] || die "Die Signatur der App von $agent ließ sich nicht prüfen: sie bekommt nichts"
         if app_has_guest "$agent"; then
-            separated "$agent" || die "In der App von $agent liegt schon ein Gast, in dem der Agent nicht läuft: er ist veraltet. Zurück in ihn: rootbridge separation on. Für einen neuen erst rootbridge separation remove"
+            separated "$agent" || die "In der App von $agent liegt schon ein Gast, in dem der Agent nicht läuft. Wieder darin laufen, mit dem Neuen aus dem gemeinsamen Gast: rootbridge separation on. Für einen ganz neuen erst rootbridge separation remove"
             echo "$agent: hat seinen Gast schon, er bleibt"
         else
             ! separated "$agent" || die "Der Gast in der App von $agent ist weg (Daten der App gelöscht?): erst rootbridge separation off, dann remove"
@@ -222,6 +223,17 @@ app_home_kb() (
     home_paths
     # shellcheck disable=SC2154  # set by home_paths
     cd "$tpl" && du -skc $paths 2>/dev/null | tail -n 1 | cut -f1
+)
+
+# app_data_kb <agent> <the shared guest>: the size of what goes along into its home later (separation on)
+app_data_kb() (
+    # shellcheck disable=SC2034  # for rootbridge-agent-home.sh
+    name="$1" tpl="$2/root"
+    # shellcheck source=rootbridge-agent-home.sh
+    . "$RB_LIB_DIR/rootbridge-agent-home.sh"
+    data_paths
+    # shellcheck disable=SC2154  # set by data_paths
+    cd "$tpl" && du -skc --exclude=.codex/packages $paths 2>/dev/null | tail -n 1 | cut -f1
 )
 
 # app_copy_room <the shared guest> <agent...>: says how much their copies need, and ends the command when there is not enough room
@@ -358,6 +370,11 @@ app_fetch_back() {
     app_fetch home $(rb_separated_agents) || return 1
     separated claude || return 0
     app_fetch workdirs claude || return 1
+    app_claude_newest
+}
+
+# app_claude_newest: the time of the newest change in the work folder of Claude, for rootbridge-separation-end.sh
+app_claude_newest() {
     # shellcheck disable=SC2016  # for the shell in the guest
     app_ask claude run PATH=/usr/bin:/bin -- sh -c 'find "$1" -print0 | xargs -0 -n 500 stat -c "%Y %Z" | tr " " "\n" | sort -n | tail -n 1' sh /root/work \
         < /dev/null > "$RB_SEPARATION_DIR/.claude-newest" && grep -qx '[0-9][0-9]*' "$RB_SEPARATION_DIR/.claude-newest"
@@ -370,13 +387,18 @@ app_remove() {
         app_has_guest "$agent" && [ "$1" = 0 ] || continue
         work="$(app_ask "$agent" run PATH=/usr/bin:/bin -- ls -A /root/work < /dev/null)" || die "Der Arbeitsordner von $agent ließ sich nicht lesen: nichts gelöscht"
         [ -z "$work" ] || die "Im Arbeitsordner von $agent liegt etwas: rootbridge separation work holt es in den gemeinsamen Gast, oder mit --discard-work wird es mit gelöscht"
+        # what separation on replaced may be there only once
+        # shellcheck disable=SC2016  # for the shell in the guest
+        work="$(app_ask "$agent" run PATH=/usr/bin:/bin -- sh -c 'ls -d "$1"/.rootbridge-vor-hinweg/*/work 2>/dev/null || true' sh /root < /dev/null)" \
+            || die "Die Sicherungen von $agent ließen sich nicht lesen: nichts gelöscht"
+        [ -z "$work" ] || die "In der App von $agent liegt Arbeit, die separation on ersetzt hat: nach rootbridge separation on steht sie im Gast unter /root/.rootbridge-vor-hinweg, oder mit --discard-work wird sie mit gelöscht"
     done
     for agent in $(app_paired); do
         app_ask "$agent" remove || die "Der Gast in der App von $agent ließ sich nicht löschen"
         echo "$agent: gelöscht"
     done
     for name in bridge stage guest home workdirs; do rm -rf "${RB_SEPARATION_DIR:?}/$name"; done
-    rm -f "$RB_SEPARATION_DIR/.complete" "$RB_SEPARATION_DIR/reviewers" "$RB_SEPARATION_DIR"/guest-*.conf "$RB_SEPARATION_DIR"/.back-* "$RB_SEPARATION_APPS"
+    rm -f "$RB_SEPARATION_DIR/.complete" "$RB_SEPARATION_DIR/reviewers" "$RB_SEPARATION_DIR"/guest-*.conf "$RB_SEPARATION_DIR"/.back-* "$RB_SEPARATION_DIR"/.ahead-* "$RB_SEPARATION_APPS"
     app_restart_daemon
     rmdir "$RB_SEPARATION_DIR" || die "In $RB_SEPARATION_DIR liegt noch etwas, das nicht von rootbridge ist"
 }
