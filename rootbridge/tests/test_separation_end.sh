@@ -18,13 +18,13 @@ mkdir -p "$T/bin" "$T/lib/termux-rootbridge" "$T/stubs" "$CFG" "$T/proc/100" "$T
     "$DEST/guest/etc" "$DEST/workdirs/claude/proj" "$DEST/workdirs/codex" "$DEST/work" "$DEST/bridge/claude"
 printf 'DISTRO=debian\n' > "$CFG/config"; printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
-cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-separation-end.sh" "$T/lib/termux-rootbridge/"
+for f in lib separation-end separation-ahead merge agent-home app-export apps; do cp "$ROOT/termux/lib/rootbridge-$f.sh" "$T/lib/termux-rootbridge/"; done
 : > "$DEST/.complete"; printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"
 printf 'work-of-claude' > "$DEST/workdirs/claude/proj/file.txt"
 ln -s "$T/outside/secret" "$DEST/workdirs/claude/proj/link"            # a link in the work of an agent: copied as a link, never followed
 printf 'phone' > "$T/outside/secret"
 printf 'mine' > "$OLD/root/work/own.txt"
-printf 'old-work' > "$DEST/work/old.txt"; mkdir -p "$DEST/share"; printf 'shared' > "$DEST/share/s.txt"
+mkdir -p "$OLD/tmp"; printf 'old-work' > "$DEST/work/old.txt"; mkdir -p "$DEST/share"; printf 'shared' > "$DEST/share/s.txt"
 cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 [ "$1" = -c ] && shift
@@ -41,7 +41,16 @@ STUB
 cat > "$T/stubs/stat" <<STUB
 #!/bin/bash
 if [ "\$1" = -c ] && [ "\$2 \$3" = "%u $DEST" ]; then echo "\${STUB_TOP_UID:-$(id -u)}"; exit 0; fi
+case "\$*" in "-c %u $DEST/home/claude") echo 10209; exit 0 ;; "-c %u $DEST/home/codex") echo 10210; exit 0 ;; esac
 exec "$(command -v stat)" "\$@"
+STUB
+# proot-distro login debian --isolated -- <command>: the script takes the shared guest from GUEST_ROOT
+cat > "$T/stubs/proot-distro" <<STUB
+#!/bin/bash
+[ "\$1 \$2 \$3 \$4" = "login debian --isolated --" ] || exit 9
+[ -z "\${STUB_EXPORT_FAIL:-}" ] || exit 1
+shift 4
+GUEST_ROOT="$OLD" exec "\$@"
 STUB
 cat > "$T/stubs/lsattr" <<'STUB'
 #!/bin/bash
@@ -249,11 +258,6 @@ run j off
 check "off nach --keep-work, nichts geändert: Erfolg, kein erneuter Konflikt" "0 1" "$RC $(grep -c 'seit dem letzten Mal unverändert' "$T/out.txt")"
 check "off: SEPARATION=off in der Konfiguration (ein Installer-Lauf richtet sie nicht wieder ein), die übrigen Zeilen bleiben" "SEPARATION=off DISTRO=debian" "$(grep '^SEPARATION=' "$CFG/config") $(grep '^DISTRO=' "$CFG/config")"
 run j on
-# an agent's change after the decision is a conflict again (it must not replace what the user merged)
-sleep 1; printf 'later' > "$DEST/workdirs/claude/proj/changed-later.txt"
-run j off
-check "off nach --keep-work, der Agent ändert danach: wieder ein Konflikt, die Liste bleibt" "1 ja" "$RC $([ -s "$CFG/separation" ] && echo ja || echo nein)"
-rm -f "$DEST/workdirs/claude/proj/changed-later.txt"
 rm -f "$OLD/root/work/changed-there.txt"; sleep 1; rm -f "$DEST/.back-keep"; : > "$DEST/.back-done"; : > "$DEST/.back-seen"; sleep 1
 printf 'agent' > "$DEST/workdirs/claude/proj/changed-here.txt"
 mv "$OLD/root" "$OLD/root.real"; mkdir -p "$OLD/root"; ln -s "$T/outside" "$OLD/root/work"; touch "$DEST/workdirs/claude/proj/changed-here.txt"
@@ -278,6 +282,7 @@ check "off bringt zurück: .bash_profile und .bash_login kommen nicht mit" "nein
 # the user kept /root/work without editing it: a later change of the agent is a conflict, not a replacement; --take-work decides the other way
 sleep 1; run j on; sleep 1; run j off --keep-work; sleep 1; run j on; sleep 1
 printf 'later2' > "$DEST/workdirs/claude/proj/later2.txt"
+mv "$DEST/.back-seen" "$DEST/.back-keep"; touch -d '1 minute ago' "$DEST/.back-keep"; : > "$DEST/.back-seen"; touch -d '1 minute ago' "$DEST/.back-seen"     # as an earlier version left it, whose on brought nothing along
 run j off
 check "off nach --keep-work (/root/work nicht geändert), der Agent ändert danach: Konflikt, nichts ersetzt" "1 nein ja" "$RC $([ -e "$OLD/root/work/proj/later2.txt" ] && echo ja || echo nein) $([ -e "$DEST/.back-keep" ] && echo ja || echo nein)"
 run j off --take-work
@@ -323,6 +328,102 @@ run j on; run j off
 check "off, .config von Codex ist ein Link: die SSH-Schlüssel kommen trotzdem, das andere wird genannt" "newer-key 1" \
     "$(cat "$OLD/root/.ssh-codex/id") $(grep -c 'bleibt im Home von codex: .config/git' "$T/out.txt")"
 
+# --- on brings along what was made in the shared guest since
+: > "$DEST/home/.filled-claude"; : > "$DEST/home/.filled-codex"
+printf '#!/bin/bash\ncase "$*" in *agent.claude*) echo "package:dev.epaper.rootbridge.agent.claude uid:10209" ;; *agent.codex*) echo "package:dev.epaper.rootbridge.agent.codex uid:10210" ;; esac\n' > "$T/stubs/pm"
+rm -f "$H/codex/.config"; mv "$H/codex/elsewhere" "$H/codex/.config"
+W="$DEST/workdirs/claude"; S="$OLD/root"; LOGIN=.config/gh/hosts.yml
+sleep 1
+printf 'said-in-the-shared-guest' > "$S/.claude/projects/-root-work/conv.jsonl"; printf 'talk-of-codex' > "$S/.codex/talk.jsonl"
+printf 'login-of-the-shared-guest' > "$S/.codex/auth.json"; printf 'login-of-its-own' > "$H/codex/.codex/auth.json"; touch -d '1 hour ago' "$H/codex/.codex/auth.json"
+printf 'github.com:\n    git_protocol: ssh\n' > "$S/$LOGIN"; mkdir -p "$S/.codex/packages" "$S/.claude/cache"; printf 'x' > "$S/.codex/packages/new"; printf 'x' > "$S/.claude/cache/new"
+printf 'reviewer-login-of-the-shared-guest' > "$login"; printf 'git-of-the-user' > "$S/.gitconfig"; rm -f "$H/codex/.ssh/id" "$H/codex/.ssh/id_same"
+printf 'newer-in-the-home' > "$H/claude/.claude/mine.txt"; printf 'older' > "$S/.claude/mine.txt"; touch -d '1 hour ago' "$S/.claude/mine.txt"
+ln -sfn "$T/outside" "$H/claude/.claude/way"; mkdir -p "$S/.claude/way"; printf 'x' > "$S/.claude/way/inner2.txt"      # a link in the home is not followed
+printf 'made-there' > "$S/work/there.txt"; ln -s there.txt "$S/work/a-link"; printf 'x' > "$S/work/.hidden"; rm -f "$S/work/proj/changed-here.txt"
+STUB_EXPORT_FAIL=1 run j on
+check "on, der gemeinsame Gast gibt nicht alles heraus: Fehler, nicht getrennt, nichts geändert, kein Rest" "1 nein nein 0" \
+    "$RC $([ -e "$CFG/separation" ] && echo ja || echo nein) $([ -e "$W/there.txt" ] && echo ja || echo nein) $(find "$T/home/.cache" -name 'rootbridge-hinweg*' | wc -l)"
+run j on
+AB="$(find "$H/claude/.rootbridge-vor-hinweg" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | tail -n 1)"
+check "on bringt mit: das Gespräch jedes Agenten kommt in sein Home, das ersetzte ist gesichert" "0 said-in-the-shared-guest talk-of-codex new-and-longer nein" \
+    "$RC $(cat "$H/claude/.claude/projects/-root-work/conv.jsonl") $(cat "$H/codex/.codex/talk.jsonl") $(cat "$AB/.claude/projects/-root-work/conv.jsonl") $([ -e "$H/claude/.codex/talk.jsonl" ] && echo ja || echo nein)"
+check "on bringt mit: was im Home neuer ist, bleibt" newer-in-the-home "$(cat "$H/claude/.claude/mine.txt")"
+check "on: Codex behält seine Anmeldung und seine Git-Einstellungen" "login-of-its-own git-of-codex" "$(cat "$H/codex/.codex/auth.json") $(cat "$H/codex/.gitconfig")"
+check "on: der Login von GitHub kommt mit, ohne SSH-Schlüssel über https" "git_protocol: https git_protocol: ssh" "$(tail -n 1 "$H/codex/$LOGIN" | sed 's/^ *//') $(tail -n 1 "$H/claude/$LOGIN" | sed 's/^ *//')"
+check "on: die Anmeldung von Claudes Prüfer OpenCode kommt an ihren Platz, nur bei Claude" "reviewer-login-of-the-shared-guest nein nein" \
+    "$(cat "$H/claude/.local/share/opencode/auth.json") $([ -e "$H/claude/.local/share/claude-reviewer" ] && echo ja || echo nein) $([ -e "$H/codex/.local/share/opencode" ] && echo ja || echo nein)"
+check "on: Programme und Zwischenspeicher kommen nicht mit" "nein nein" "$([ -e "$H/codex/.codex/packages/new" ] && echo ja || echo nein) $([ -e "$H/claude/.claude/cache/new" ] && echo ja || echo nein)"
+check "on: ein Link im Home wird nicht gefolgt" nein "$([ -e "$T/outside/inner2.txt" ] && echo ja || echo nein)"
+check "on: der Arbeitsordner ist der aus dem gemeinsamen Gast, mit Links und versteckten Dateien, der bisherige ist gesichert" "made-there there.txt ja nein agent" \
+    "$(cat "$W/there.txt") $(readlink "$W/a-link") $([ -e "$W/.hidden" ] && echo ja || echo nein) $([ -e "$W/proj/changed-here.txt" ] && echo ja || echo nein) $(cat "$AB/work/proj/changed-here.txt")"
+check "on: die Dateien gehören dem Agenten" "ja ja" "$(grep -q '^chown 10209:10209 .*conv.jsonl' "$STUB_LOG" && echo ja || echo nein) $(grep -q '^chown 10210:10210 .*talk.jsonl' "$STUB_LOG" && echo ja || echo nein)"
+check "on: kein Zwischenordner bleibt" "0 0" "$(find "$DEST" "$H/claude" -maxdepth 1 \( -name '.back-merge*' -o -name '.back-new' -o -name '.work-hinweg*' \) | wc -l) $(find "$T/home/.cache" -name 'rootbridge-hinweg*' | wc -l)"
+run j off; run j on
+check "off und on ohne Änderung: nichts übernommen, der Arbeitsordner unverändert" "0 2 1" "$RC $(grep -c ': 0 Dateien übernommen, 0 ältere' "$T/out.txt") $(grep -c '/root/work im gemeinsamen Gast ist seit dem letzten Mal unverändert' "$T/out.txt")"
+check "off nimmt die Sicherung des Hinwegs nicht mit" nein "$([ -e "$S/.rootbridge-vor-hinweg" ] && echo ja || echo nein)"
+# both sides changed the work: on does nothing until the user decides
+run j off; sleep 1; printf 'there2' > "$S/work/there2.txt"; printf 'here2' > "$W/here2.txt"; printf 'probe2' > "$S/.claude/probe2.txt"
+run j on
+check "on, Arbeit auf beiden Seiten geändert: Fehler mit den beiden Wegen, nichts angefasst" "1 1 nein nein" \
+    "$RC $(grep -c 'on --take-work.*on --keep-work' "$T/out.txt") $([ -e "$CFG/separation" ] && echo ja || echo nein) $([ -e "$H/claude/.claude/probe2.txt" ] && echo ja || echo nein)"
+run n on --keep-work --yes
+check "on --keep-work: der Arbeitsordner bleibt, die Gespräche kommen mit" "0 here2 nein probe2" "$RC $(cat "$W/here2.txt") $([ -e "$W/there2.txt" ] && echo ja || echo nein) $(cat "$H/claude/.claude/probe2.txt")"
+run j off
+check "off danach: die behaltene Arbeit gilt, ohne neuen Konflikt" "0 here2 nein" "$RC $(cat "$S/work/here2.txt") $([ -e "$S/work/there2.txt" ] && echo ja || echo nein)"
+sleep 1; printf 'there3' > "$S/work/there3.txt"; printf 'here3' > "$W/here3.txt"
+run n on --take-work --yes
+check "on --take-work: der Ordner aus dem gemeinsamen Gast ersetzt ihn" "0 there3 nein" "$RC $(cat "$W/there3.txt") $([ -e "$W/here3.txt" ] && echo ja || echo nein)"
+# what the agent has newer stays word for word, and an empty folder of the shared guest counts when the user says so
+printf 'github.com:\n    user: own\n    git_protocol: ssh\n' > "$H/codex/$LOGIN"; touch -d '+1 minute' "$H/codex/$LOGIN"
+run j off; mv "$S/work" "$S/work.full"; mkdir "$S/work"; touch -d '1 hour ago' "$S/$LOGIN"; run j on --take-work
+check "on: ein neuerer GitHub-Login des Agenten bleibt, wie er ist" "git_protocol: ssh" "$(tail -n 1 "$H/codex/$LOGIN" | sed 's/^ *//')"
+check "on --take-work, /root/work ist leer: auch das gilt, der bisherige ist gesichert" "0 nein there3" \
+    "$RC $([ -e "$W/there3.txt" ] && echo ja || echo nein) $(cat "$H"/claude/.rootbridge-vor-hinweg/*/work/there3.txt | tail -n 1)"
+run j off; rmdir "$S/work"; mv "$S/work.full" "$S/work"; run j on --take-work
+# off --keep-work: /root/work of the shared guest counts, on takes it
+sleep 1; printf 'here4' > "$W/here4.txt"; run j off --keep-work; run j on
+check "on nach off --keep-work: /root/work gilt, ohne Konflikt" "0 there3 nein" "$RC $(cat "$W/there3.txt") $([ -e "$W/here4.txt" ] && echo ja || echo nein)"
+# an agent that never ran separated: its first start takes the home from the copy of the guest, so that is brought up to date
+FT="$DEST/guest/root"; mkdir -p "$FT"
+rm "$DEST/home/.filled-codex"; run j off; sleep 1; printf 'later' > "$S/.codex/later.jsonl"; run j on
+check "on, Codex lief noch nie getrennt: das Neue liegt dort, wo der erste Start es holt" "0 later nein" "$RC $(cat "$FT/.codex/later.jsonl") $([ -e "$H/codex/.codex/later.jsonl" ] && echo ja || echo nein)"
+run j off; rm "$DEST/home/.filled-claude"; mv "$W" "$W.away"; mv "$DEST/work" "$DEST/work.away"; mkdir "$DEST/work"; printf 'of-the-setup' > "$DEST/work/setup.txt"
+sleep 1; printf 'before-the-first-start' > "$S/work/first.txt"; run j on
+check "on, Claude lief noch nie getrennt: auch die Arbeit liegt dort, ohne Konflikt" "0 before-the-first-start nein" \
+    "$RC $(cat "$DEST/work/first.txt") $([ -e "$DEST/work/setup.txt" ] && echo ja || echo nein)"
+check "on, Claude lief noch nie getrennt: die Sicherung liegt für seinen ersten Start bereit" of-the-setup "$(cat "$FT"/.rootbridge-vor-hinweg-claude/*/work/setup.txt)"
+run j off; rm -r "$DEST/work"; mv "$DEST/work.away" "$DEST/work"; mv "$W.away" "$W"; : > "$DEST/home/.filled-claude"; : > "$DEST/home/.filled-codex"; run j on --take-work
+# the app of Claude is not there: its work folder is not marked as brought over
+run j off; sleep 1; printf 'there4' > "$S/work/there4.txt"; cp "$T/stubs/pm" "$T/pm.both"; before=$(stat -c %Y "$DEST/.back-done")
+printf '#!/bin/bash\ncase "$*" in *agent.codex*) echo "package:dev.epaper.rootbridge.agent.codex uid:10210" ;; esac\n' > "$T/stubs/pm"; run j on
+check "on, die App von Claude fehlt: ihr Arbeitsordner gilt nicht als abgeglichen" "0 nein $before" "$RC $([ -e "$W/there4.txt" ] && echo ja || echo nein) $(stat -c %Y "$DEST/.back-done")"
+cp "$T/pm.both" "$T/stubs/pm"; rm "$CFG/separation"
+# a run that was killed while the work folder was being replaced: the next one does it again, and the half folder never counts
+rm "$W/there3.txt"; : > "$DEST/.ahead-half"
+run j on --keep-work
+check "on --keep-work nach einem Abbruch mitten im Ersetzen: abgelehnt" "1 1" "$RC $(grep -c 'nicht fertig ersetzt' "$T/out.txt")"
+run j on
+check "on nach einem Abbruch mitten im Ersetzen: kein Konflikt, der Ordner ist ganz da" "0 there3 there4 nein" \
+    "$RC $(cat "$W/there3.txt") $(cat "$W/there4.txt") $([ -e "$DEST/.ahead-half" ] && echo ja || echo nein)"
+# an agent that made nothing in the shared guest at all
+run j off; mkdir "$T/away"; for x in .codex .git-credentials .config; do mv "$S/$x" "$T/away/"; done
+run j on
+check "on, Codex hat im gemeinsamen Gast gar nichts: Erfolg" "0 1" "$RC $(grep -c 'codex: 0 Dateien übernommen' "$T/out.txt")"
+run j off; for x in .codex .git-credentials .config; do rm -rf "${S:?}/$x"; mv "$T/away/$x" "$S/"; done; run j on --take-work
+# the work folder cannot be put in its place: it is as before
+run j off; sleep 1; printf 'there5' > "$S/work/there5.txt"; mkdir -p "$T/mvstub"
+printf '#!/bin/bash\ncase "$1" in */.work-hinweg*/new/there5.txt) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mv)" > "$T/mvstub/mv"; chmod +x "$T/mvstub/mv"
+PATH="$T/mvstub:$PATH" run j on
+check "on, der neue Arbeitsordner lässt sich nicht hinlegen: Fehler, er ist wie vorher, nicht getrennt" "1 there3 nein nein" \
+    "$RC $(cat "$W/there3.txt") $([ -e "$W/there5.txt" ] && echo ja || echo nein) $([ -e "$CFG/separation" ] && echo ja || echo nein)"
+check "... gilt nicht als halb ersetzt, die interne Meldung bleibt weg" "nein 0" "$([ -e "$DEST/.ahead-half" ] && echo ja || echo nein) $(grep -c 'work whole' "$T/out.txt")"
+: > "$DEST/.ahead-half"; PATH="$T/mvstub:$PATH" run j on
+check "... aber wenn schon ein früherer Lauf mittendrin abbrach, bleibt es dabei" "1 ja" "$RC $([ -e "$DEST/.ahead-half" ] && echo ja || echo nein)"
+rm "$DEST/.ahead-half"; run j on --keep-work
+check "... danach geht auch --keep-work" "0 nein" "$RC $([ -e "$W/there5.txt" ] && echo ja || echo nein)"
+run j off --keep-work; run j on --take-work; run j off
+
 # --- work: the work of the agent goes into the shared guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
 run j work
 check "work: Erfolg" 0 "$RC"
@@ -349,7 +450,10 @@ printf 'proot\n' > "$T/proc/100/comm"
 run j remove --discard-work
 check "remove, Sitzung läuft: Fehler, nichts gelöscht" "1 ja" "$RC $([ -d "$DEST" ] && echo ja || echo nein)"
 rm -f "$T/proc/100/comm"
-rm -rf "$DEST/workdirs/claude/proj" "$DEST/work/old.txt"
+find "$DEST/workdirs/claude" -mindepth 1 -delete; rm "$DEST/work/old.txt"
+run j remove
+check "remove, nur in der Sicherung des Hinwegs liegt noch Arbeit: Fehler, nichts gelöscht" "1 ja 1" "$RC $([ -d "$DEST" ] && echo ja || echo nein) $(grep -c 'die separation on ersetzt hat' "$T/out.txt")"
+rm -r "$DEST"/home/claude/.rootbridge-vor-hinweg "$DEST"/guest/root/.rootbridge-vor-hinweg-*
 run j remove
 check "remove mit Dateien im gemeinsamen Ordner: Fehler, nichts gelöscht" "1 ja 1" "$RC $([ -d "$DEST" ] && echo ja || echo nein) $(grep -c 'share/' "$T/out.txt")"
 mkdir -p "$DEST/workdirs/claude/proj"; printf 'work-of-claude' > "$DEST/workdirs/claude/proj/file.txt"; printf 'old-work' > "$DEST/work/old.txt"

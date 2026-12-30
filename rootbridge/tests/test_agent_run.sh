@@ -313,6 +313,11 @@ printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"; printf 'claude\ncodex\n' 
 
 # --- REVIEWERS of the config of the guest decides what Claude's home gets of the reviewers
 newhome() { rm -rf "$DEST/home/claude" "$DEST/home/.filled-claude"; mkdir "$DEST/home/claude"; run agent-run claude /bin/true; }
+mkdir -p "$R/.rootbridge-vor-hinweg-claude/1/work" "$R/.rootbridge-vor-hinweg-codex"; printf 'replaced' > "$R/.rootbridge-vor-hinweg-claude/1/work/f"
+newhome
+check "erster Start: was separation on vorher ersetzt hat, kommt mit ins Home, nur das eigene" "replaced nein ja" \
+    "$(cat "$DEST/home/claude/.rootbridge-vor-hinweg/1/work/f") $([ -e "$R/.rootbridge-vor-hinweg-claude" ] && echo ja || echo nein) $([ -d "$R/.rootbridge-vor-hinweg-codex" ] && echo ja || echo nein)"
+rmdir "$R/.rootbridge-vor-hinweg-codex"
 echo 'REVIEWERS=codex' > "$DEST/guest/etc/termux-rootbridge.conf"; newhome
 check "REVIEWERS=codex: nichts von OpenCode in Claudes Home, Codex ist da" "0 nein nein nein ja" \
     "$RC $(exists "$DEST/home/claude/.local/share/opencode") $(exists "$DEST/home/claude/.config/opencode") $(exists "$DEST/home/claude/.opencode") $(exists "$DEST/home/claude/.codex/packages")"

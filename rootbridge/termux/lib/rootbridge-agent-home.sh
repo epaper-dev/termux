@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2154  # name, guest, tpl and new: set by the caller
+# shellcheck shell=sh disable=SC2154,SC2034  # name, guest, tpl and new: set by the caller; data_without: for the caller
 # rootbridge-agent-home.sh - what the home of an agent gets from /root of the guest at its first start: the one list for both variants.
 # Only functions, no program: with root its text is put before rootbridge-agent-start.sh, without root before what rootbridge separation
 # setup runs in the shared guest. The caller defines die and sets
@@ -16,6 +16,21 @@ codex_tool=".codex .local/bin/codex"
 opencode_tool=".opencode .config/opencode .local/share/opencode .local/state/opencode .local/share/opentui"
 codex_review=".codex/packages .codex/AGENTS.md .local/bin/codex"
 opencode_review=".opencode .local/state/opencode/model.json .local/share/opentui"
+
+# data_paths: sets paths to what goes along into a home that is there already (rootbridge separation on): of the lists above only the data, not the
+# programs and not what each home has for itself (SSH keys and settings of git of Codex and OpenCode)
+data_paths() {
+    case $name in
+        claude) paths="$shared .ssh .gitconfig .config/git .config/gh .claude .claude.json .local/state/claude"
+            # its reviewer OpenCode, which has folders of its own in the shared guest (rootbridge-separation-ahead.sh puts them in their place)
+            paths="$paths .config/claude-reviewer/opencode .local/share/claude-reviewer/opencode .local/state/claude-reviewer/opencode" ;;
+        codex) paths="$shared .codex" ;;
+        opencode) paths="$shared .config/opencode .local/share/opencode .local/state/opencode" ;;
+        *) die "unbekannter Agent: $name" ;;
+    esac
+}
+# below them stays out: Codex's login (above), programs and caches
+data_without=".codex/auth.json .codex/packages .claude/paste-cache .claude/shell-snapshots .claude/telemetry .claude/downloads .claude/cache .claude/session-env"
 
 # copy_path <path below /root>: from the template into the new home, if it is there. Every folder on the way must be a real
 # one (a link in the template could point out of it); the path itself is copied as it is, a link stays a link.

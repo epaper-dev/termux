@@ -14,6 +14,11 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **`rootbridge separation on` brings along what is new in the shared guest**, with and without root: for each agent its own conversations, memory, plans, settings and
+  logins (Codex keeps the login of its separated guest), for Claude also `/root/work`. The newer file counts, what it replaces is kept in
+  `/root/.rootbridge-vor-hinweg/<time>/`. When both sides changed the work it stops until `--keep-work` or `--take-work` decides; when something fails the agents
+  stay in the shared guest. `install.sh --separation` after a way back goes this way too, instead of asking for a new copy. Tests: `tests/test_separation_end.sh`,
+  `tests/test_separation_apps.sh`, `tests/test_install_separation.sh`, `tests/test_noroot.sh`.
 * **`/speak on|off|stop|all|short|status`**, typed in Claude Code, switches the reading aloud like the spoken sentences and never reaches Claude. Claude Code
   refuses a command that it does not know before any hook sees it, so the installer adds a managed skill (`/etc/claude-code/.claude/skills/speak`) with the protected
   files. With root: `rootbridge update`; without root and with separated agents it needs version 6 of the apps. Tests: `tests/test_speak.py`,
