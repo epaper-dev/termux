@@ -309,6 +309,9 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   slow e-reader (`perl-base` half installed), and every later run failed. The limit now counts for the download only, a
   half done installation is repaired first, and a run that did not succeed is reported at the next start. Tests:
   `tests/test_apt_upgrade.sh`.
+* **Recording your voice anew works in a separated session with root** (`rootbridge-speak --record`): the voice that root hands to the agents lies in a folder
+  of root, so nothing could be saved there. The new one now goes into the home of Claude and is used from the next text on; Codex keeps the one it was given.
+  Without root it always went into the home. With root: `rootbridge update`. Tests: `tests/test_speak.py`, `tests/test_agent_run.sh`.
 
 ### Added
 * **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:

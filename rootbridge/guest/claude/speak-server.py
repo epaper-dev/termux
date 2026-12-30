@@ -4,7 +4,8 @@
 Keeps the model and your voice loaded (loading takes about 5 s and 500 MB) and reads aloud for speak.py: a client connects
 to the socket, sends UTF-8 text and closes its sending side; the server answers with raw audio (16 bit signed, mono,
 24 kHz), sentence by sentence, and closes. One client at a time; when a client goes away (a stop ends the player), its
-text ends at the next sentence. A new recording of the voice is loaded with the next text. The server ends itself after
+text ends at the next sentence. A new recording of the voice is loaded with the next text, also one that comes to
+RB_SPEAK_OWN_VOICE (see speak.py), which goes before VOICE_WAV. The server ends itself after
 IDLE_SECONDS without a client (RB_SPEAK_SERVER_IDLE, for the tests): first its socket goes, so the next text starts a new
 server, then it answers the clients that connected just before.
 
@@ -27,7 +28,14 @@ THREADS = 4   # more are not faster on the A9
 # lower priority while it computes: it runs ahead of what is played, and at the normal one its threads slow down Claude
 # Code and Termux while it reads (play keeps the normal priority)
 NICE = 10
+OWN_VOICE = os.environ.get("RB_SPEAK_OWN_VOICE", "")
 SEED = 1      # the same text sounds the same every time
+
+
+def newest_voice(voice):
+    """The recording to read with, and its mtime."""
+    path = OWN_VOICE if os.path.exists(OWN_VOICE) else voice
+    return path, os.stat(path).st_mtime
 
 
 def serve(path, model, voice, lock_fd=None):
@@ -36,8 +44,8 @@ def serve(path, model, voice, lock_fd=None):
     except OSError:
         pass
     tts = TTS.from_pretrained(model, precision="int8", threads=THREADS)
-    voice_mtime = os.stat(voice).st_mtime
-    tts.set_voice(voice)
+    loaded = newest_voice(voice)
+    tts.set_voice(loaded[0])
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         os.unlink(path)   # one left by a server that was killed; under the start lock no other server binds
@@ -51,7 +59,7 @@ def serve(path, model, voice, lock_fd=None):
         os.close(int(lock_fd))   # it listens: the next start finds it
 
     def answer(conn):
-        nonlocal voice_mtime
+        nonlocal loaded
         with conn:
             conn.settimeout(None)
             text = b""
@@ -63,10 +71,10 @@ def serve(path, model, voice, lock_fd=None):
             if not text:
                 return   # a touch of the hook of a prompt (speak.py warm_server): it only keeps the server alive
             try:
-                mtime = os.stat(voice).st_mtime
-                if mtime != voice_mtime:
-                    tts.set_voice(voice)
-                    voice_mtime = mtime
+                newest = newest_voice(voice)
+                if newest != loaded:
+                    tts.set_voice(newest[0])
+                    loaded = newest
                 language = "de"   # speak.py sends another language first: \x01<language>\n
                 if text.startswith(b"\x01"):
                     head, _, text = text[1:].partition(b"\n")

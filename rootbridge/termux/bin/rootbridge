@@ -400,7 +400,7 @@ agent_run() {
     case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
     case " $RB_AUDIO " in *" mic "*) cmd="$cmd -b $top/audio/cookie-$agent:$RB_GUEST_COOKIE" ;; esac
     cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
-    case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE" ;; esac
+    case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE RB_SPEAK_OWN_VOICE=$RB_GUEST_OWN_VOICE" ;; esac
     case " $RB_AUDIO " in *" mic "*) cmd="$cmd PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$RB_GUEST_COOKIE" ;; esac
     [ -z "$RB_SOUND" ] || cmd="$cmd RB_SOUND=$RB_SOUND"
     [ "$RB_SOUND_MIC" != on ] || cmd="$cmd RB_SOUND_MIC=on"

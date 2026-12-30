@@ -201,7 +201,7 @@ check "Start: der Zustand der Gast-Skripte liegt im Ordner des Agenten" 1 "$(has
 check "Zustand: dem Agenten übereignet, nur er kommt hinein" "1 700" "$(grep -c "^chown 10209:10209 $DEST/state/claude" "$STUB_LOG") $(stat -c %a "$DEST/state/claude")"
 check "Start: kein Cookie, kein PulseAudio im Gast (der Ton geht über rootbridge-speak-play)" 0 "$(has "$call" 'pulse')"
 check "Start: kein /sdcard (die App hat kein Recht darauf)" 0 "$(has "$call" 'sdcard')"
-check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp RB_SPEAK_VOICE_SAMPLE=/usr/local/share/rootbridge-voice/voice.wav RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
+check "Start: Umgebung gesetzt, Programm am Ende" 1 "$(has "$call" '/usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=tmux-256color TMPDIR=/tmp RB_SPEAK_VOICE_SAMPLE=/usr/local/share/rootbridge-voice/voice.wav RB_SPEAK_OWN_VOICE=/root/.local/share/rootbridge/voice.wav RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/rootbridge-claude')"
 check "Start: kein Zugriff auf die Dateien von Termux (nur die gebundenen Ordner)" 0 "$(has "$call" " -b $T/home ")"
 check "Home: beim ersten Start aus der Vorlage gefüllt" login-of-claude "$(cat "$DEST/home/claude/.claude/credentials")"
 check "Home: dem Agenten übereignet" 1 "$(grep -c "^chown -hR 10209:10209 $DEST/home/.fill-claude" "$STUB_LOG")"
