@@ -157,6 +157,29 @@ class TestFiles(unittest.TestCase):
                    "cp /s/a /stage && cp /stage/a /data/d")
         self.check(["ok", "N /data/d", "C /data/d\t/stage/*"], "cd /stage && cp /stage/* /data/d")
 
+    def test_a_write_through_a_link_of_the_command_is_unclear(self):
+        # what is saved before the command runs is the file behind the old link, not the one that is overwritten
+        self.check(["unclear", "l /data/l", "n /data/l", "c /data/l\t/s/new", "F /data/l"], "ln -sfn /s/new /data/l && echo x > /data/l")
+        for command in ("ln -sf /s/new /data/l; echo x >> /data/l", "ln -sfn /s/dir /data/l\necho x > /data/l/conf",
+                        "ln -sfn /s/dir /data/l && rm -r /data/l/", "ln -sfn /s/dir /data/l && rm /data/l/x",
+                        "ln -s /s/conf /data/d/ && chmod 600 /data/d/conf", "ln -s -t /data/d /s/a /s/b && cp /x/b /data/d/b",
+                        "ln -s /s/conf /data/d/ && cp /x/conf /data/d", "cd /data && ln -s /s/conf && tee conf",
+                        "ln -sfn /s/dir /data/l && cp /x/a /data/l", "ln -sfn /s/dir /data/l && mv /x/a /data/l",
+                        "ln -s /s/new /data/t && mv -T /data/t /data/l && echo x > /data/l/conf",
+                        "ln /s/a /data/hard && echo x > /data/hard", "cp -s /s/a /data/l && echo x > /data/l",
+                        "ln -s /s/* /data/d/ && echo x > /data/d/conf", "ln -s /s/a /data/d/ && chmod 600 /data/d/*",
+                        "su -c 'ln -sfn /s/dir /data/l; echo x > /data/l/conf'", "ln -s /s/a '/data/l*' && echo x > '/data/l*'"):
+            with self.subTest(command=command):
+                self.assertEqual(plan(command)[0], "unclear")
+        for command in ("ln -sfn /s/new /data/l && ls /data/l/", "ln -sfn /s/new /data/l && cat /data/l > /data/out",
+                        "echo x > /data/l && ln -sfn /s/new /data/l", "ln -s /s/new /data/l && rm /data/l",
+                        "ln -s /s/a /data/bin/a && ln -s /s/b /data/bin/b", "ln -s /s/a /data/bin/ && chmod 755 /data/bin/b",
+                        "ln -s /s/new /data/t && mv -T /data/t /data/l", "ln -s /s/new /data/l && echo x > /data/lx",
+                        "ln -s /s/a '/data/l*' && echo x > /data/lx", "mv /s/a /data/b && chmod 600 /data/b",
+                        "cp /s/a /data/b && chmod 600 /data/b"):
+            with self.subTest(command=command):
+                self.assertEqual(plan(command)[0], "ok")
+
     def test_no_clobber_overwrites_nothing(self):
         self.check(["ok"], "cp -n /s/a /data/d", "cp --no-clobber /s/a /data/d", "cp -rn /s/a /s/b /data/d")
         self.check(["ok", "f /s/a"], "mv -n /s/a /data/d")

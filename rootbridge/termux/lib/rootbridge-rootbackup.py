@@ -3,7 +3,8 @@
 before it runs the command (rootbridge-rootbackup.sh).
 
 stdin: the command. stdout: "ok", or "unclear" (more may change than the lines below say: a script, a variable, a
-program it does not know, ...), then one line "<kind> <path>" each, the path possibly a shell pattern:
+program it does not know, a write through a link that the command makes itself: before it runs, that path leads to
+another file, ...), then one line "<kind> <path>" each, the path possibly a shell pattern:
   f  the content            n  the content, unless it is a folder (the destination of cp, mv, ln)
   l  the link itself, only if it is one (the destination of ln -n or -T and of mv -T: it replaces the link, not what it points to)
   c  "<folder> TAB <source>": what has the name of the source in such a destination (the dialog does not name it)
@@ -13,6 +14,7 @@ F, N, C: the same, and the command writes through a link there, so what that poi
 It reads the text only: what a program does that the command runs is not seen.
 """
 
+import fnmatch
 import posixpath
 import re
 import shlex
@@ -64,6 +66,8 @@ class Plan:
     def __init__(self):
         self.unclear = False
         self.lines = []
+        self.links = []        # the links that the commands before the one that is read may have made, also the hard ones
+        self.new_links = []    # those of the one that is read: they count from the next one on
         self.earlier = False   # a command before the one that is read may write: what a source pattern matches is not known
 
     def resolve(self, word, cwd):
@@ -98,12 +102,34 @@ class Plan:
         path = self.resolve(word, cwd)
         if path:
             self.note(kind + " " + path)
+            self.look_for_links(path, kind not in "fln")
+
+    def look_for_links(self, path, follows):
+        """unclear when path leads through a link that the command made: one of its folders, or (follows) the path itself."""
+        parts = path.split("/")
+        for end in range(2, len(parts) + (1 if follows else 0)):
+            if self.is_link("/".join(parts[:end])):
+                self.unclear = True
+
+    def is_link(self, path):
+        """The command may have made a link with this name; both may be patterns."""
+        return any(path == link or path.count("/") == link.count("/")
+                   and (fnmatch.fnmatchcase(path, link) or fnmatch.fnmatchcase(link, path)) for link in self.links)
+
+    def add_links(self, destination, sources, folder, cwd):
+        """The links that ln makes, or that mv and cp take along: what has the name of a source in destination, and destination
+        itself (folder: it surely is one)."""
+        destination = self.resolve(destination, cwd)
+        if destination:
+            names = [posixpath.basename(source.rstrip("/")).translate(LITERAL) for source in sources]
+            self.new_links += [destination.rstrip("/") + "/" + name for name in names] + ([] if folder else [destination])
 
     def add_move(self, destination, source, cwd):
         """One source of mv and where it goes."""
         source, destination = self.resolve(source, cwd), self.resolve(destination, cwd)
         if source and destination:
             self.note("v " + destination + "\t" + source)
+            self.look_for_links(destination, True)
 
     def add_into(self, kind, folder, source, cwd):
         """A source of cp, mv, ln: what has its name (or, for a pattern, the names it matches) in folder."""
@@ -121,6 +147,7 @@ class Plan:
         source, folder = self.resolve(source, cwd), self.resolve(folder, cwd)
         if source and folder:
             self.note(kind + " " + folder.rstrip("/") + "\t" + source)
+            self.look_for_links(folder.rstrip("/") + "/" + posixpath.basename(source), kind == "C")
 
 
 def strip_wrappers(words):
@@ -230,6 +257,12 @@ def add_copies(plan, name, sources, options, folder, through, cwd):
         destination = "."   # the link goes into the current folder
     else:
         return   # nothing is overwritten
+    links = sources
+    if name != "ln" and not (name == "cp" and has(options, r"--(symbolic-)?link|-[A-Za-z]*[ls]")):
+        links = [word for word in sources if plan.links and plan.is_link(plan.resolve(word, cwd) or "")]
+    if links:
+        is_folder = folder is not None or len(sources) > 1 or destination == "." or destination.endswith("/")
+        plan.add_links(destination, links, is_folder, cwd)
     if name in ("cp", "mv") and has(options, r"--no-clobber|-[A-Za-z]*n"):
         # nothing that is there is overwritten (not for ln: its -n is something else)
         for word in sources if name == "mv" else []:
@@ -282,6 +315,8 @@ def run(plan, words, cwd, depth):
         pass
     elif name in WRITERS:
         add_targets(plan, name, args, cwd)
+        plan.links += plan.new_links
+        plan.new_links = []
     else:
         plan.unclear = True   # its words do not show what it changes: a script, setprop, find -delete, ...
     return cwd
