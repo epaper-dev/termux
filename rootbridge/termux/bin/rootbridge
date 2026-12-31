@@ -699,38 +699,74 @@ cmd_stop() {
     return 0
 }
 
-# guest_has <path as seen from Termux>: a file of the guest. The tools in ~/.local/bin are links with an
-# absolute target INSIDE the guest, which does not resolve out here: the link itself counts.
-guest_has() { [ -x "$1" ] || [ -L "$1" ]; }
-
-# status_codex <guest root>: what the Codex part of the guest looks like, read from the files (nothing is started)
-status_codex() {
-    local root="$1" conf="$1/etc/termux-rootbridge.conf"
-    guest_has "$root/root/.local/bin/codex" && echo "Codex: ok" || echo "Codex: FEHLT"
-    if separated codex; then echo "Codex-Login: im eigenen Home von Codex, hier nicht geprüft"
-    elif [ -s "$root/root/.codex/auth.json" ]; then echo "Codex-Login: ok"
-    else echo "Codex-Login: FEHLT (rootbridge codex-login)"; fi
-    if [ "$TOOL_CLAUDE" = on ]; then
-        [ -n "$(ls -d "$root"/root/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ] \
-            && echo "Codex-Plugin: ok" || echo "Codex-Plugin: FEHLT"
-    fi
+# agent_state <claude|codex|opencode> <guest root, empty inside the guest>: the program of the agent, its login and, for Claude, its hooks,
+# read from the files (nothing is started, no login is shown). It runs here for the shared guest, and as text in the guest of each separated agent
+# (protect_text): so this one and the three below keep to what sh knows, and to TOOL_CODEX and TOOL_OPENCODE
+agent_state() {
+    local home="$2/root" login="FEHLT (in Claude: /login)"
+    [ -n "$2" ] || [ -x /usr/local/bin/androidsu ] || echo "androidsu für $1: FEHLT"
+    case $1 in
+        claude)
+            state_program "Claude Code" "$home/.local/bin/claude"
+            # a key or a cloud service takes the place of the login: only whether its name stands there counts
+            if [ -s "$home/.claude/.credentials.json" ]; then login=ok
+            elif grep -qsE 'apiKeyHelper|primaryApiKey|ANTHROPIC_(API_KEY|AUTH_TOKEN)|CLAUDE_CODE_(OAUTH_TOKEN|USE_)' "$home/.claude.json" \
+                "$home/.claude/settings.json" "$home/.claude/settings.local.json" "$2/etc/termux-rootbridge.conf"; then login="ok, über einen eigenen Schlüssel"; fi
+            echo "Claude-Login: $login"
+            if [ -f "$2/etc/claude-code/managed-settings.json" ]; then echo "Managed Settings: aktiv"
+            elif [ -f "$2/etc/claude-code/managed-settings.json.off" ]; then echo "Managed Settings: AUSGESCHALTET (guard-off)"
+            else echo "Managed Settings: FEHLT"; fi
+            state_review "$2"
+            ! grep -qsx 'MODS=on' "$2/etc/termux-rootbridge.conf" || echo "Plugins: AutoMode, Brewmod"
+            if [ "$TOOL_CODEX" = on ]; then
+                if [ -n "$(ls -d "$home"/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ]; then echo "Codex-Plugin: ok"
+                else echo "Codex-Plugin: FEHLT"; fi
+            fi ;;
+        codex)
+            state_program Codex "$home/.local/bin/codex"
+            if [ -s "$home/.codex/auth.json" ]; then echo "Codex-Login: ok"; else echo "Codex-Login: FEHLT (rootbridge codex-login)"; fi ;;
+        opencode)
+            state_program OpenCode "$home/.opencode/bin/opencode"
+            if [ -s "$home/.local/share/opencode/auth.json" ]; then echo "OpenCode-Login: ok"
+            else echo "OpenCode-Login: FEHLT (im OpenCode-Fenster: /connect)"; fi ;;
+    esac
 }
 
-# status_review <guest root>: the pre-commit review of Claude Code's commits (who reviews, switched off or missing)
-status_review() {
-    local root="$1" conf="$1/etc/termux-rootbridge.conf" who
+# state_program <name> <path>: the tools in ~/.local/bin are links with an absolute target INSIDE the guest, which does not resolve out
+# here: the link itself counts
+state_program() { if [ -x "$2" ] || [ -L "$2" ]; then echo "$1: ok"; else echo "$1: FEHLT"; fi; }
+
+# state_review <guest root>: the pre-commit review of Claude Code's commits (who reviews, switched off or missing)
+state_review() {
+    local conf="$1/etc/termux-rootbridge.conf" who
     who="$(sed -n 's/^REVIEWERS=//p' "$conf" 2>/dev/null | tail -n 1)"
-    if grep -qs 'codex-precommit-review' "$root/etc/claude-code/managed-settings.json"; then
+    who="${who:-codex}"
+    if grep -qs 'codex-precommit-review' "$1/etc/claude-code/managed-settings.json"; then
         if grep -qsx 'CODEX_PRECOMMIT=off' "$conf"; then
             echo "Pre-Commit-Review: AUSGESCHALTET (review-off)"
         else
-            echo "Pre-Commit-Review: aktiv: ${who:-codex} (Commits werden ohne Login des Prüfers blockiert)"
+            echo "Pre-Commit-Review: aktiv: $who (Commits werden ohne Login des Prüfers blockiert)"
+            [ -n "$1" ] || state_reviewers "$who"
         fi
-    elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then
+    elif [ -f "$1/etc/claude-code/managed-settings.json.off" ]; then
         echo "Pre-Commit-Review: AUSGESCHALTET (guard-off)"
     elif [ "$TOOL_CODEX" = on ] || [ "$TOOL_OPENCODE" = on ]; then
         echo "Pre-Commit-Review: FEHLT"
     fi
+}
+
+# state_reviewers <codex|opencode|codex,opencode>: a separated Claude calls them with logins of its own home. OpenCode beside Codex only
+# reviews when Codex has no quota left
+state_reviewers() {
+    case ",$1," in *,codex,*)
+        if [ -s /root/.codex/auth.json ]; then echo "Prüfer Codex: Login ok"
+        else echo "Prüfer Codex: Login FEHLT bei Claude (rootbridge codex-login)"; fi ;;
+    esac
+    case ",$1," in *,opencode,*)
+        if [ -s /root/.local/share/claude-reviewer/opencode/auth.json ] || [ -s /root/.local/share/opencode/auth.json ]; then echo "Prüfer OpenCode: Login ok"
+        elif [ "$1" = opencode ]; then echo "Prüfer OpenCode: Login FEHLT bei Claude"
+        else echo "Prüfer OpenCode: kein Login bei Claude, er springt nur ohne Codex-Kontingent ein"; fi ;;
+    esac
 }
 
 # --- voice: PulseAudio with the microphone for the guest (sox in the guest records from it) ---------------------
@@ -1113,12 +1149,17 @@ status_guard() {
     fi
 }
 
-# status_protected: the protected files, tried as each agent (protect check), and with root whether they are immutable. In a process of its own:
-# an error there does not end the status, and neither does an agent that does not answer
+# status_check: protect check for the status, once for all sections: STATUS_CHECK is what it says, STATUS_CHECK_RC how it ended. In a process of
+# its own: an error there does not end the status, and neither does an agent that does not answer
+status_check() {
+    STATUS_CHECK_RC=0
+    STATUS_CHECK="$(RB_AGENT_STATE=1 timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect check < /dev/null 2>&1)" || STATUS_CHECK_RC=$?
+}
+
+# status_protected: the protected files, tried as each agent (status_check), and with root whether they are immutable
 status_protected() {
-    local out line agent="" rc=0
-    out="$(timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect check < /dev/null 2>&1)" || rc=$?
-    case $rc in   # a check that failed always counts, whatever its lines below say
+    local out line agent=""
+    case $STATUS_CHECK_RC in   # a check that failed always counts, whatever its lines below say
         0) ;;
         124) echo "Schutz: NICHT fertig geprüft, keine Antwort in ${RB_STATUS_LIMIT:-90} Sekunden (rootbridge protect check)" ;;
         *) echo "Schutz: NICHT für alle Agenten bestätigt (rootbridge protect check)" ;;
@@ -1126,9 +1167,9 @@ status_protected() {
     while IFS= read -r line; do
         # "<agent>: <what>", more lines of the same agent, or before the first agent why nothing was checked
         if [[ "$line" =~ ^(claude|codex|opencode):\ (.*)$ ]]; then agent="${BASH_REMATCH[1]}"; line="${BASH_REMATCH[2]:-nicht geprüft: keine Antwort}"; fi
-        [ -n "$line" ] || continue
+        case $line in ""|"@ "*) continue ;; esac   # @: status_agents
         if [ -z "$agent" ]; then echo "Schutz: NICHT geprüft: $line"; else echo "Schutz $agent: ${line/#nicht geprüft/NICHT geprüft}"; fi
-    done <<< "$out"
+    done <<< "$STATUS_CHECK"
     ! app_way || return 0   # there the files lie in the app
     out="$(timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect status < /dev/null 2>&1)" || { echo "Unveränderbar: NICHT geprüft: $(head -n 1 <<< "$out")"; return 0; }
     line="$(sed -n 's/^protected=\([0-9]*\) immutable=\([0-9]*\)$/\1 \2/p' <<< "$out")"
@@ -1139,27 +1180,22 @@ status_protected() {
     esac
 }
 
-# status_guest <guest root>: the programs in the shared guest
+# status_agents: programs and logins of the separated agents, each read in its own home (status_check). One that said nothing is not fine
+status_agents() {
+    local agent lines
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        lines="$(sed -n "/^$agent: /,/^\(claude\|codex\|opencode\): /{ s/^$agent: @ /@ /; s/^@ //p; }" <<< "$STATUS_CHECK")"
+        printf '%s\n' "${lines:-Home von $agent: NICHT geprüft}"
+    done < "$RB_SEPARATION_FLAG"
+}
+
+# status_guest <guest root>: the programs and logins in the shared guest
 status_guest() {
-    local root="$1"
-    [ -x "$root$GUEST_BIN/androidsu" ] && echo "androidsu: ok" || echo "androidsu: FEHLT"
-    if [ "$TOOL_CLAUDE" = on ]; then
-        guest_has "$root/root/.local/bin/claude" && echo "Claude Code: ok" || echo "Claude Code: FEHLT"
-        if [ -f "$root/etc/claude-code/managed-settings.json" ]; then echo "Managed Settings: aktiv"
-        elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then echo "Managed Settings: AUSGESCHALTET (guard-off)"
-        else echo "Managed Settings: FEHLT"; fi
-        status_review "$root"
-        ! grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" || echo "Plugins: AutoMode, Brewmod"
-    else
-        echo "Claude Code: nicht Teil der Installation (--no-claude)"
-    fi
-    if [ "$TOOL_CODEX" = on ]; then status_codex "$root"; else echo "Codex: nicht Teil der Installation (--no-codex)"; fi
-    if [ "$TOOL_OPENCODE" = on ]; then
-        guest_has "$root/root/.opencode/bin/opencode" && echo "OpenCode: ok" || echo "OpenCode: FEHLT"
-        if separated opencode; then echo "OpenCode-Login: im eigenen Home von OpenCode, hier nicht geprüft"
-        elif [ -s "$root/root/.local/share/opencode/auth.json" ]; then echo "OpenCode-Login: ok"
-        else echo "OpenCode-Login: FEHLT (im OpenCode-Fenster: /connect)"; fi
-    fi
+    if [ -x "$1$GUEST_BIN/androidsu" ]; then echo "androidsu: ok"; else echo "androidsu: FEHLT"; fi
+    if [ "$TOOL_CLAUDE" = on ]; then agent_state claude "$1"; else echo "Claude Code: nicht Teil der Installation (--no-claude)"; fi
+    if [ "$TOOL_CODEX" = on ]; then agent_state codex "$1"; else echo "Codex: nicht Teil der Installation (--no-codex)"; fi
+    [ "$TOOL_OPENCODE" != on ] || agent_state opencode "$1"
 }
 
 # status_last: the last lines of the audit log, each cut to one line of the screen
@@ -1173,15 +1209,19 @@ status_last() {
 
 # cmd_status: all that there is to ask for, in one command. What needs the user is marked with "!" and stands once more at the end
 cmd_status() {
-    local root i
+    local root i STATUS_CHECK="" STATUS_CHECK_RC=0
     local -a STATUS_TODO=()
     echo "rootbridge $VERSION"
     echo; echo "Läuft gerade"
     status_rows < <(status_running)
     echo; echo "Schutz"
+    ! separated || status_check
     status_rows < <(status_guard)
-    echo; echo "$(! separated || echo "Gemeinsamer ")Gast ($DISTRO)$(! separated || echo ", Quelle für rootbridge update")"
-    if root="$(guest_root)"; then status_rows < <(status_guest "$root"); else status_rows <<< "Gast: FEHLT ($DISTRO nicht gefunden)"; fi
+    if separated; then echo; echo "Agenten, jeder im eigenen Home"; status_rows < <(status_agents); fi
+    echo; echo "$(! separated || echo "Gemeinsamer ")Gast ($DISTRO)"
+    if ! root="$(guest_root)"; then status_rows <<< "Gast: FEHLT ($DISTRO nicht gefunden)"
+    elif separated; then status_rows <<< "Vorlage für Updates: vorhanden (rootbridge update guest)"
+    else status_rows < <(status_guest "$root"); fi
     echo; echo "Sprache (/voice, Vorlesen)"
     if rb_audio; then
         status_rows < <(voice_status; command -v ptt >/dev/null 2>&1 && echo "ptt: ok" || echo "ptt: FEHLT"; voice_speak status)
@@ -2008,6 +2048,16 @@ agent_script() {
     agent_run "$agent" sh -c 'b=$1; shift; eval "$(printf %s "$b" | base64 -d)"' sh "$b64" "$@"
 }
 
+# protect_text <agent>: the check script; for the status (RB_AGENT_STATE=1) the state of the agent goes before it, in lines that begin with
+# "@ ", so that each agent is started only once
+protect_text() {
+    if [ "${RB_AGENT_STATE:-}" = 1 ]; then
+        declare -f agent_state state_program state_review state_reviewers
+        printf 'TOOL_CODEX=%s; TOOL_OPENCODE=%s\nagent_state %s "" < /dev/null 2>&1 | sed "s/^/@ /"\n' "$TOOL_CODEX" "$TOOL_OPENCODE" "$1"
+    fi
+    cat "$RB_LIB_DIR/rootbridge-protect-check.sh" || echo 'echo "FEHLER: das Prüfprogramm ließ sich nicht lesen"; exit 1'
+}
+
 # protect_check: for each separated agent, the check script (rootbridge-protect-check.sh) runs in the guest under its number and
 # tries to change the protected files; all of them have to fail. The script is the command itself (nothing the agent could
 # replace before it runs) and the list of the files comes on its standard input. An agent that cannot be started is not tested,
@@ -2025,7 +2075,7 @@ protect_check() {
     while read -r agent; do
         [ -n "$agent" ] || continue
         if app_way && ! list="$(app_protected "$(app_file "$RB_AGENT_PACKAGE.$agent")")"; then echo "$agent: nicht geprüft: die App nennt keine geschützten Dateien"; bad=1; continue; fi
-        if out="$(printf '%s\n' "$list" | ( RB_PROBE=1; agent_script "$agent" "$RB_LIB_DIR/rootbridge-protect-check.sh" "${own[@]}" ) 2>&1)"; then
+        if out="$(printf '%s\n' "$list" | ( RB_PROBE=1; agent_script "$agent" <(protect_text "$agent") "${own[@]}" ) 2>&1)"; then
             tested=$((tested + 1)); echo "$agent: $out"
         else
             case $out in *"ließ sich nicht vorbereiten"*|*"keine eigene Benutzernummer"*) echo "$agent: nicht geprüft: $out" ;; *) tested=$((tested + 1)); echo "$agent: $out" ;; esac

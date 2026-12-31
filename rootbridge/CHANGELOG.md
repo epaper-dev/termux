@@ -120,6 +120,10 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   needs you with `!` and names it once more at the end, or says "Alles in Ordnung". With separated agents it includes the check of the protected files: it tries as each
   agent to change them (`rootbridge protect check`, which stays), and with root it says whether they are immutable. An agent that gives no answer counts as not checked. Without
   root the check runs in the apps; without the separation there is none. Tests: `tests/test_agent_run.sh`, `tests/test_apps_noroot.sh`, `tests/test_codex.sh`.
+* **`rootbridge status` reads the programs and logins of the separated agents in their own homes.** It read the shared guest, which is only the source for updates then: "Alles
+  in Ordnung" could stand there while a separated agent had no login. Each agent now says it in the same start that checks the protected files; for Claude also its hooks and
+  the logins of its reviewers, without which its commits are blocked. An agent that says nothing counts as not checked. New for everybody: the login of Claude Code (a key
+  in its settings counts too). Only whether a login is there is read, not whether it is still valid. With and without root. Tests: `tests/test_agent_run.sh`, `tests/test_apps_noroot.sh`.
 * **The guest of proot-distro is called the shared guest** (was: the old guest) in the messages, the installer and the guides: without the separation all agents run in it
   together. The other one is the separated guest. The old guest is now only the one that a change of the distribution (`--distro`) leaves behind.
 * **`rootbridge stop` asks before it ends anything** (with and without root): on a terminal it names the running agents and the open shells of the guest

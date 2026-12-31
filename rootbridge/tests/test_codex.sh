@@ -594,6 +594,7 @@ ln -s /nonexistent "$G/root/.local/bin/claude"
 printf '#!/bin/bash\n' > "$G/usr/local/bin/androidsu"; chmod +x "$G/usr/local/bin/androidsu"
 rb bash "$T/bin/rootbridge" status
 check "status: Codex ok (Link mit Ziel im Gast zählt)"     1 "$(grep -c '^  Codex: *ok' "$T/out.txt")"
+check "status: Claude-Login fehlt"                         1 "$(grep -c '^! Claude-Login: *FEHLT (in Claude: /login)' "$T/out.txt")"
 check "status: Codex-Login fehlt"                          1 "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt")"
 check "status: was fehlt, ist markiert und steht am Ende noch einmal" "1 1 0" \
     "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt") $(sed -n '/^Zu tun:/,$p' "$T/out.txt" | grep -c '[0-9]\. Codex-Login: FEHLT (rootbridge codex-login)$') $(grep -c '^Alles in Ordnung' "$T/out.txt")"
