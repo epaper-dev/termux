@@ -38,7 +38,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
   start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
 * **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
-  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-6` (with proot 5.1.107.106). Test: `tests/test_voice.sh`.
+  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-7` (with proot 5.1.107.107). Test: `tests/test_voice.sh`.
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
   Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
   It works with the phone locked as well, after a second choice: the installer asks for it, `rootbridge voice headset` brings it up again. `SECURITY.md` says what
@@ -95,7 +95,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
   the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
 * "Schalte das Vorlesen ab" and "Schalte die Sprachausgabe ab" switch the reading off, like the sentences with "aus" (the first one reached Claude). Without root
-  and with separated agents this comes with the next version of the apps. Tests: `tests/test_speak.py`, `tests/test_voice.sh`.
+  and with separated agents it needs version 7 of the apps. Tests: `tests/test_speak.py`, `tests/test_voice.sh`.
 * **A phone without root is a variant of its own.** Termux always brings a `su`, a script that only looks for the real one, so every phone
   counted as rooted: the installer asked for keys and the separation, and commands failed late. Now the real `su` is looked for (never
   started), `--root` / `--no-root` (`PHONE_ROOT=auto|on|off`) decide it by hand, and without root the installer leaves out what cannot work,
@@ -133,7 +133,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 * **`rootbridge separation off` gives the microphone back to PulseAudio at once.** While the app of Claude records, PulseAudio has none; after the way back
   `rootbridge status` called it missing until the next start of Claude. When Termux lacks the permission, it says so. Test: `tests/test_separation_end.sh`.
 * **A plan is read aloud without its code**: commands, paths and keys in the text are left out, and so is a line that is mostly code; a single plain word in
-  code marks stays. Without root this comes with the next version of the agents' apps. Test: `tests/test_speak.py`.
+  code marks stays. Without root it needs version 6 of the agents' apps. Test: `tests/test_speak.py`.
 * **`rootbridge stop` waits until the sessions it ended are really gone** (up to 15 seconds; with separated agents as root, which sees them),
   so that a backup or an update right after it no longer refuses. Without root it waits for the sessions that Termux sees.
 * **`rootbridge backup --chats --work` and `restore` show in a terminal how far they are**, and Ctrl-C ends them with one line that says what is
