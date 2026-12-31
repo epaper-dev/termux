@@ -66,7 +66,7 @@ load() {
     fi
     dpkg-deb -x "$work/load.deb" "$work/deb"
 }
-load 0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa p/proot/proot_5.1.107.106_aarch64.deb
+load 5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3 p/proot/proot_5.1.107.107_aarch64.deb
 load 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d libt/libtalloc/libtalloc_2.6.0_aarch64.deb
 load 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb
 
