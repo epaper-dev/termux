@@ -157,8 +157,13 @@ for n in claude codex; do cp "$LIB/agents-apk/rootbridge-agent-$n.apk" "$INST/$P
 rb protect check
 check "protect check: die Liste kommt aus der App, jede Datei einmal" "0 2 2 4" "$RC $(called '^input /etc/x$') $(called '^input /usr/local/bin/y$') $(called '^input ')"
 check "protect check: nennt den Ordner, der dem Agenten gehört" 2 "$(called 'run .* /usr/local/bin$')"
+rb status
+check "status: prüft den Schutz auch ohne Root, in jeder App" "0 1 1 0" \
+    "$RC $(said '^  Schutz claude: *ok: gelaufen$') $(said '^  Schutz codex: *ok: gelaufen$') $(said 'Unveränderbar')"
 rm "$INST/$PKG.codex"; rb protect check
 check "protect check: eine App ohne Liste ist ein Fehler"   "1 1" "$RC $(said 'codex: nicht geprüft')"
+rb status
+check "status: eine App ohne Liste ist nicht geprüft und zu tun" "0 1 1" "$RC $(said '^! Schutz codex: *NICHT geprüft') $(said '[0-9]\. Schutz codex: NICHT geprüft')"
 rb protect
 check "protect: sagt, wo die Dateien liegen"                "0 1" "$RC $(said 'in den Apps der Agenten')"
 rb protect off

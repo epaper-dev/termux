@@ -157,6 +157,6 @@ mkdir -p "$G/etc"
 printf 'MODS=on\n' > "$G/etc/termux-rootbridge.conf"
 env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" BRIDGE_DIR="$T/bridge" RB_STORAGE_DIR="$T/no-storage" \
     bash "$T/bin/rootbridge" status > "$T/out.txt" 2>&1
-check "status: nennt AutoMode und Brewmod"                 1 "$(grep -c 'Plugins: *AutoMode und Brewmod' "$T/out.txt")"
+check "status: nennt AutoMode und Brewmod"                 1 "$(grep -c 'Plugins: *AutoMode, Brewmod' "$T/out.txt")"
 
 finish

@@ -594,19 +594,21 @@ ln -s /nonexistent "$G/root/.local/bin/claude"
 printf '#!/bin/bash\n' > "$G/usr/local/bin/androidsu"; chmod +x "$G/usr/local/bin/androidsu"
 rb bash "$T/bin/rootbridge" status
 check "status: Codex ok (Link mit Ziel im Gast zählt)"     1 "$(grep -c '^  Codex: *ok' "$T/out.txt")"
-check "status: Codex-Login fehlt"                          1 "$(grep -c 'Codex-Login: *FEHLT' "$T/out.txt")"
+check "status: Codex-Login fehlt"                          1 "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt")"
+check "status: was fehlt, ist markiert und steht am Ende noch einmal" "1 1 0" \
+    "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt") $(sed -n '/^Zu tun:/,$p' "$T/out.txt" | grep -c '[0-9]\. Codex-Login: FEHLT (rootbridge codex-login)$') $(grep -c '^Alles in Ordnung' "$T/out.txt")"
 check "status: Plugin ok"                                  1 "$(grep -c 'Codex-Plugin: *ok' "$T/out.txt")"
-check "status: Pre-Commit-Review fehlt ohne Hook"          1 "$(grep -c 'Pre-Commit-Review: *FEHLT' "$T/out.txt")"
+check "status: Pre-Commit-Review fehlt ohne Hook"          1 "$(grep -c '^! Pre-Commit-Review: *FEHLT' "$T/out.txt")"
 echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"x /usr/local/lib/termux-rootbridge/codex-precommit-review.py"}]}]}}' > "$G/etc/claude-code/managed-settings.json"
 echo '{}' > "$G/root/.codex/auth.json"
 rb bash "$T/bin/rootbridge" status
 check "status: Login ok mit auth.json"                     1 "$(grep -c 'Codex-Login: *ok' "$T/out.txt")"
 check "status: Pre-Commit-Review aktiv"                    1 "$(grep -c 'Pre-Commit-Review: *aktiv' "$T/out.txt")"
 rb bash "$T/bin/rootbridge" codex-off; rb bash "$T/bin/rootbridge" status
-check "status nach codex-off: AUSGESCHALTET"               1 "$(grep -c 'Pre-Commit-Review: *AUSGESCHALTET (review-off)' "$T/out.txt")"
+check "status nach codex-off: AUSGESCHALTET"               1 "$(grep -c '^! Pre-Commit-Review: *AUSGESCHALTET (review-off)' "$T/out.txt")"
 mv "$G/etc/claude-code/managed-settings.json" "$G/etc/claude-code/managed-settings.json.off"
 rb bash "$T/bin/rootbridge" status
-check "status nach guard-off: AUSGESCHALTET (guard-off)"   1 "$(grep -c 'Pre-Commit-Review: *AUSGESCHALTET (guard-off)' "$T/out.txt")"
+check "status nach guard-off: AUSGESCHALTET (guard-off)"   1 "$(grep -c '^! Pre-Commit-Review: *AUSGESCHALTET (guard-off)' "$T/out.txt")"
 printf 'TOOL_CODEX=off\n' > "$RBC"; rb bash "$T/bin/rootbridge" status
 check "status ohne Codex: nennt --no-codex"                1 "$(grep -c 'Codex: *nicht Teil der Installation (--no-codex)' "$T/out.txt")"
 printf 'TOOL_CLAUDE=off\n' > "$RBC"; rb bash "$T/bin/rootbridge" status

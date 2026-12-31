@@ -98,7 +98,7 @@ rm -f "$T/granted"   # the installer has asked for the microphone; "voice grant"
 # --- the commands
 printf 'SIDEKEY=on\n' > "$CONF"
 rb status
-check "status: Zeile zu Root, keine Tastenleser"         "0 1 0" "$RC $(said '^Root: *keins gefunden') $(said '^Tasten:')"
+check "status: Zeile zu Root, keine Tastenleser"         "0 1 0" "$RC $(said '^  Root: *keins gefunden') $(said 'sidekey-ptt')"
 rb voice assistant on
 check "voice assistant on: öffnet die Einstellungen"     "0 1" "$RC $(called '^am start -a android.settings.VOICE_INPUT_SETTINGS')"
 : > "$LOG"; "${envs[@]}" bash "$ROOT/termux/bin/rootbridge" voice headset > "$T/out" 2>&1 <<< j

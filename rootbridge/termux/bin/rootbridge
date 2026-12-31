@@ -8,7 +8,7 @@
 #                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
 #   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
 #   rootbridge stop [--yes]          stop the sessions, open shells of the guest and the daemon (asks first when any of them runs)
-#   rootbridge status                daemon, session, guest install, audit log
+#   rootbridge status                all in one: sessions, protection (tried as each agent), guest, voice, audit log; what needs you stands at the end
 #   rootbridge login <server>        `claude mcp login <server>` with browser hand-off
 #   rootbridge codex-login [args]    `codex login` with browser hand-off (--device-auth for no browser)
 #   rootbridge review-off | review-on  emergency switch for the pre-commit review (Claude Code restart; also codex-off | codex-on)
@@ -376,12 +376,13 @@ speak_seed() {
     : > "$marker"
 }
 
+RB_PROBE=""   # 1: only a check runs in the guest (protect check, status), who holds the microphone stays as it is
 agent_run() {
     local agent="$1" top="$RB_SEPARATION_DIR" term="${TERM:-}" cmd arg
     local -a groups=(-G 3003 -G "$RB_AGENT_GROUP")
     shift
     agent_prepare "$agent"
-    if [ "$agent" = claude ]; then voice_leave_source; fi
+    if [ "$agent" = claude ] && [ -z "$RB_PROBE" ]; then voice_leave_source; fi
     [[ "$term" =~ ^[A-Za-z0-9._-]+$ ]] || term=xterm-256color
     if app_way; then app_run "$agent" "$term" "$@"; fi
     # umask 007: what an agent leaves in /root/share is writable for the others (the group), and for nobody else
@@ -705,12 +706,13 @@ guest_has() { [ -x "$1" ] || [ -L "$1" ]; }
 # status_codex <guest root>: what the Codex part of the guest looks like, read from the files (nothing is started)
 status_codex() {
     local root="$1" conf="$1/etc/termux-rootbridge.conf"
-    guest_has "$root/root/.local/bin/codex" && echo "  Codex:               ok" || echo "  Codex:               FEHLT"
-    [ -s "$root/root/.codex/auth.json" ] && echo "  Codex-Login:         ok" \
-        || echo "  Codex-Login:         FEHLT (rootbridge codex-login)"
+    guest_has "$root/root/.local/bin/codex" && echo "Codex: ok" || echo "Codex: FEHLT"
+    if separated codex; then echo "Codex-Login: im eigenen Home von Codex, hier nicht geprüft"
+    elif [ -s "$root/root/.codex/auth.json" ]; then echo "Codex-Login: ok"
+    else echo "Codex-Login: FEHLT (rootbridge codex-login)"; fi
     if [ "$TOOL_CLAUDE" = on ]; then
         [ -n "$(ls -d "$root"/root/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ] \
-            && echo "  Codex-Plugin:        ok" || echo "  Codex-Plugin:        FEHLT"
+            && echo "Codex-Plugin: ok" || echo "Codex-Plugin: FEHLT"
     fi
 }
 
@@ -720,14 +722,14 @@ status_review() {
     who="$(sed -n 's/^REVIEWERS=//p' "$conf" 2>/dev/null | tail -n 1)"
     if grep -qs 'codex-precommit-review' "$root/etc/claude-code/managed-settings.json"; then
         if grep -qsx 'CODEX_PRECOMMIT=off' "$conf"; then
-            echo "  Pre-Commit-Review:   AUSGESCHALTET (review-off)"
+            echo "Pre-Commit-Review: AUSGESCHALTET (review-off)"
         else
-            echo "  Pre-Commit-Review:   aktiv: ${who:-codex} (Commits werden ohne Login des Prüfers blockiert)"
+            echo "Pre-Commit-Review: aktiv: ${who:-codex} (Commits werden ohne Login des Prüfers blockiert)"
         fi
     elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then
-        echo "  Pre-Commit-Review:   AUSGESCHALTET (guard-off)"
+        echo "Pre-Commit-Review: AUSGESCHALTET (guard-off)"
     elif [ "$TOOL_CODEX" = on ] || [ "$TOOL_OPENCODE" = on ]; then
-        echo "  Pre-Commit-Review:   FEHLT"
+        echo "Pre-Commit-Review: FEHLT"
     fi
 }
 
@@ -955,7 +957,7 @@ voice_assistant() {
 }
 
 voice_status() {
-    command -v pulseaudio >/dev/null 2>&1 || { echo "PulseAudio:    nicht installiert (pkg install pulseaudio)"; return 0; }
+    command -v pulseaudio >/dev/null 2>&1 || { echo "PulseAudio:    FEHLT, nicht installiert (pkg install pulseaudio)"; return 0; }
     local pids n=0 trouble
     if pids="$(voice_pids)"; then n="$(printf '%s' "$pids" | grep -c .)"; else echo "  WARNUNG:     pgrep -x pulseaudio schlug fehl"; fi
     if voice_running; then
@@ -975,7 +977,8 @@ voice_status() {
         trouble="$(APP_LIMIT="${APP_LIMIT:-20}" app_ask claude info 2>/dev/null)" || echo "  WARNUNG:     die App von Claude gibt keine Auskunft"
         trouble="$(sed -n 's/.*"microphoneTrouble":"\([^"]*\)".*/\1/p' <<< "$trouble")"
         [ -z "$trouble" ] || echo "  letzter Ausfall: $trouble"
-    else echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"; fi
+    elif [ "$VOICE" = on ]; then echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"
+    else echo "Mikrofon:      aus, nur Vorlesen (--no-voice)"; fi
 }
 
 # voice_speak <on|off|toggle|stop|status>: the switch for reading aloud is the file speak-off in the bridge directory
@@ -1070,76 +1073,126 @@ extras_start() {
     keys_start
 }
 
-cmd_status() {
-    local pid root reader
-    echo "rootbridge $VERSION"
-    if pid="$(daemon_pid)"; then
-        echo "Daemon:       läuft (PID $pid)"
-    else
-        echo "Daemon:       gestoppt"
-    fi
-    if rb_have_root; then echo "Root:         verfügbar (jede Anfrage fragt dich)"
-    else echo "Root:         keins gefunden, alles andere läuft (Telefon doch gerootet: bash install.sh --root)"; fi
-    local t shown=""
-    for t in claude codex opencode; do session_exists "$t" && shown="$shown '$(session_of "$t")'"; done
-    if [ -n "$shown" ]; then echo "Session:     $shown läuft"; else echo "Session:      keine"; fi
-    if [ "$GUEST_ISOLATE" = on ]; then echo "Gast:         abgeschottet (nur ~/.rootbridge sichtbar)"; else echo "Gast:         NICHT abgeschottet (GUEST_ISOLATE=off): Root-Dialog umgehbar"; fi
-    local gtitle="Gast ($DISTRO):"
-    if separated; then
-        # what Termux can see without root: the agents and where their copy is; the rest of it is root's (protect status, protect check)
-        echo "Trennung:     aktiv für $(tr '\n' ' ' < "$RB_SEPARATION_FLAG" | sed 's/ $//')"
-        if app_way; then echo "              ohne Root: jeder hat seine Kopie des Gastes in seiner App"
-        else echo "              Kopie des Gastes: $RB_SEPARATION_DIR (rootbridge protect status, protect check, update)"; fi
-        gtitle="Gemeinsamer Gast ($DISTRO), Quelle für rootbridge update (die Agenten laufen im getrennten Gast):"
-    fi
-    if root="$(guest_root)"; then
-        echo "$gtitle"
-        [ -x "$root$GUEST_BIN/androidsu" ] && echo "  androidsu:           ok" || echo "  androidsu:           FEHLT"
-        if [ "$TOOL_CLAUDE" = on ]; then
-            guest_has "$root/root/.local/bin/claude" && echo "  Claude Code:         ok" || echo "  Claude Code:         FEHLT"
-            if [ -f "$root/etc/claude-code/managed-settings.json" ]; then
-                echo "  Managed Settings:    aktiv"
-            elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then
-                echo "  Managed Settings:    AUSGESCHALTET (guard-off)"
-            else
-                echo "  Managed Settings:    FEHLT"
-            fi
-        else
-            echo "  Claude Code:         nicht Teil der Installation (--no-claude)"
-        fi
-        if [ "$TOOL_CODEX" = on ]; then
-            status_codex "$root"
-        else
-            echo "  Codex:               nicht Teil der Installation (--no-codex)"
-        fi
-        if [ "$TOOL_CLAUDE" = on ]; then
-            status_review "$root"
-            grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" \
-                && echo "  Plugins:             AutoMode und Brewmod (Claude Code lädt sie beim Start)"
-        fi
-        if [ "$TOOL_OPENCODE" = on ]; then
-            guest_has "$root/root/.opencode/bin/opencode" && echo "  OpenCode:            ok" || echo "  OpenCode:            FEHLT"
-            [ -s "$root/root/.local/share/opencode/auth.json" ] && echo "  OpenCode-Login:      ok" \
-                || echo "  OpenCode-Login:      FEHLT (im OpenCode-Fenster: /connect)"
-        fi
-    else
-        echo "${gtitle%:}:    nicht gefunden"
-    fi
-    if rb_audio; then
-        echo "Sprache (/voice, Vorlesen):"
-        voice_status | sed 's/^/  /'
-        command -v ptt >/dev/null 2>&1 && echo "  ptt:           ok" || echo "  ptt:           FEHLT"
-        voice_speak status | sed 's/^Vorlesen: /  Vorlesen:      /'
-    else
-        echo "Sprache:      nicht Teil der Installation (--no-voice, --no-speak)"
-    fi
-    for reader in $(key_readers); do
-        if pgrep -f "$reader" >/dev/null 2>&1; then echo "Tasten:       $reader läuft"; else echo "Tasten:       $reader gestoppt (rootbridge start)"; fi
+# status_rows: "Name: value" lines on the input, aligned. A value with a word in capitals (FEHLT, NICHT ...) is a problem: the line gets a "!", and
+# status names it once more at the end (STATUS_TODO)
+status_rows() {
+    local line name value mark
+    while IFS= read -r line; do
+        read -r name <<< "${line%%:*}"; read -r value <<< "${line#*:}"
+        case "$value " in
+            *FEHLT*|*FEHLER*|*NICHT*|*AUSGESCHALTET*) mark="!"; STATUS_TODO+=("$name: $value") ;;
+            *) mark=" " ;;
+        esac
+        case $name in WARNUNG) mark="!"; STATUS_TODO+=("$value") ;; esac
+        printf '%s %-19s %s\n' "$mark" "$name:" "$value"
     done
-    if [ -f "$BRIDGE_DIR/audit.log" ]; then
-        echo "Letzte Audit-Einträge:"
-        tail -n 5 "$BRIDGE_DIR/audit.log" | sed 's/^/  /'
+}
+
+# status_running: the daemon, the sessions and the key readers. Without a session nothing of it has to run
+status_running() {
+    local t reader shown="" later="startet mit der nächsten Sitzung"
+    for t in claude codex opencode; do ! session_exists "$t" || shown+="${shown:+, }$t"; done
+    echo "Sitzungen: ${shown:-keine}"
+    [ -z "$shown" ] || later="läuft NICHT (rootbridge start)"
+    if daemon_pid > /dev/null; then echo "Daemon: läuft"; else echo "Daemon: $later"; fi
+    for reader in $(key_readers); do
+        if pgrep -f "$reader" >/dev/null 2>&1; then echo "$reader: läuft"; else echo "$reader: $later"; fi
+    done
+}
+
+# status_guard: what keeps the agents away from Android and from their own rules
+status_guard() {
+    if rb_have_root; then echo "Root: verfügbar, jede Anfrage fragt dich"
+    else echo "Root: keins gefunden, alles andere läuft (Telefon doch gerootet: bash install.sh --root)"; fi
+    if [ "$GUEST_ISOLATE" = on ]; then echo "Gast: abgeschottet"; else echo "Gast: NICHT abgeschottet (GUEST_ISOLATE=off), der Root-Dialog lässt sich umgehen"; fi
+    if separated; then
+        echo "Trennung: an ($(rb_separated_agents | tr '\n' ' ' | sed 's/ $//'))"
+        status_protected
+    else
+        echo "Trennung: aus, alle Agenten teilen sich den Gast"
     fi
+}
+
+# status_protected: the protected files, tried as each agent (protect check), and with root whether they are immutable. In a process of its own:
+# an error there does not end the status, and neither does an agent that does not answer
+status_protected() {
+    local out line agent="" rc=0
+    out="$(timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect check < /dev/null 2>&1)" || rc=$?
+    case $rc in   # a check that failed always counts, whatever its lines below say
+        0) ;;
+        124) echo "Schutz: NICHT fertig geprüft, keine Antwort in ${RB_STATUS_LIMIT:-90} Sekunden (rootbridge protect check)" ;;
+        *) echo "Schutz: NICHT für alle Agenten bestätigt (rootbridge protect check)" ;;
+    esac
+    while IFS= read -r line; do
+        # "<agent>: <what>", more lines of the same agent, or before the first agent why nothing was checked
+        if [[ "$line" =~ ^(claude|codex|opencode):\ (.*)$ ]]; then agent="${BASH_REMATCH[1]}"; line="${BASH_REMATCH[2]:-nicht geprüft: keine Antwort}"; fi
+        [ -n "$line" ] || continue
+        if [ -z "$agent" ]; then echo "Schutz: NICHT geprüft: $line"; else echo "Schutz $agent: ${line/#nicht geprüft/NICHT geprüft}"; fi
+    done <<< "$out"
+    ! app_way || return 0   # there the files lie in the app
+    out="$(timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect status < /dev/null 2>&1)" || { echo "Unveränderbar: NICHT geprüft: $(head -n 1 <<< "$out")"; return 0; }
+    line="$(sed -n 's/^protected=\([0-9]*\) immutable=\([0-9]*\)$/\1 \2/p' <<< "$out")"
+    case "$line" in   # none is no problem by itself: not every file system knows the mark, and the check above says whether the files hold
+        *" 0") echo "Unveränderbar: nein, Besitzer und Rechte schützen (einschalten: rootbridge protect on)" ;;
+        "${line% *} ${line% *}") echo "Unveränderbar: ja" ;;
+        *) echo "Unveränderbar: NICHT alle Dateien, ${line#* } von ${line% *} (rootbridge protect on)" ;;
+    esac
+}
+
+# status_guest <guest root>: the programs in the shared guest
+status_guest() {
+    local root="$1"
+    [ -x "$root$GUEST_BIN/androidsu" ] && echo "androidsu: ok" || echo "androidsu: FEHLT"
+    if [ "$TOOL_CLAUDE" = on ]; then
+        guest_has "$root/root/.local/bin/claude" && echo "Claude Code: ok" || echo "Claude Code: FEHLT"
+        if [ -f "$root/etc/claude-code/managed-settings.json" ]; then echo "Managed Settings: aktiv"
+        elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then echo "Managed Settings: AUSGESCHALTET (guard-off)"
+        else echo "Managed Settings: FEHLT"; fi
+        status_review "$root"
+        ! grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" || echo "Plugins: AutoMode, Brewmod"
+    else
+        echo "Claude Code: nicht Teil der Installation (--no-claude)"
+    fi
+    if [ "$TOOL_CODEX" = on ]; then status_codex "$root"; else echo "Codex: nicht Teil der Installation (--no-codex)"; fi
+    if [ "$TOOL_OPENCODE" = on ]; then
+        guest_has "$root/root/.opencode/bin/opencode" && echo "OpenCode: ok" || echo "OpenCode: FEHLT"
+        if separated opencode; then echo "OpenCode-Login: im eigenen Home von OpenCode, hier nicht geprüft"
+        elif [ -s "$root/root/.local/share/opencode/auth.json" ]; then echo "OpenCode-Login: ok"
+        else echo "OpenCode-Login: FEHLT (im OpenCode-Fenster: /connect)"; fi
+    fi
+}
+
+# status_last: the last lines of the audit log, each cut to one line of the screen
+status_last() {
+    local when what code detail
+    tail -n 3 "$BRIDGE_DIR/audit.log" | while IFS=$'\t' read -r when what code detail; do
+        [ "$code" = 0 ] || what+=" ($code)"
+        echo "  ${when:8:2}.${when:5:2}. ${when:11:5}  $what  ${detail:0:40}"
+    done
+}
+
+# cmd_status: all that there is to ask for, in one command. What needs the user is marked with "!" and stands once more at the end
+cmd_status() {
+    local root i
+    local -a STATUS_TODO=()
+    echo "rootbridge $VERSION"
+    echo; echo "Läuft gerade"
+    status_rows < <(status_running)
+    echo; echo "Schutz"
+    status_rows < <(status_guard)
+    echo; echo "$(! separated || echo "Gemeinsamer ")Gast ($DISTRO)$(! separated || echo ", Quelle für rootbridge update")"
+    if root="$(guest_root)"; then status_rows < <(status_guest "$root"); else status_rows <<< "Gast: FEHLT ($DISTRO nicht gefunden)"; fi
+    echo; echo "Sprache (/voice, Vorlesen)"
+    if rb_audio; then
+        status_rows < <(voice_status; command -v ptt >/dev/null 2>&1 && echo "ptt: ok" || echo "ptt: FEHLT"; voice_speak status)
+    else
+        status_rows <<< "Sprache: nicht Teil der Installation (--no-voice, --no-speak)"
+    fi
+    if [ -f "$BRIDGE_DIR/audit.log" ]; then echo; echo "Zuletzt (alles: $BRIDGE_DIR/audit.log)"; status_last; fi
+    echo
+    if [ "${#STATUS_TODO[@]}" = 0 ]; then echo "Alles in Ordnung."; return 0; fi
+    echo "Zu tun:"
+    for i in "${!STATUS_TODO[@]}"; do echo "  $((i + 1)). ${STATUS_TODO[i]}"; done
 }
 
 cmd_login() {
@@ -1972,7 +2025,7 @@ protect_check() {
     while read -r agent; do
         [ -n "$agent" ] || continue
         if app_way && ! list="$(app_protected "$(app_file "$RB_AGENT_PACKAGE.$agent")")"; then echo "$agent: nicht geprüft: die App nennt keine geschützten Dateien"; bad=1; continue; fi
-        if out="$(printf '%s\n' "$list" | ( agent_script "$agent" "$RB_LIB_DIR/rootbridge-protect-check.sh" "${own[@]}" ) 2>&1)"; then
+        if out="$(printf '%s\n' "$list" | ( RB_PROBE=1; agent_script "$agent" "$RB_LIB_DIR/rootbridge-protect-check.sh" "${own[@]}" ) 2>&1)"; then
             tested=$((tested + 1)); echo "$agent: $out"
         else
             case $out in *"ließ sich nicht vorbereiten"*|*"keine eigene Benutzernummer"*) echo "$agent: nicht geprüft: $out" ;; *) tested=$((tested + 1)); echo "$agent: $out" ;; esac
