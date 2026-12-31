@@ -1112,7 +1112,7 @@ extras_start() {
 # status_rows: "Name: value" lines on the input, aligned. A value with a word in capitals (FEHLT, NICHT ...) is a problem: the line gets a "!", and
 # status names it once more at the end (STATUS_TODO)
 status_rows() {
-    local line name value mark
+    local line name value mark pad
     while IFS= read -r line; do
         read -r name <<< "${line%%:*}"; read -r value <<< "${line#*:}"
         case "$value " in
@@ -1120,7 +1120,8 @@ status_rows() {
             *) mark=" " ;;
         esac
         case $name in WARNUNG) mark="!"; STATUS_TODO+=("$value") ;; esac
-        printf '%s %-19s %s\n' "$mark" "$name:" "$value"
+        pad=$((18 - ${#name}))   # %-19s would count the bytes, and an umlaut has two
+        printf '%s %s:%*s %s\n' "$mark" "$name" "$((pad > 0 ? pad : 0))" "" "$value"
     done
 }
 
