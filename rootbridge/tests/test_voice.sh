@@ -181,6 +181,12 @@ check "voice start: startet PulseAudio"                   1 "$(calls '^pulseaudi
 check "voice start ohne Berechtigung: versucht die Quelle zu laden" 1 "$(calls '^pactl load-module module-sles-source$')"
 check "voice start ohne Berechtigung: Status meldet FEHLT" 1 "$(count "$T/out.txt" 'Mikrofon: *FEHLT')"
 check "voice start ohne Berechtigung: Exit 0"             0 "$RC"
+rb bash "$T/bin/rootbridge" status
+check "status: ein fehlendes Mikrofon ist zu tun"         1 "$(count "$T/out.txt" '[0-9]\. Mikrofon: FEHLT')"
+cp "$RBC" "$T/rbc.keep"; printf 'VOICE=off\nSPEAK=on\n' >> "$RBC"
+rb bash "$T/bin/rootbridge" status
+check "status: nur Vorlesen braucht kein Mikrofon"        "1 0" "$(count "$T/out.txt" '^  Mikrofon: *aus, nur Vorlesen') $(count "$T/out.txt" 'Mikrofon: *FEHLT')"
+cp "$T/rbc.keep" "$RBC"
 rb bash "$T/bin/rootbridge" voice start
 check "voice start bei laufendem PulseAudio: kein zweiter Start" 0 "$(calls '^pulseaudio --start')"
 
@@ -702,7 +708,7 @@ rm -f "$T/keys.fail" "$BRIDGE_DIR/prompt-clear"
 rb bash "$T/bin/rootbridge" help
 check "help nennt voice start|stop|status|grant"          1 "$(count "$T/out.txt" 'rootbridge voice start|stop|status|grant')"
 rb bash "$T/bin/rootbridge" status
-check "status (VOICE on): zeigt den Abschnitt Sprache"    1 "$(count "$T/out.txt" '^Sprache (/voice, Vorlesen):')"
+check "status (VOICE on): zeigt den Abschnitt Sprache"    1 "$(count "$T/out.txt" '^Sprache (/voice, Vorlesen)$')"
 printf 'VOICE=off\n' > "$RBC"
 rb bash "$T/bin/rootbridge" status
 check "status (VOICE off): nennt --no-voice"              1 "$(count "$T/out.txt" '--no-voice')"

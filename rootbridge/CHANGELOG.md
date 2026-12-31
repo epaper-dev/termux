@@ -116,6 +116,10 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   status when the separation or its way back could not be done.
 
 ### Changed
+* **`rootbridge status` is the one command to ask how things are.** It is in short sections now (what runs, protection, guest, voice, the last three audit lines), marks what
+  needs you with `!` and names it once more at the end, or says "Alles in Ordnung". With separated agents it includes the check of the protected files: it tries as each
+  agent to change them (`rootbridge protect check`, which stays), and with root it says whether they are immutable. An agent that gives no answer counts as not checked. Without
+  root the check runs in the apps; without the separation there is none. Tests: `tests/test_agent_run.sh`, `tests/test_apps_noroot.sh`, `tests/test_codex.sh`.
 * **The guest of proot-distro is called the shared guest** (was: the old guest) in the messages, the installer and the guides: without the separation all agents run in it
   together. The other one is the separated guest. The old guest is now only the one that a change of the distribution (`--distro`) leaves behind.
 * **`rootbridge stop` asks before it ends anything** (with and without root): on a terminal it names the running agents and the open shells of the guest

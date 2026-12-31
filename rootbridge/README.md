@@ -439,7 +439,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `codex` / `rootbridge attach codex` | attach to the Codex session `ubuntu-codex` (widget **Codex**; created if it is missing), in a Termux window of its own |
 | `ubuntu` / `rootbridge shell` | plain Ubuntu shell in this terminal (starts the daemon for `androidsu`, but no Claude Code and no tmux session; widget "Ubuntu") |
 | `rootbridge attach` | open the default tool: Claude Code, or Codex on an installation without Claude Code |
-| `rootbridge status` | daemon, session, guest install, last audit lines |
+| `rootbridge status` | everything in one command: what runs, the protection (with separated agents it tries as each one to change the protected files, like `protect check`; that takes a few seconds), the programs in the guest, voice, the last audit lines. What needs you is marked with `!` and stands once more at the end under "Zu tun" (to do) |
 | `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
 | `rootbridge agents-uninstall NAME\|--all` | takes the small agent apps off the phone again (asks, root; refused for an agent that still runs separated: `separation off` first) |
 | `rootbridge agents-install [--yes] [DIR]` | the small apps (`rootbridge-agent-<name>.apk`, signed with the key of the release set; without `DIR` it loads the ones that belong to this version (`agents-apk/prebuilt`)) that give Claude Code, Codex and OpenCode a user number with network and the shared storage: asks (not with `--yes`), then installs the missing ones as root. Without root Android asks for each one, and only the agents of this installation get one |

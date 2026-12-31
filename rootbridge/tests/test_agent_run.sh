@@ -73,6 +73,8 @@ cat > "$T/stubs/su" <<'STUB'
 if [ "$1" = -c ]; then shift; echo "su-root" >> "$STUB_LOG"; exec sh -c "$1"; fi
 echo "su-agent $*" >> "$STUB_LOG"
 echo "$PWD" >> "$STUB_LOG.folder"
+[ -z "${STUB_ANSWER:-}" ] || echo "$STUB_ANSWER"
+[ -z "${STUB_STATUS:-}" ] || exit "$STUB_STATUS"
 if [ -n "${STUB_MAGISK:-}" ]; then   # Magisk 27.0 on the A9: a pipe for the output and a terminal for the errors, and the output is lost
     if [ ! -t 1 ] && [ -t 2 ]; then echo lost; exit 1; fi
     if [ -t 1 ] && [ -t 2 ]; then echo "both on the terminal"; else echo "no terminal"; fi
@@ -731,11 +733,6 @@ printf 'DISTRO=debian\nVOICE=off\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHO
 run theme purple
 check "Theme: unbekanntes Wort: Fehler" 1 "$RC"
 
-# --- rootbridge status names the separation and the shared guest as the source
-run status
-check "Status: nennt die Trennung, ihre Agenten und die Kopie" "1 1" "$(grep -c '^Trennung:     aktiv für claude codex$' "$T/out.txt") $(grep -c "Kopie des Gastes: $DEST" "$T/out.txt")"
-check "Status: der Gast von proot-distro heißt gemeinsamer Gast (Quelle für update)" 1 "$(grep -c 'Gemeinsamer Gast (debian), Quelle für rootbridge update\|Gemeinsamer Gast (debian):    nicht gefunden' "$T/out.txt")"
-
 # --- rootbridge protect check: the check script is the command itself (no file in the exchange folder that the agent could replace)
 # and the list of the protected files comes on its standard input
 : > "$DEST/.complete"
@@ -773,5 +770,29 @@ check "Sitzung: Ausgabe und Fehler bleiben ein Terminal" 1 "$(grep -c 'both on t
 # an agent whose start cannot be prepared (no app, so no number) is not tested, and that is a failure, not a success
 STUB_APPS="claude:10209" run protect check
 check "Prüfung: Agent ohne App wird gemeldet, der Aufruf scheitert" "1 1" "$RC $(grep -c 'codex: nicht geprüft' "$T/out.txt")"
+
+# --- rootbridge status: the separation, the check of the protected files for each agent, the shared guest as the source, what is to be done
+STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: nennt die Trennung und ihre Agenten" 1 "$(grep -c '^  Trennung: *an (claude codex)$' "$T/out.txt")"
+check "Status: der Gast von proot-distro heißt gemeinsamer Gast (Quelle für update)" 1 "$(grep -c '^Gemeinsamer Gast (debian), Quelle für rootbridge update$' "$T/out.txt")"
+check "Status: die Prüfung der geschützten Dateien ist dabei, je Agent" "1 1" "$(grep -c '^  Schutz claude: *ok: 12 Dateien$' "$T/out.txt") $(grep -c '^  Schutz codex: *ok: 12 Dateien$' "$T/out.txt")"
+STUB_ANSWER=$'FEHLER: umbenennbar: /etc/x\nFEHLER: Rechte änderbar: /etc/x' run status
+check "Status: jede Lücke im Schutz ist markiert und steht am Ende noch einmal" "2 2" "$(grep -c '^! Schutz claude: *FEHLER: ' "$T/out.txt") $(grep -c '^! Schutz codex: *FEHLER: ' "$T/out.txt")"
+check "Status: ein Login, das im Home des Agenten liegt, fehlt nicht im gemeinsamen Gast" "1 0" "$(grep -c '^  Codex-Login: *im eigenen Home' "$T/out.txt") $(grep -c 'Codex-Login: *FEHLT' "$T/out.txt")"
+run status
+check "Status: keine Antwort eines Agenten zählt nicht als geschützt" 1 "$(grep -c '^! Schutz claude: *NICHT geprüft: keine Antwort$' "$T/out.txt")"
+STUB_ANSWER="connection timed out" STUB_STATUS=1 run status
+check "Status: eine gescheiterte Prüfung zählt, auch wenn ihre Meldung kein Warnwort hat" "1 1 0" \
+    "$(grep -c '^! Schutz: *NICHT für alle Agenten bestätigt' "$T/out.txt") $(grep -c '[0-9]\. Schutz: NICHT für alle' "$T/out.txt") $(grep -c '^Alles in Ordnung' "$T/out.txt")"
+RB_STATUS_LIMIT=0.01 run status
+check "Status: eine Prüfung, die nicht fertig wird, zählt nicht als geschützt" "1 0" "$(grep -c '^! Schutz: *NICHT fertig geprüft' "$T/out.txt") $(grep -c '^Alles in Ordnung' "$T/out.txt")"
+STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: eine bestandene Prüfung gibt keine Warnung" 0 "$(grep -c '^! Schutz' "$T/out.txt")"
+mkdir -p "$T/home/.cache"; : > "$T/home/.cache/rootbridge-app-microphone"
+run protect check; kept="$(exists "$T/home/.cache/rootbridge-app-microphone")"; run status; kept+=" $(exists "$T/home/.cache/rootbridge-app-microphone")"
+run agent-run claude /usr/local/bin/rootbridge-claude
+check "Prüfung und Status lassen, wer das Mikrofon hält; erst ein Start von Claude ändert es" "ja ja nein" "$kept $(exists "$T/home/.cache/rootbridge-app-microphone")"
+STUB_APPS="claude:10209" run status
+check "Status: ein Agent, der nicht geprüft ist, ist markiert und steht am Ende noch einmal" "0 1" "$RC $(grep -c '^! Schutz codex: *NICHT geprüft' "$T/out.txt")"
 
 finish

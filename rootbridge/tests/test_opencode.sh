@@ -228,7 +228,7 @@ printf 'REVIEWERS=opencode\n' > "$G/etc/termux-rootbridge.conf"
 echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"x /usr/local/lib/termux-rootbridge/codex-precommit-review.py"}]}]}}' > "$G/etc/claude-code/managed-settings.json"
 printf 'TOOL_CODEX=off\nTOOL_OPENCODE=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" status
-check "status: OpenCode ok, Login fehlt"                   "1 1" "$(count "$T/out.txt" 'OpenCode: *ok') $(count "$T/out.txt" 'OpenCode-Login: *FEHLT (im OpenCode-Fenster: /connect)')"
+check "status: OpenCode ok, Login fehlt"                   "1 1" "$(count "$T/out.txt" 'OpenCode: *ok') $(count "$T/out.txt" '^! OpenCode-Login: *FEHLT (im OpenCode-Fenster: /connect)')"
 check "status: Pre-Commit-Review nennt OpenCode"           1 "$(count "$T/out.txt" 'Pre-Commit-Review: *aktiv: opencode')"
 echo '{}' > "$G/root/.local/share/opencode/auth.json"
 rb bash "$T/bin/rootbridge" status
