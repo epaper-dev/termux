@@ -53,7 +53,7 @@ if action == "info":
 elif action == "run":
     with open(os.environ["LOG"], "a") as fh:
         fh.write("".join("input %s\n" % line.strip() for line in sys.stdin))
-    print("ok: gelaufen")
+    print(os.environ.get("STATE", "") + "ok: gelaufen")
 PY
 printf '#!/bin/bash\n[ "$1" = path ] && [ -e "$INST/$2" ] && echo "package:$INST/$2"\n' > "$T/stubs/pm"
 printf '#!/bin/bash\necho "open $1" >> "$LOG"\nn=${1##*-}; [ -e "$INST/no" ] || cp "$1" "$INST/%s.${n%%.apk}"\n' "$PKG" > "$T/stubs/termux-open"
@@ -160,6 +160,9 @@ check "protect check: nennt den Ordner, der dem Agenten gehört" 2 "$(called 'ru
 rb status
 check "status: prüft den Schutz auch ohne Root, in jeder App" "0 1 1 0" \
     "$RC $(said '^  Schutz claude: *ok: gelaufen$') $(said '^  Schutz codex: *ok: gelaufen$') $(said 'Unveränderbar')"
+export STATE=$'@ Claude-Login: ok\n@ Codex-Login: FEHLT (rootbridge codex-login)\n'; rb status; unset STATE
+check "status: auch ohne Root zählen die Logins im Home jedes Agenten" "2 2 1" \
+    "$(said '^  Claude-Login: *ok$') $(said '^! Codex-Login: *FEHLT (rootbridge codex-login)$') $(said '^  Schutz codex: *ok: gelaufen$')"
 rm "$INST/$PKG.codex"; rb protect check
 check "protect check: eine App ohne Liste ist ein Fehler"   "1 1" "$RC $(said 'codex: nicht geprüft')"
 rb status

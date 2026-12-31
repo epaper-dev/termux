@@ -73,6 +73,11 @@ cat > "$T/stubs/su" <<'STUB'
 if [ "$1" = -c ]; then shift; echo "su-root" >> "$STUB_LOG"; exec sh -c "$1"; fi
 echo "su-agent $*" >> "$STUB_LOG"
 echo "$PWD" >> "$STUB_LOG.folder"
+if [ -n "${STUB_STATE:-}" ]; then   # what the status asks each agent for: that part of the text runs, with the home and the guest of the copy
+    case $2 in 10209) home="$RB_SEPARATION_DIR/home/claude" ;; *) home="$RB_SEPARATION_DIR/home/codex" ;; esac
+    tr ' ' '\n' <<< "${*: -1}" | tail -n 1 | base64 -d | sed '/^# shellcheck shell=sh/,$d' \
+        | sed "s|\"\$2/root\"|\"$home\"|; s| /root/| $home/|g; s|\$[12]/etc|$RB_SEPARATION_DIR/guest/etc|g; s| /usr/local| $RB_SEPARATION_DIR/guest/usr/local|" | sh
+fi
 [ -z "${STUB_ANSWER:-}" ] || echo "$STUB_ANSWER"
 [ -z "${STUB_STATUS:-}" ] || exit "$STUB_STATUS"
 if [ -n "${STUB_MAGISK:-}" ]; then   # Magisk 27.0 on the A9: a pipe for the output and a terminal for the errors, and the output is lost
@@ -774,11 +779,34 @@ check "Prüfung: Agent ohne App wird gemeldet, der Aufruf scheitert" "1 1" "$RC 
 # --- rootbridge status: the separation, the check of the protected files for each agent, the shared guest as the source, what is to be done
 STUB_ANSWER="ok: 12 Dateien" run status
 check "Status: nennt die Trennung und ihre Agenten" 1 "$(grep -c '^  Trennung: *an (claude codex)$' "$T/out.txt")"
-check "Status: der Gast von proot-distro heißt gemeinsamer Gast (Quelle für update)" 1 "$(grep -c '^Gemeinsamer Gast (debian), Quelle für rootbridge update$' "$T/out.txt")"
+check "Status: der Gast von proot-distro heißt gemeinsamer Gast (Quelle für update)" "1 1" "$(grep -c '^Gemeinsamer Gast (debian)$' "$T/out.txt") $(grep -c '^  Vorlage für Updates: *vorhanden' "$T/out.txt")"
 check "Status: die Prüfung der geschützten Dateien ist dabei, je Agent" "1 1" "$(grep -c '^  Schutz claude: *ok: 12 Dateien$' "$T/out.txt") $(grep -c '^  Schutz codex: *ok: 12 Dateien$' "$T/out.txt")"
 STUB_ANSWER=$'FEHLER: umbenennbar: /etc/x\nFEHLER: Rechte änderbar: /etc/x' run status
 check "Status: jede Lücke im Schutz ist markiert und steht am Ende noch einmal" "2 2" "$(grep -c '^! Schutz claude: *FEHLER: ' "$T/out.txt") $(grep -c '^! Schutz codex: *FEHLER: ' "$T/out.txt")"
-check "Status: ein Login, das im Home des Agenten liegt, fehlt nicht im gemeinsamen Gast" "1 0" "$(grep -c '^  Codex-Login: *im eigenen Home' "$T/out.txt") $(grep -c 'Codex-Login: *FEHLT' "$T/out.txt")"
+check "Status: ein Agent, der nichts über sein Home sagt, ist markiert" "1 1" "$(grep -c '^! Home von claude: *NICHT geprüft$' "$T/out.txt") $(grep -c '^! Home von codex: *NICHT geprüft$' "$T/out.txt")"
+# programs and logins: those of the home of each agent count, not those of the shared guest
+row() { grep -c "^$1" "$T/out.txt"; }
+H="$DEST/home"; mkdir -p "$H/claude/.local/bin" "$H/claude/.codex" "$H/codex/.local/bin" "$H/codex/.codex" "$DEST/guest/etc/claude-code" "$DEST/guest/usr/local/bin"
+rm -rf "$H/claude/.claude/.credentials.json" "$H/claude/.local/share/opencode" "$H/claude/.local/share/claude-reviewer" "$H/claude/.codex/auth.json" "$H/codex/.codex/auth.json"
+rm -f "$H/claude/.claude/settings.json" "$H/claude/.claude.json" "$H/codex/.local/bin/codex"
+ln -sf /nowhere "$H/claude/.local/bin/claude"; printf 'x' > "$DEST/guest/usr/local/bin/androidsu"; chmod +x "$DEST/guest/usr/local/bin/androidsu"
+echo '{"hooks":"codex-precommit-review.py"}' > "$DEST/guest/etc/claude-code/managed-settings.json"; echo 'REVIEWERS=codex,opencode' > "$DEST/guest/etc/termux-rootbridge.conf"
+printf 'x' > "$R/.codex/auth.json"; printf 'x' > "$R/.claude/.credentials.json"
+STUB_STATE=1 STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: was im Home eines Agenten fehlt, ist zu tun, auch wenn es im gemeinsamen Gast liegt" "1 1 1 1 1 1" \
+    "$(row '  Claude Code: *ok$') $(row '! Claude-Login: *FEHLT (in Claude: /login)') $(row '! Codex: *FEHLT') $(row '! Codex-Login: *FEHLT (rootbridge codex-login)') $(row '! Prüfer Codex: *Login FEHLT bei Claude') $(row '  Prüfer OpenCode: *kein Login')"
+check "Status: der Schutz bleibt daneben lesbar" "1 1" "$(row '  Schutz claude: *ok: 12 Dateien$') $(row '  Schutz codex: *ok: 12 Dateien$')"
+for f in "$H/claude/.claude/.credentials.json" "$H/claude/.codex/auth.json" "$H/codex/.codex/auth.json" "$H/codex/.local/bin/codex"; do printf 'geheim' > "$f"; done
+chmod +x "$H/codex/.local/bin/codex"; rm "$R/.codex/auth.json" "$R/.claude/.credentials.json"
+STUB_STATE=1 STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: Logins in den Homes der Agenten zählen, ohne die des gemeinsamen Gastes" "1 1 1 1" \
+    "$(row '  Claude-Login: *ok$') $(row '  Codex: *ok$') $(row '  Codex-Login: *ok$') $(row '  Prüfer Codex: *Login ok$')"
+check "Status: der Inhalt eines Logins kommt nicht in die Ausgabe" 0 "$(grep -c geheim "$T/out.txt")"
+rm "$H/claude/.claude/.credentials.json"; echo '{"env":{"ANTHROPIC_API_KEY":"geheim"}}' > "$H/claude/.claude/settings.json"
+echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; rm "$DEST/guest/usr/local/bin/androidsu"
+STUB_STATE=1 STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: ein Schlüssel ersetzt das Login von Claude; OpenCode als einziger Prüfer braucht eins; androidsu fehlt" "1 1 0 1 0" \
+    "$(row '  Claude-Login: *ok, über einen eigenen Schlüssel$') $(row '! Prüfer OpenCode: *Login FEHLT') $(row '. Prüfer Codex') $(row '! androidsu für claude: *FEHLT') $(grep -c geheim "$T/out.txt")"
 run status
 check "Status: keine Antwort eines Agenten zählt nicht als geschützt" 1 "$(grep -c '^! Schutz claude: *NICHT geprüft: keine Antwort$' "$T/out.txt")"
 STUB_ANSWER="connection timed out" STUB_STATUS=1 run status
