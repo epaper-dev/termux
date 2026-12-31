@@ -801,6 +801,8 @@ chmod +x "$H/codex/.local/bin/codex"; rm "$R/.codex/auth.json" "$R/.claude/.cred
 STUB_STATE=1 STUB_ANSWER="ok: 12 Dateien" run status
 check "Status: Logins in den Homes der Agenten zählen, ohne die des gemeinsamen Gastes" "1 1 1 1" \
     "$(row '  Claude-Login: *ok$') $(row '  Codex: *ok$') $(row '  Codex-Login: *ok$') $(row '  Prüfer Codex: *Login ok$')"
+LC_ALL=C.UTF-8 STUB_STATE=1 STUB_ANSWER="ok: 12 Dateien" run status
+check "Status: die Werte stehen untereinander, auch hinter einem Namen mit Umlaut" "  Claude Code:        ok|  Prüfer Codex:       Login ok" "$(grep '^  Claude Code:\|^  Prüfer Codex:' "$T/out.txt" | paste -sd'|')"
 check "Status: der Inhalt eines Logins kommt nicht in die Ausgabe" 0 "$(grep -c geheim "$T/out.txt")"
 rm "$H/claude/.claude/.credentials.json"; echo '{"env":{"ANTHROPIC_API_KEY":"geheim"}}' > "$H/claude/.claude/settings.json"
 echo 'REVIEWERS=opencode' > "$DEST/guest/etc/termux-rootbridge.conf"; rm "$DEST/guest/usr/local/bin/androidsu"
