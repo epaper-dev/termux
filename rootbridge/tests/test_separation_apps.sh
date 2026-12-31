@@ -220,7 +220,7 @@ done
 rb "" agent-run opencode true
 check "Ein Agent ohne App: Meldung"                        "1 0" "$RC $(called ' run ')"
 rb "" status
-check "status nennt die Trennung ohne Root"                1 "$(said 'ohne Root: jeder hat seine Kopie')"
+check "status nennt die Trennung ohne Root"                "1 1" "$(said '^  Root: *keins gefunden') $(said '^  Trennung: *an (claude')"
 
 echo 'REVIEWERS=opencode' > "$OLD/etc/termux-rootbridge.conf"; sleep 1
 rb "" codex-login --device-auth
