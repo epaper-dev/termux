@@ -22,7 +22,8 @@
 #           the older file that it replaces is kept in /root/.rootbridge-vor-rueckfuehrung/<time>/. Nothing is deleted, no link is followed. The work
 #           folders of the other agents and the shared folder stay in the copy (work copies them). Run it again and it takes only
 #           what changed since.
-#   ahead   the shared guest, the owner and 0, 1 or 2, as for back: what the way ahead (rootbridge separation on) has to do; prints it, writes nothing.
+#   ahead   the shared guest, the owner and 0, 1 or 2, as for back: what the way ahead (rootbridge separation on) has to do; prints it. It writes
+#           nothing but the label of the links in a /root/work that goes along (own_label).
 #           The number is about the work folder of Claude in the separated guest: 1 it stays as it is, 2 /root/work of the shared guest takes its place
 #   ahead-mark  half: the work folder is being replaced now; whole: that failed, it is as before; after rootbridge-separation-ahead.sh what ahead said: the references for the next time
 #   remove  1 when the work folders may be thrown away with the rest, else 0: the folder of the separation is deleted (the copy of the
@@ -136,8 +137,15 @@ if [ "$action" = work ] || [ "$action" = back ] || [ "$action" = ahead ]; then
         case $keepwork in 0|1|2) ;; *) die "unerwartete Angabe" ;; esac
     fi
     [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$src/root" ] && [ ! -L "$src/root" ] || die "Der gemeinsame Gast ist nicht da: $src"
+    # Android lets Termux read a link only when the link has the label (SELinux) of Termux, and what root makes gets another one. Without root Termux
+    # makes everything itself: label stays empty. (The stat of Android follows a link: the label of a link cannot be compared, only set)
+    label=""
+    [ "$(id -u)" = "${owner%%:*}" ] || label=$(stat -c %C "$src/root" 2>/dev/null)
+    case $label in '?'|'(null)') label="" ;; esac
+    # own_label <copy>: the label of the shared guest for a folder that root copied there
+    own_label() { [ -z "$label" ] || chcon -hR "$label" "$1" || echo "Warnung: das Etikett von $1 ließ sich nicht setzen, Links darin sind im gemeinsamen Gast nicht lesbar" >&2; }
     if [ "$action" = ahead ]; then
-        # nothing is written here. "home <agent> <uid> <home> <work folder>": with root, where the files of each agent go. An agent that never ran
+        # nothing is written here, except for the label of links (below). "home <agent> <uid> <home> <work folder>": with root, where the files of each agent go. An agent that never ran
         # separated has no home yet: its first start takes it from /root of the copy (and the work from work/), so that is brought up to date.
         # "work replace|keep|none": what is to be done with the work folder of Claude, as a whole like on the way back
         c="$top/workdirs/claude"; tpl="$top/guest/root"
@@ -173,6 +181,10 @@ if [ "$action" = work ] || [ "$action" = back ] || [ "$action" = ahead ]; then
             else
                 workaction=replace
             fi
+        fi
+        # a way back of an earlier version left the links without the label: the shared guest could not pack them
+        if [ "$workaction" = replace ] && [ -n "$label" ]; then
+            find "$w" -type l -exec chcon -h "$label" {} + || echo "Warnung: das Etikett der Links in /root/work ließ sich nicht setzen" >&2
         fi
         echo "work $workaction"
         exit 0
@@ -220,6 +232,7 @@ if [ "$action" = work ] || [ "$action" = back ] || [ "$action" = ahead ]; then
             stage=$(mktemp -d "$src/root/.work-zurueck.XXXXXX") || { merge_end; die "Der Zwischenordner ließ sich nicht anlegen: nichts getan"; }
             # without root the folder is a copy already, made just now: it goes there itself
             { if [ -f "$top/.claude-newest" ]; then rmdir "$stage" && mv "$c" "$stage"; else cp -a "$c/." "$stage/"; fi; } && chown -hR "$owner" "$stage" || { merge_end; die "Die Arbeit von Claude ließ sich nicht kopieren: nichts getan"; }
+            own_label "$stage"
         fi
         # the homes: no caches and no programs (the shared guest has its own, they are big, and what an agent put there would run in the shared guest), no shell startup files (setup made them from
         # /etc/skel, the shared guest's own carry the aliases and settings of the user; a changed .bashrc goes beside it); the Claude work folder is the work folder
@@ -304,7 +317,7 @@ if [ "$action" = work ] || [ "$action" = back ] || [ "$action" = ahead ]; then
         # in a folder of its own (one that this run made: no file that was there is touched), then moved to its name; a link stays a
         # link (cp -a never follows one), and nothing of it is followed by chown -h
         tmpd="$(mktemp -d "$src/root/.separation-export.XXXXXX")" || die "Der Zwischenordner ließ sich nicht anlegen"
-        cp -a "$1" "$tmpd/x" && chown -hR "$owner" "$tmpd/x" && mv "$tmpd/x" "$dest" && rmdir "$tmpd" \
+        cp -a "$1" "$tmpd/x" && chown -hR "$owner" "$tmpd/x" && own_label "$tmpd/x" && mv "$tmpd/x" "$dest" && rmdir "$tmpd" \
             || { rm -rf "$tmpd"; die "$1 ließ sich nicht kopieren"; }
         found=$((found + 1))
     }

@@ -266,6 +266,10 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **The way back with root keeps the links of the work folder readable.** What `rootbridge separation off` and `separation work` copied as root had another label (SELinux) than
+  the files of Termux, and Android then refuses to read a link: git named the links as changed, and the next `rootbridge separation on` stopped with "Cannot readlink:
+  Permission denied". The copies get the label of the shared guest now, and `on` repairs the links in `/root/work` that an earlier way back left without it. Without
+  root Termux makes the files itself, nothing changes there. Seen on a Hisense A9 (Android 14). Test: `tests/test_separation_end.sh`.
 * **A root command that writes through a link which it makes itself is saved as well** (`ln -sfn new /x/l && echo … > /x/l`, only with root): the backup is made
   before the link moves, so it held the file behind the old link, and the one that was overwritten was lost. Now the file behind the new link is saved too; the
   dialog names it, or warns when the text does not tell where the link leads. If such a file is too large
