@@ -508,7 +508,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   phonemes in `[[…]]` (German forms like "gemergt" with a German spelling, "gemörtscht"); another word: a line there (word, tab, replacement),
   then `install-guest.sh` again (it overwrites the installed copy next to `speak.py`).
   **In your own voice:** `setup-guest.sh` also installs Articulino (`/opt/articulino`, about 230 MB); record your voice in the guest
-  with `rootbridge-speak --record` (speak calmly for about 10 s; in a separated session of Claude the new recording is for Claude only and stays in its home). From then on a small server (`speak-server.py`, about 500 MB while it
+  with `rootbridge-speak --record` (speak calmly for about 10 s; in a separated session of Claude the new recording is for Claude only; `rootbridge separation off` takes it along into the shared guest when it is newer, `on` brings none back). From then on a small server (`speak-server.py`, about 500 MB while it
   runs, it ends after 30 minutes without a text) reads with your voice; the first text after its start takes about 9 s longer; sending a prompt therefore starts it in the background (and keeps a running one), so it is ready when the answer comes. Without
   a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`), when you said "nie" to the recording or with `bash install.sh --piper`
   (one already there stays; after "nie" it comes with the next `bash install.sh --setup`, which the answer names); until

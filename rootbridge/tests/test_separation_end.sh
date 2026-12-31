@@ -28,7 +28,13 @@ mkdir -p "$OLD/tmp"; printf 'old-work' > "$DEST/work/old.txt"; mkdir -p "$DEST/s
 cat > "$T/stubs/su" <<'STUB'
 #!/bin/bash
 [ "$1" = -c ] && shift
+[ -z "${STUB_ROOT:-}" ] || export PATH="$STUB_ROOT:$PATH"   # root has another number than Termux
 exec sh -c "$1"
+STUB
+mkdir -p "$T/root-stubs"; printf '#!/bin/bash\necho 0\n' > "$T/root-stubs/id"
+cat > "$T/stubs/chcon" <<'STUB'
+#!/bin/bash
+echo "chcon $*" >> "$STUB_LOG"
 STUB
 cat > "$T/stubs/chown" <<'STUB'
 #!/bin/bash
@@ -41,6 +47,7 @@ STUB
 cat > "$T/stubs/stat" <<STUB
 #!/bin/bash
 if [ "\$1" = -c ] && [ "\$2 \$3" = "%u $DEST" ]; then echo "\${STUB_TOP_UID:-$(id -u)}"; exit 0; fi
+[ "\$*" != "-c %C $OLD/root" ] || { echo "\${STUB_LABEL:-?}"; exit 0; }
 case "\$*" in "-c %u $DEST/home/claude") echo 10209; exit 0 ;; "-c %u $DEST/home/codex") echo 10210; exit 0 ;; esac
 exec "$(command -v stat)" "\$@"
 STUB
@@ -57,7 +64,7 @@ cat > "$T/stubs/lsattr" <<'STUB'
 [ "${STUB_IMMUTABLE:-0}" = 1 ] && echo "----i---------e------- $2/stuck-file"
 exit 0
 STUB
-chmod +x "$T/bin/rootbridge" "$T/stubs/"*
+chmod +x "$T/bin/rootbridge" "$T/stubs/"* "$T/root-stubs/id"
 export STUB_LOG="$T/stub.log"
 : > "$STUB_LOG"
 
@@ -424,9 +431,29 @@ rm "$DEST/.ahead-half"; run j on --keep-work
 check "... danach geht auch --keep-work" "0 nein" "$RC $([ -e "$W/there5.txt" ] && echo ja || echo nein)"
 run j off --keep-work; run j on --take-work; run j off
 
+# --- as root: Android lets Termux read a link only with the label of Termux, and what root makes has another one
+LABEL=u:object_r:app_data_file:s0:c0,c257,c512,c768
+as_root() { STUB_ROOT="$T/root-stubs" STUB_TOP_UID=0 STUB_LABEL="$LABEL" run "$@"; }
+labels() { grep -c "^chcon $1$" "$STUB_LOG"; }
+: > "$STUB_LOG"; run j on; run j off --take-work
+check "off ohne Root: Termux legt alles selbst an, kein Etikett wird gesetzt" "0 0" "$RC $(labels '.*')"
+as_root j on; printf 'x' > "$W/for-the-label.txt"; ln -sfn there.txt "$W/a-link"; : > "$STUB_LOG"
+as_root j off --take-work
+check "off mit Root: die Arbeit bekommt das Etikett des gemeinsamen Gastes, bevor sie an ihren Platz kommt" "0 1 ja" \
+    "$RC $(labels "-hR $LABEL $S/.work-zurueck\.[^/]*" ) $([ -L "$S/work/a-link" ] && echo ja || echo nein)"
+sleep 1; printf 'x' > "$S/work/from-there.txt"; : > "$STUB_LOG"
+as_root j on
+check "on mit Root: Links, die ein früherer Rückweg gesperrt hat, bekommen vorher das Etikett; nur die Links" "0 1 ja" \
+    "$RC $(grep "^chcon " "$STUB_LOG" | grep -c "^chcon -h $LABEL .*$S/work/a-link") $(grep -q '^chcon.*from-there' "$STUB_LOG" && echo nein || echo ja)"
+: > "$STUB_LOG"; as_root j off; as_root j on
+check "on mit Root, /root/work unverändert: an den Links wird nichts gesetzt (es wäre eine Änderung)" "0 0" "$RC $(labels "-h .*")"
+STUB_LABEL='?' STUB_ROOT="$T/root-stubs" STUB_TOP_UID=0 run j off --take-work
+check "off mit Root, kein Etikett zu lesen: ohne chcon weiter" "0 0" "$RC $(labels '-hR ? .*')"
+
 # --- work: the work of the agent goes into the shared guest, owned by Termux; the empty folder of codex is skipped; nothing overwritten
-run j work
+as_root j work
 check "work: Erfolg" 0 "$RC"
+check "work mit Root: jeder der drei Ordner bekommt das Etikett des gemeinsamen Gastes" 3 "$(labels "-hR $LABEL .*separation-export\.[^/]*/x")"
 check "work: ein vorhandener Ordner mit dem Namen .part wird nicht angefasst, kein Zwischenordner bleibt" "keep 0" "$(cat "$OLD/root/work-from-claude.part/f") $(find "$OLD/root" -maxdepth 1 -name '.separation-export*' | wc -l)"
 check "work: die Arbeit von claude liegt im gemeinsamen Gast" "work-of-claude" "$(cat "$OLD/root/work-from-claude/proj/file.txt" 2>/dev/null)"
 check "work: ein Link bleibt ein Link (nicht gefolgt)" "ja" "$([ -L "$OLD/root/work-from-claude/proj/link" ] && echo ja || echo nein)"
