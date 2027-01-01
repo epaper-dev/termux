@@ -1,14 +1,14 @@
-# What is inside the apps (looked at with `python3 -I`, zipfile, 2026-12-31)
+# What is inside the apps (looked at with `python3 -I`, zipfile, 2027-01-01)
 
-The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 7, built from commit 3ba1ba82.
+The apps lie in the release that `RELEASE` names, so this is what a reader can check without loading them. Version 8, built from commit 7ad1957c.
 
 ## The code and the files
 
 The same in every app of this version, byte for byte: `classes.dex`, and under `lib/arm64-v8a/` the rest. The third column says where a file comes from, or its place in the
 guest. Those with a place in the guest are what `../make-guest-files.sh` makes from `../../guest` (made again from that commit and compared: equal; its list needs the sorting of `LC_ALL=C.UTF-8`). The files of Termux are
-equal to the ones in the packages whose checksums `../build.sh` names. New against version 6 are `speak.py`, `speak-server.py` and proot (5.1.107.107);
-`classes.dex` and all other files are the same. In the three apps only the manifest and the signature differ.
-Version 7 was not tried on a phone when this was written.
+equal to the ones in the packages whose checksums `../build.sh` names. New against version 7 are `rootbridge-update` and the twelve `managed-settings.json`;
+`classes.dex`, proot and all other files are the same. In the three apps only the manifest and the signature differ.
+Version 8 was not tried on a phone when this was written.
 
 ```
 96860d78f55a8ad3d4146eb704ae3935c876ec0a0b44d77316a0c63f2ce304d5  classes.dex  ../src, built by ../build.sh
@@ -39,19 +39,19 @@ c3284609e0a744fcadd7b2f6316006e809a12c81e003e9c19abe18c0170a428a  librbf-rootbri
 4b0ae52b083e8c52a9775b4acc677a3acf96f9a3e14596961e1e714a062d1c09  librbf-rootbridge-ptt-watch.so  /usr/local/bin/rootbridge-ptt-watch
 6922f2f5268faf9b1f11f6225054931c41a2a31fe97ac0d8edd502dd92130350  librbf-rootbridge-speak-play.so  /usr/local/bin/rootbridge-speak-play
 7dc8d14c449b82be7f950fe4879f0eb843a70437aba733fd84d144d63ac36aaf  librbf-rootbridge-speak.so  /usr/local/bin/rootbridge-speak
-14f646cb3347117ab6226344b530fd74d39489de96bbdede2069849903a7e101  librbf-rootbridge-update.so  /usr/local/bin/rootbridge-update
-c3d03e2d23c5d34d9ac306eb33925dbbe64880914f57e5788f6a26064717cf22  librbf-settings-codex-review-managed-settings.json.so  /etc/claude-code/managed-settings.json
-482e7b4b1ed8f4e139f6de1315efb76cebf71470551445dc794238308356284e  librbf-settings-codex-review-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
-883fb78fda82a5423105c0fb8b7a2854701c966b37c1389c1ed375b5a2822c42  librbf-settings-codex-review-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
-6938fa1d4ed01f97892c096f3d8155395ad5d7e38b783542e186383d35a338bd  librbf-settings-codex-review-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
-1ac56cabe63d51ce5bc1dd415b54ec015c6c78dc7e35cbbd9ac112063dbfc2f7  librbf-settings-managed-settings.json.so  /etc/claude-code/managed-settings.json
-1805a6688772ac06f7cf989a8f5fc39ecbfda78ee15bcf02df79e6467fb993ed  librbf-settings-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
-a7a5580a13001db47b1547e282cf2f71f7b3211284ff4e7ffa1f41df4013d77e  librbf-settings-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
-d3c84b5b88580583832fbba3820b3ffd9a7992cc856b6b876b2b9fa546d9af7d  librbf-settings-review-managed-settings.json.so  /etc/claude-code/managed-settings.json
-4bf0dddd1c34eae0f22cb2ea54807de6b4b8dbe96f91267f15a7ed16c3d1670a  librbf-settings-review-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
-bbed19cbc870cb28fbbca6ee5ebe55c0d70fbf2bbc8bf8e4fef560b7dafca6c0  librbf-settings-review-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
-8d2c689d2cf5e274e96e04972ae4ca90d7c2706eecc36463bf8dfff2ce372954  librbf-settings-review-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
-001f1fec191bf9d9ec18dc22d8febe390ece3c16eb6205dda2e6d935b2868625  librbf-settings-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+a36698efebd029287ae49fa602a80f9cc20d75299b50c8127919b29e241b95d0  librbf-rootbridge-update.so  /usr/local/bin/rootbridge-update
+fdda951a9e8ab8fdc656444dba57bec2c95658c8f109339fcef249abfecfe644  librbf-settings-codex-review-managed-settings.json.so  /etc/claude-code/managed-settings.json
+fd65de7f29a7937d95b05ebc312c05cd94c20ae7f295b8911b1957c16f6714ff  librbf-settings-codex-review-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
+467a481bf86cfb35dc4323272f2601859023cff2589a3cfca84c6662e7de1f0c  librbf-settings-codex-review-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+559f91b689c859cf8c89f5afa4065e687817e393b8cd1b71a83533260afb55e7  librbf-settings-codex-review-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+03a9361426aace3c0a9af23d0da572627db1326b5933f06ee23fee912cdeb4b7  librbf-settings-managed-settings.json.so  /etc/claude-code/managed-settings.json
+1f64ec4d963e486455df911da1dda8722f5a18687f7a57375f2829c456fd42ae  librbf-settings-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
+30be4a05f644287fc262a05c6bfeff9798b85f3a582cb22ae47bc3e2200c933a  librbf-settings-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+972136a832bad0b1b01f31e3ec4e927f4a2989e7b973c1bbc73f8700fe742e11  librbf-settings-review-managed-settings.json.so  /etc/claude-code/managed-settings.json
+7ac6bfec6d28f9b56f38de7f56cee97691a9636cbab17fb2bfad36f1959b0810  librbf-settings-review-mods-managed-settings.json.so  /etc/claude-code/managed-settings.json
+325368f6ed7b86691ee2ab43451d5998b691de111fe4180cdee41787b4e710fa  librbf-settings-review-mods-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+de35c2b6a12186dff2010779b55e55fda2e116824ebaf12b5d38d2ce778740e5  librbf-settings-review-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
+704869f038ec7d78ae2fefb72c7e99b75d643dfbbc1cbe8fc50aebe50ce96ce0  librbf-settings-speak-managed-settings.json.so  /etc/claude-code/managed-settings.json
 9fea66f004b9eb72c50bf21e4e940e46dec03c69c55ae5810d87ac851233be6c  librbf-speak-english.txt.so  /usr/local/lib/termux-rootbridge/speak-english.txt
 a413734c0ff0f26a3b1fde8527fa08b3b3b442e9d9446643b95b7f232037ecc7  librbf-speak-server.py.so  /usr/local/lib/termux-rootbridge/speak-server.py
 3cbf642fb922c1133a00ed6c28ece01a362b929e6435fa67e1d2885d1cd9cec2  librbf-speak.py.so  /usr/local/lib/termux-rootbridge/speak.py
@@ -71,10 +71,10 @@ Decoded from the apps; the source is `../AndroidManifest.xml.in`. `../build.sh` 
 
 ### `rootbridge-agent-claude.apk`
 
-SHA-256 `351b344fa0d8132962b379acd72bb8634842d73af46cc4aa5332b70f1ce743ba`
+SHA-256 `aaa9e869f7dc706dffce53fcd791984fcd4971f4b28df219979b90e5fe11f861`
 
 ```
-<manifest android:versionCode="7" android:versionName="7.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="8" android:versionName="8.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.claude" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -93,10 +93,10 @@ SHA-256 `351b344fa0d8132962b379acd72bb8634842d73af46cc4aa5332b70f1ce743ba`
 
 ### `rootbridge-agent-codex.apk`
 
-SHA-256 `4dc1a3a05b03125cd5c8de667bf10afd4445fa4fcf19f14bc7dbbbe5183390c6`
+SHA-256 `bcf44ed06ad08f3a40717abdce0b8f0d4ec5428e6e2cf47b161a178b6cbb8d20`
 
 ```
-<manifest android:versionCode="7" android:versionName="7.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="8" android:versionName="8.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.codex" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">
@@ -114,10 +114,10 @@ SHA-256 `4dc1a3a05b03125cd5c8de667bf10afd4445fa4fcf19f14bc7dbbbe5183390c6`
 
 ### `rootbridge-agent-opencode.apk`
 
-SHA-256 `af4e200dc02822ced8d347d79ab5e869c4bfd56d36819034373bf63e392dd162`
+SHA-256 `294350cb391f6ae2eb77e14d7d3871567ea1025606231bd87c5d920435239e78`
 
 ```
-<manifest android:versionCode="7" android:versionName="7.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
+<manifest android:versionCode="8" android:versionName="8.0" android:compileSdkVersion="37" android:compileSdkVersionCodename="DEV" package="dev.epaper.rootbridge.agent.opencode" platformBuildVersionCode="37" platformBuildVersionName="DEV">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28">
   <uses-permission android:name="android.permission.INTERNET">
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE">

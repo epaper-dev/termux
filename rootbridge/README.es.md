@@ -433,7 +433,7 @@ configuración (`EFFORT_AUTO`).
 
 La configuración gestionada hace además que Brewmod se ejecute después de todos los demás plugins (`appendPlugins`; tus propias entradas se
 quedan). Si no, AutoMode toma el esfuerzo que Brewmod sube en el modo de planificación por una elección tuya y deja de elegirlo. Sin root y con
-agentes separados esta configuración está en la app de Claude, así que allí llega con la próxima versión de las apps.
+agentes separados esta configuración está en la app de Claude, así que allí llega con la versión 8 de las apps.
 
 ## Mensajes de tus otras sesiones
 
