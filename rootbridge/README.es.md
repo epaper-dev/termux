@@ -425,6 +425,10 @@ repositorio y siguen la rama por defecto de sus repositorios cuando se descargan
 automática del esfuerzo de versiones anteriores (effort-router): `install.sh` quita su declaración y su línea de
 configuración (`EFFORT_AUTO`).
 
+La configuración gestionada hace además que Brewmod se ejecute después de todos los demás plugins (`appendPlugins`; tus propias entradas se
+quedan). Si no, AutoMode toma el esfuerzo que Brewmod sube en el modo de planificación por una elección tuya y deja de elegirlo. Sin root y con
+agentes separados esta configuración está en la app de Claude, así que allí llega con la próxima versión de las apps.
+
 ## Mensajes de tus otras sesiones
 
 `install.sh --cross-session` (desactivado por defecto; con Claude Code el instalador pregunta una vez, se guarda como

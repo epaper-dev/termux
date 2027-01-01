@@ -18,5 +18,8 @@
   "enabledPlugins": {
     "automode@automode": true,
     "brewmod-plan-effort@claude-brewcode": true
-  }
+  },
+  "appendPlugins": [
+    "brewmod-plan-effort@claude-brewcode"
+  ]
 }

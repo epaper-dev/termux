@@ -274,6 +274,9 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **Plan mode no longer switches off the effort choice of AutoMode.** Brewmod raises the effort in plan mode, AutoMode saw only the raised one, took it for a choice of
+  yours and kept it. The managed settings now let Brewmod run after the other plugins (`appendPlugins`; entries of your own there stay). With root:
+  `rootbridge update guest`; without root and with separated agents it needs the next version of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.
 * **The way back with root keeps the links of the work folder readable.** What `rootbridge separation off` and `separation work` copied as root had another label (SELinux) than
   the files of Termux, and Android then refuses to read a link: git named the links as changed, and the next `rootbridge separation on` stopped with "Cannot readlink:
   Permission denied". The copies get the label of the shared guest now, and `on` repairs the links in `/root/work` that an earlier way back left without it. Without

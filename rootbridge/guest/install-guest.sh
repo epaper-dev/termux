@@ -310,12 +310,14 @@ target, out, python, libdir = sys.argv[1:5]
 MARK = "termux-rootbridge"
 new, asks = {}, []
 plugins = {"enabledPlugins": {}, "extraKnownMarketplaces": {}}
+last = []
 for template_path in sys.argv[5:]:
     raw = open(template_path, encoding="utf-8").read()
     raw = raw.replace("@PYTHON@", python).replace("@LIBDIR@", libdir)
     tpl = json.loads(raw)
     for key in plugins:
         plugins[key].update(tpl.get(key, {}))
+    last += tpl.get("appendPlugins", [])
     for event, entries in tpl.get("hooks", {}).items():
         new.setdefault(event, []).extend(entries)
     for rule in tpl.get("permissions", {}).get("ask", []):
@@ -347,6 +349,12 @@ for key, owned in OWNED.items():
         cur[key] = values
     else:
         cur.pop(key, None)
+# Brewmod runs last: AutoMode has to see a request before Brewmod raises its effort (it takes a raised one for a choice of yours).
+last = [p for p in cur.get("appendPlugins", []) if p not in OWNED["enabledPlugins"]] + last
+if last:
+    cur["appendPlugins"] = last
+else:
+    cur.pop("appendPlugins", None)
 perms = cur.setdefault("permissions", {})
 # the rules of earlier versions (the guard asked in Claude Code; the Termux daemon asks now) go
 ask = [r for r in perms.get("ask", [])
@@ -487,6 +495,10 @@ for key, owned in {"enabledPlugins": ("codex@openai-codex", "automode@automode",
         cur[key] = {k: v for k, v in cur[key].items() if k not in owned}
         if not cur[key]:
             del cur[key]
+if "appendPlugins" in cur:
+    cur["appendPlugins"] = [p for p in cur["appendPlugins"] if p != "brewmod-plan-effort@claude-brewcode"]
+    if not cur["appendPlugins"]:
+        del cur["appendPlugins"]
 ask = [r for r in cur.get("permissions", {}).get("ask", [])
        if "androidsu" not in r and "/etc/claude-code" not in r and "rootbridge" not in r
        and "/usr/local/bin/xdg-open" not in r]
