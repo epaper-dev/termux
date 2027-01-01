@@ -451,6 +451,10 @@ folgen beim ersten Abruf dem Standard-Branch ihrer Repositories. Ihre Optionen (
 `~/.claude/settings.json`) werden dort geschrieben, wo noch keine stehen; was du geändert hast, bleibt. Sie ersetzen die automatische Effort-Wahl früherer
 Versionen (effort-router): `install.sh` nimmt deren Eintrag und die Konfigzeile (`EFFORT_AUTO`) heraus.
 
+Die Managed Settings lassen Brewmod außerdem nach allen anderen Plugins laufen (`appendPlugins`; eigene Einträge von dir bleiben dort stehen).
+Sonst hält AutoMode den Effort, den Brewmod im Planmodus anhebt, für deine eigene Wahl und wählt selbst keinen mehr. Ohne Root und mit
+getrennten Agenten liegen diese Einstellungen in Claudes App, das kommt dort also mit der nächsten Version der Apps.
+
 ## Nachrichten anderer Sitzungen
 
 `install.sh --cross-session` (standardmäßig aus; mit Claude Code fragt der Installer einmal, gespeichert als

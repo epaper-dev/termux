@@ -421,6 +421,10 @@ they follow the default branch of their repositories when they are fetched first
 `~/.claude/settings.json`) are written where none are set yet; options you changed stay. They replace the automatic effort of
 earlier versions (effort-router): `install.sh` takes its declaration and its config line (`EFFORT_AUTO`) away.
 
+The managed settings also let Brewmod run after all other plugins (`appendPlugins`; entries of your own there stay). Otherwise AutoMode takes
+the effort that Brewmod raises in plan mode for a choice of yours and stops choosing one itself. Without root and with separated agents these
+settings are in Claude's app, so this comes with the next version of the apps.
+
 ## Messages from your other sessions
 
 `install.sh --cross-session` (off by default; with Claude Code the installer asks once, stored as `CROSS_SESSION`,

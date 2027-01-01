@@ -57,9 +57,10 @@ class OwnPolicy(unittest.TestCase):
             settings["permissions"] = {"deny": ["WebFetch"]}
             settings["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "/root/mine"}]})
             settings["enabledPlugins"]["mine@market"] = False
+            settings["appendPlugins"].append("mine@market")
         self.change(change)
         at = "/etc/claude-code/managed-settings.json: "
-        self.assertEqual(self.own(), [at + "hooks.Stop", at + "enabledPlugins.mine@market", at + "permissions"])
+        self.assertEqual(self.own(), [at + "hooks.Stop", at + "enabledPlugins.mine@market", at + "appendPlugins.mine@market", at + "permissions"])
 
     def test_your_own_values_for_what_rootbridge_writes_too(self):
         def change(settings):

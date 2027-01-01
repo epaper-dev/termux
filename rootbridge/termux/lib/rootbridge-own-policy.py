@@ -36,6 +36,8 @@ def own_settings(text):
         elif key in ("enabledPlugins", "extraKnownMarketplaces"):
             own += [key + "." + name for name, setting in value.items()
                     if not any(name in template.get(key, {}) and template[key][name] == setting for template in ours)]
+        elif key == "appendPlugins":
+            own += [key + "." + name for name in value if not any(name in template.get(key, []) for template in ours)]
         else:
             own.append(key)
     return own
