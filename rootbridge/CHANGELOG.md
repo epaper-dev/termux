@@ -17,7 +17,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 * **The plugins of Claude Code stay current.** They were fetched once and never again. A hook at the start of a session now updates all enabled ones in the background
   (`rootbridge-update --plugins`), at most once per 6 h (`PLUGIN_UPDATE`, `--plugin-update M`, `--no-plugin-update`); what is new counts from the next start. Git is asked
   first whether a marketplace has anything new, because loading one anew takes half a minute under proot. After `rootbridge update` or `install.sh` the next start looks at once; a failure never stops the start.
-  `rootbridge status` shows the versions and the last success. Without root and with separated agents it needs the next version of the apps. Codex updates its own
+  `rootbridge status` shows the versions and the last success. Without root and with separated agents it needs version 8 of the apps. Codex updates its own
   plugins itself. Tests: `tests/test_plugin_update.sh`, `tests/test_mods.sh`, `tests/test_update.sh`, `tests/test_apps_noroot.sh`.
 * **`rootbridge separation on` brings along what is new in the shared guest**, with and without root: for each agent its own conversations, memory, plans, settings and
   logins (Codex keeps the login of its separated guest), for Claude also `/root/work`. The newer file counts, what it replaces is kept in
@@ -43,7 +43,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
   start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
 * **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
-  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-7` (with proot 5.1.107.107). Test: `tests/test_voice.sh`.
+  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-8` (with proot 5.1.107.107). Test: `tests/test_voice.sh`.
 * **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
   Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
   It works with the phone locked as well, after a second choice: the installer asks for it, `rootbridge voice headset` brings it up again. `SECURITY.md` says what
@@ -281,7 +281,7 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
 ### Fixed
 * **Plan mode no longer switches off the effort choice of AutoMode.** Brewmod raises the effort in plan mode, AutoMode saw only the raised one, took it for a choice of
   yours and kept it. The managed settings now let Brewmod run after the other plugins (`appendPlugins`; entries of your own there stay). With root:
-  `rootbridge update guest`; without root and with separated agents it needs the next version of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.
+  `rootbridge update guest`; without root and with separated agents it needs version 8 of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.
 * **The way back with root keeps the links of the work folder readable.** What `rootbridge separation off` and `separation work` copied as root had another label (SELinux) than
   the files of Termux, and Android then refuses to read a link: git named the links as changed, and the next `rootbridge separation on` stopped with "Cannot readlink:
   Permission denied". The copies get the label of the shared guest now, and `on` repairs the links in `/root/work` that an earlier way back left without it. Without

@@ -429,7 +429,7 @@ earlier versions (effort-router): `install.sh` takes its declaration and its con
 
 The managed settings also let Brewmod run after all other plugins (`appendPlugins`; entries of your own there stay). Otherwise AutoMode takes
 the effort that Brewmod raises in plan mode for a choice of yours and stops choosing one itself. Without root and with separated agents these
-settings are in Claude's app, so this comes with the next version of the apps.
+settings are in Claude's app, so this comes with version 8 of the apps.
 
 ## Messages from your other sessions
 

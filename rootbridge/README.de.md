@@ -459,7 +459,7 @@ Versionen (effort-router): `install.sh` nimmt deren Eintrag und die Konfigzeile 
 
 Die Managed Settings lassen Brewmod außerdem nach allen anderen Plugins laufen (`appendPlugins`; eigene Einträge von dir bleiben dort stehen).
 Sonst hält AutoMode den Effort, den Brewmod im Planmodus anhebt, für deine eigene Wahl und wählt selbst keinen mehr. Ohne Root und mit
-getrennten Agenten liegen diese Einstellungen in Claudes App, das kommt dort also mit der nächsten Version der Apps.
+getrennten Agenten liegen diese Einstellungen in Claudes App, das kommt dort also mit Version 8 der Apps.
 
 ## Nachrichten anderer Sitzungen
 
