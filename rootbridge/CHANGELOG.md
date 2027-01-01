@@ -14,6 +14,11 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **The plugins of Claude Code stay current.** They were fetched once and never again. A hook at the start of a session now updates all enabled ones in the background
+  (`rootbridge-update --plugins`), at most once per 6 h (`PLUGIN_UPDATE`, `--plugin-update M`, `--no-plugin-update`); what is new counts from the next start. Git is asked
+  first whether a marketplace has anything new, because loading one anew takes half a minute under proot. After `rootbridge update` or `install.sh` the next start looks at once; a failure never stops the start.
+  `rootbridge status` shows the versions and the last success. Without root and with separated agents it needs the next version of the apps. Codex updates its own
+  plugins itself. Tests: `tests/test_plugin_update.sh`, `tests/test_mods.sh`, `tests/test_update.sh`, `tests/test_apps_noroot.sh`.
 * **`rootbridge separation on` brings along what is new in the shared guest**, with and without root: for each agent its own conversations, memory, plans, settings and
   logins (Codex keeps the login of its separated guest), for Claude also `/root/work`. The newer file counts, what it replaces is kept in
   `/root/.rootbridge-vor-hinweg/<time>/`. When both sides changed the work it stops until `--keep-work` or `--take-work` decides; when something fails the agents

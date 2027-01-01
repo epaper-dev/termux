@@ -52,6 +52,8 @@ jobs:
         run: bash tests/test_opencode.sh
       - name: The plugins AutoMode and Brewmod (managed settings; install-guest / install.sh / status)
         run: bash tests/test_mods.sh
+      - name: The update of the plugins of Claude Code (rootbridge-update / install-guest; stub claude, git repositories)
+        run: bash tests/test_plugin_update.sh
       - name: rootbridge agents-install (asks first, installs the agent apps as root, battery exception; stubbed su / pm / cmd)
         run: bash tests/test_agents_install.sh
       - name: rootbridge agents-renew (new app, new user number, cut off at every step; stubbed su / pm / cmd / chown)

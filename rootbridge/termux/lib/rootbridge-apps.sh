@@ -152,7 +152,9 @@ app_renew() {
 app_update() {
     local agent rc=0
     if [ "$1" != apt ]; then app_renew --update || return 1; fi
-    [ "$1" != guest ] || return 0
+    # the next start of Claude Code looks for new plugins at once (rootbridge-update)
+    ! separated claude || ( agent_run claude rm -f /var/lib/termux-rootbridge/plugin-update-last-success ) < /dev/null || rc=1
+    [ "$1" != guest ] || return "$rc"
     while read -r agent; do
         echo "$agent: Pakete ..."
         ( agent_run "$agent" sh -c 'rm -f /var/lib/termux-rootbridge/apt-last-success; exec /usr/local/bin/rootbridge-apt' ) < /dev/null || rc=1

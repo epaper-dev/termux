@@ -9,6 +9,7 @@
 #                   [--model NAME|none] [--claude | --no-claude] [--codex | --no-codex]
 #                   [--codex-update 6h|<N>h|daily|always|off | --no-codex-update] [--codex-bypass | --no-codex-bypass]
 #                   [--opencode | --no-opencode] [--opencode-update 6h|<N>h|daily|always|off | --no-opencode-update]
+#                   [--plugin-update 6h|<N>h|daily|always|off | --no-plugin-update]
 #                   [--reviewers codex|opencode|codex,opencode] [--mods | --no-mods]
 #                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
 #                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
@@ -159,7 +160,8 @@
 #      /etc/termux-rootbridge.conf stays when you run the installer without the option,
 #      so switch an older "daily" once with --apt-upgrade 6h --claude-update 6h. `claude
 #      update` follows the same rules: every 6 h by default (--claude-update 12h|daily|
-#      always, --no-claude-update turns it off; stored as CLAUDE_UPDATE)
+#      always, --no-claude-update turns it off; stored as CLAUDE_UPDATE), and so do the
+#      plugins of Claude Code (--plugin-update, --no-plugin-update; stored as PLUGIN_UPDATE)
 
 set -eu
 
@@ -178,6 +180,7 @@ MODEL=""; MODEL_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
+PLUGIN_UPD_MODE=""; PLUGIN_UPD_SET=0
 USE_OPENCODE=no; USE_OPENCODE_SET=0   # OpenCode, the third tool (off unless chosen)
 REVIEWERS=""; REVIEWERS_SET=0         # who reviews the commits of Claude Code: codex | opencode | codex,opencode
 USE_MODS=no; USE_MODS_SET=0    # the plugins AutoMode and Brewmod (off unless chosen)
@@ -230,6 +233,10 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "--opencode-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
             OPENCODE_UPD_MODE="$2"; OPENCODE_UPD_SET=1; shift ;;
         --no-opencode-update) OPENCODE_UPD_MODE=off; OPENCODE_UPD_SET=1 ;;
+        --plugin-update)
+            [ $# -ge 2 ] || { echo "--plugin-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
+            PLUGIN_UPD_MODE="$2"; PLUGIN_UPD_SET=1; shift ;;
+        --no-plugin-update) PLUGIN_UPD_MODE=off; PLUGIN_UPD_SET=1 ;;
         --opencode) USE_OPENCODE=yes; USE_OPENCODE_SET=1 ;;
         --no-opencode) USE_OPENCODE=no; USE_OPENCODE_SET=1 ;;
         --reviewers)
@@ -320,6 +327,7 @@ check_mode apt-upgrade "$APT_MODE" "$APT_MODE_SET"
 check_mode claude-update "$CLAUDE_UPD_MODE" "$CLAUDE_UPD_SET"
 check_mode codex-update "$CODEX_UPD_MODE" "$CODEX_UPD_SET"
 check_mode opencode-update "$OPENCODE_UPD_MODE" "$OPENCODE_UPD_SET"
+check_mode plugin-update "$PLUGIN_UPD_MODE" "$PLUGIN_UPD_SET"
 
 BOTH_OFF_MSG="Mindestens eines von Claude Code, Codex und OpenCode muss installiert werden (nicht --no-claude und --no-codex zusammen, ohne --opencode)."
 if [ "$USE_CLAUDE" = no ] && [ "$USE_CODEX" = no ] && [ "$USE_OPENCODE" = no ]; then echo "$BOTH_OFF_MSG" >&2; exit 2; fi
@@ -429,6 +437,7 @@ AUTOSTART_DELAY=3
 # TOOL_CODEX=on         # on | off: Codex is part of this installation; set with install.sh --codex / --no-codex
 # TOOL_OPENCODE=off     # on | off: OpenCode is part of this installation; set with install.sh --opencode / --no-opencode
 # OPENCODE_UPDATE=6h    # OpenCode update at session start: same values; set with install.sh --opencode-update / --no-opencode-update
+# PLUGIN_UPDATE=6h      # update of the plugins of Claude Code at session start: same values; set with install.sh --plugin-update / --no-plugin-update
 # REVIEWERS=codex       # codex | opencode | codex,opencode: who reviews the commits of Claude Code; install.sh --reviewers
 # MODS=off              # on | off: Claude Code loads the plugins AutoMode and Brewmod at startup; install.sh --mods / --no-mods
 # CROSS_SESSION=off     # on | off: messages of your other Claude Code sessions (also on other machines) without asking; install.sh --cross-session / --no-cross-session
@@ -883,6 +892,12 @@ if [ "$OPENCODE_UPD_SET" = 1 ]; then
 else
     v="$(cfg_get OPENCODE_UPDATE)"
     if [[ "$v" =~ $APT_RE ]]; then OPENCODE_UPD_MODE="$v"; say "  opencode-update-Modus aus der Konfig: $OPENCODE_UPD_MODE"; fi
+fi
+if [ "$PLUGIN_UPD_SET" = 1 ]; then
+    cfg_set PLUGIN_UPDATE "$PLUGIN_UPD_MODE" "plugin-update-Modus gespeichert: $PLUGIN_UPD_MODE"
+else
+    v="$(cfg_get PLUGIN_UPDATE)"
+    if [[ "$v" =~ $APT_RE ]]; then PLUGIN_UPD_MODE="$v"; say "  plugin-update-Modus aus der Konfig: $PLUGIN_UPD_MODE"; fi
 fi
 # Setup, part 1: the Termux packages that are missing. pkg_for maps a command to its Termux package.
 # Without recommended packages: python recommends python-pip, which recommends clang, make and pkg-config (about 500 MB with
@@ -1559,6 +1574,7 @@ if [ "$DO_GUEST" = 1 ]; then
     if [ -n "$CLAUDE_UPD_MODE" ]; then GUEST_ARGS+=(--claude-update "$CLAUDE_UPD_MODE"); fi
     if [ -n "$CODEX_UPD_MODE" ]; then GUEST_ARGS+=(--codex-update "$CODEX_UPD_MODE"); fi
     if [ -n "$OPENCODE_UPD_MODE" ]; then GUEST_ARGS+=(--opencode-update "$OPENCODE_UPD_MODE"); fi
+    if [ -n "$PLUGIN_UPD_MODE" ]; then GUEST_ARGS+=(--plugin-update "$PLUGIN_UPD_MODE"); fi
     # rb_config_line_ok LINE: may this KEY=VALUE line of a restored config be taken over? Keys that rb_load_config knows: only
     # when that parser accepts the value (SU_ARGS=-mm -c, CLAUDE_ARGS, ...); keys only the installer reads: plain values.
     rb_config_line_ok() {
@@ -1566,7 +1582,7 @@ if [ "$DO_GUEST" = 1 ]; then
         key="${line%%=*}"; val="${line#*=}"
         val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
         case "$key" in
-            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|MODS|CROSS_SESSION|SPEAK_SHORT)
+            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|PLUGIN_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|MODS|CROSS_SESSION|SPEAK_SHORT)
                 [[ "$val" =~ ^[A-Za-z0-9_.:@,+-]*$ ]] ;;
             *)
                 probe="$(mktemp "$STAGE_DIR/probe.XXXXXX")"   # in the private folder, not in TMPDIR

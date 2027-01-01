@@ -128,7 +128,8 @@ check "agents-renew: eine Sitzung läuft"                    "1 1 0" "$RC $(said
 rm "$INST/busy"; rb agents-renew codex
 check "agents-renew NAME: nur diese App"                    "0 1 0 nein" "$RC $(said '^codex: aktuell$') $(said claude) $(new claude)"
 rb update guest
-check "update guest: die neue App bringt die Hooks, kein su" "0 1 ja 0 0" "$RC $(said '^claude: erneuert$') $(new claude) $(called '^su') $(called ' run ')"
+check "update guest: die neue App bringt die Hooks, kein su, die Plugins sind fällig" "0 1 ja 0 1 1" \
+    "$RC $(said '^claude: erneuert$') $(new claude) $(called '^su') $(called ' run ') $(called '^claude run .*rm -f .*plugin-update-last-success')"
 apk "$INST/$PKG.claude" "old claude" ours; touch "$INST/no"; rb update; rm "$INST/no"
 check "update, in Android abgelehnt: keine Pakete"          "1 0" "$RC $(called ' run ')"
 apk "$INST/$PKG.claude" "old claude" other; rb agents-renew --update
