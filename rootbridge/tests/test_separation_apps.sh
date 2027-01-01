@@ -179,11 +179,11 @@ rb "" agent-run claude true
 check "Claude bekommt auch das Mikrofon, und das Vorlesen darf die Stimme aufnehmen" "1 0" "$(called '^claude run .* RB_SOUND=rootbridge.sound.claude RB_SOUND_MIC=on RB_PTT_WATCH=on RB_PTT_BEEP=on ') $(called '^variants .*no-microphone')"
 mv "$T/config.keep" "$CFG/config"; rm "$APPS/codex.sound" "$APPS/claude.sound"
 cp "$OLD/etc/termux-rootbridge.conf" "$T/conf"; cp "$CFG/config" "$T/config"
-printf 'TOOL_CODEX=off\nTOOL_OPENCODE="on"\nREVIEWERS=opencode\nMODS=on\n# CLAUDE_ARGS=t0\nCLAUDE_ARGS=t1\nCODEX_ARGS=t2\nOPENCODE_ARGS=t3\n' > "$OLD/etc/termux-rootbridge.conf"; echo SPEAK=off >> "$CFG/config"
+printf 'TOOL_CODEX=off\nTOOL_OPENCODE="on"\nREVIEWERS=opencode\nMODS=on\nPLUGIN_UPDATE=off\n# CLAUDE_ARGS=t0\nCLAUDE_ARGS=t1\nCODEX_ARGS=t2\nOPENCODE_ARGS=t3\n' > "$OLD/etc/termux-rootbridge.conf"; echo SPEAK=off >> "$CFG/config"
 mkdir -p "$OLD/usr/local/lib/termux-rootbridge"; echo en > "$OLD/usr/local/lib/termux-rootbridge/language"
 rb "" agent-run codex true
 check "Andere Schalter: andere Einstellungen, die Prüfer bleiben die vom Einrichten" 1 \
-      "$(called '^variants settings-review-mods,language-en,no-microphone conf TOOL_CODEX=off TOOL_OPENCODE="on" MODS=on CODEX_ARGS=t2 REVIEWERS=codex $')"
+      "$(called '^variants settings-review-mods,language-en,no-microphone conf TOOL_CODEX=off TOOL_OPENCODE="on" MODS=on PLUGIN_UPDATE=off CODEX_ARGS=t2 REVIEWERS=codex $')"
 printf 'TOOL_CODEX=off\n' > "$OLD/etc/termux-rootbridge.conf"; cp "$T/config" "$CFG/config"
 rb "" agent-run codex true
 check "Codex aus, aber Prüfer in der App: der Hook bleibt" 1 "$(called '^variants settings-review-speak,')"

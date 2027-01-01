@@ -175,8 +175,20 @@ G="$T/prefix/var/lib/proot-distro/containers/ubuntu/rootfs"
 mkdir -p "$G/etc"
 : > "$T/home/.config/termux-rootbridge/config"
 printf 'MODS=on\n' > "$G/etc/termux-rootbridge.conf"
-env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" BRIDGE_DIR="$T/bridge" RB_STORAGE_DIR="$T/no-storage" \
-    bash "$T/bin/rootbridge" status > "$T/out.txt" 2>&1
+status() {
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" BRIDGE_DIR="$T/bridge" RB_STORAGE_DIR="$T/no-storage" TZ=UTC \
+        bash "$T/bin/rootbridge" status > "$T/out.txt" 2>&1
+}
+status
 check "status: nennt AutoMode und Brewmod"                 1 "$(grep -c 'Plugins: *AutoMode, Brewmod' "$T/out.txt")"
+check "status: Plugins noch nie aktualisiert"              1 "$(grep -c 'Plugin-Update: *beim nächsten Start$' "$T/out.txt")"
+mkdir -p "$G/root/.claude/plugins" "$G/var/lib/termux-rootbridge"
+python3 -I -c 'import json; print(json.dumps({"version": 2, "plugins": {"one@m": [{"scope": "user", "version": "1.2"}], "two@m": [{"scope": "user", "version": "3.4"}]}}, indent=2))' \
+    > "$G/root/.claude/plugins/installed_plugins.json"
+echo 1767225600 > "$G/var/lib/termux-rootbridge/plugin-update-last-success"
+status
+check "status: Plugins mit Version und letztem Erfolg"     1 "$(grep -c 'Plugin-Update: *01\.01\. 00:00 (one 1\.2, two 3\.4)$' "$T/out.txt")"
+printf 'PLUGIN_UPDATE=off\n' >> "$G/etc/termux-rootbridge.conf"; status
+check "status: Plugin-Update abgeschaltet"                 1 "$(grep -c 'Plugin-Update: *aus (PLUGIN_UPDATE)$' "$T/out.txt")"
 
 finish

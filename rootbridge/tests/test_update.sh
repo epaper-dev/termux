@@ -91,6 +91,7 @@ rb() {
 }
 imm() { if [ -e "$T_IMM/$(echo "$G$1" | tr / _)" ]; then echo 1; else echo 0; fi; }
 printf 'stamp' > "$G/var/lib/termux-rootbridge/apt-last-success"
+mkdir -p "$DEST/state/claude"; touch "$DEST/state/claude/plugin-update-last-success" "$DEST/state/claude/claude-update-last-success"
 
 # --- a session is running: nothing happens
 printf 'proot\n' > "$T/proc/100/comm"
@@ -105,6 +106,7 @@ check "vorher: die Hook-Datei ist unveränderbar" 1 "$(imm /usr/local/lib/termux
 : > "$STUB_LOG"
 run guest
 check "guest: Erfolg" 0 "$RC"
+check "guest: der nächste Start sieht nur nach den Plugins sofort" claude-update-last-success "$(ls "$DEST/state/claude")"
 check "guest: die Hook-Datei ist neu" "new-hook" "$(cat "$G/usr/local/lib/termux-rootbridge/rootbridge-hook.py")"
 check "guest: eine neue Datei im Ordner kommt dazu" "new-lib" "$(cat "$G/usr/local/lib/termux-rootbridge/speak.py")"
 check "guest: was der gemeinsame Gast nicht mehr hat, geht aus dem Ordner" "nein" "$([ -e "$G/usr/local/lib/termux-rootbridge/obsolete.py" ] && echo ja || echo nein)"

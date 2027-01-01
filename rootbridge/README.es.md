@@ -287,6 +287,14 @@ Claude Code puede ir hasta 6 horas por detrás de la última versión. `bash ins
 modo que las instalaciones posteriores lo conservan, también con un invitado nuevo). Un `claude update` que ejecutes a
 mano no crea la marca.
 
+**Los plugins de Claude Code** siguen las mismas reglas (`PLUGIN_UPDATE`, por defecto `6h`; `--plugin-update M`, `--no-plugin-update`), pero en
+segundo plano: lo hace un hook al iniciar una sesión (`rootbridge-update --plugins`, registro `/var/lib/termux-rootbridge/plugin-update.log`), y una versión nueva
+vale a partir del siguiente arranque. Se trata de todos los plugins
+activados, también los tuyos; no de los de claude.ai, los del propio Claude Code ni los de un solo proyecto. Primero se pregunta a Git si un marketplace
+tiene algo nuevo, porque volver a cargarlo tarda medio minuto bajo proot. Tras `rootbridge update` o `install.sh` el siguiente arranque lo
+comprueba enseguida. `rootbridge status` muestra las versiones y el último éxito. Los plugins son de otros desarrolladores y aquí nadie revisa una
+versión nueva antes de que se ejecute: desactiva la actualización si no lo quieres. Codex actualiza sus plugins por sí mismo.
+
 **Colores y tema.** El instalador no escribe ningún archivo de colores. La compilación E-Paper de Termux
 (`epaper-dev/termux`) trae un esquema claro y uno oscuro y sigue el modo claro/oscuro del teléfono, así que el terminal es
 claro en modo claro y oscuro en modo oscuro sin ningún archivo; `~/.termux/colors-light.properties`, `colors-dark.properties`
@@ -348,9 +356,7 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
   tras un éxito (`CLAUDE_UPDATE` / `CODEX_UPDATE` = `6h|<N>h|daily|always|off`, marcas en `/var/lib/termux-rootbridge/`;
   `--codex-update M`, `--no-codex-update`). Si dos sesiones arrancan a la vez, esperan su turno (bloqueo), y un paso fallido
   nunca detiene el arranque. `nodejs` y `git` son paquetes de `apt`, así que `rootbridge-apt` (en segundo plano, ver arriba) los mantiene al día.
-* **Actualizar el plugin manualmente.** El arranque no actualiza automáticamente el marketplace ni el plugin. Cuando sea
-  necesario, ejecuta `/root/.local/bin/claude plugin marketplace update openai-codex` y después
-  `/root/.local/bin/claude plugin update codex@openai-codex` en Ubuntu y reinicia Claude Code.
+* **El plugin** se actualiza con los demás plugins de Claude Code (`PLUGIN_UPDATE`, ver arriba).
 * **Revisión antes del commit.** Con ambas herramientas, un hook de los Managed Settings (`codex-precommit-review.py`,
   tiempo límite 1560 s, `onFailure: "block"`) hace que Codex revise cada `git commit` de Claude Code. Una primera línea `ALLOW`
   deja pasar el commit; `BLOCK`, o ninguna respuesta clara, lo detiene y entrega los hallazgos de Codex a Claude, que los
@@ -419,8 +425,8 @@ guarda la selección actual para los lanzadores. Para restaurar una instalación
 `install.sh --mods` (desactivado salvo que se elija; con Claude Code el instalador pregunta una vez, por defecto sí, se guarda
 como `MODS`, `--no-mods` lo desactiva) hace que Claude Code cargue dos plugins al arrancar: [AutoMode](https://github.com/mralexivy/AutoMode)
 y Brewmod (`brewmod-plan-effort` de [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Ambos se declaran en
-la configuración gestionada como marketplaces por https, sin actualización automática; nada de ellos está en este
-repositorio y siguen la rama por defecto de sus repositorios cuando se descargan por primera vez. Sus opciones (`pluginConfigs` en
+la configuración gestionada como marketplaces por https, Rootbridge los actualiza (`PLUGIN_UPDATE`, ver arriba); nada de ellos está en este
+repositorio y siguen la rama por defecto de sus repositorios. Sus opciones (`pluginConfigs` en
 `~/.claude/settings.json`) se escriben donde aún no hay ninguna; lo que cambiaste se queda. Sustituyen la elección
 automática del esfuerzo de versiones anteriores (effort-router): `install.sh` quita su declaración y su línea de
 configuración (`EFFORT_AUTO`).
@@ -615,7 +621,7 @@ Termux: `~/.config/termux-rootbridge/config` (se interpreta como datos, nunca se
 Invitado: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (segundos para
 la descarga de los paquetes, por defecto 600), `APT_HOLD` (paquetes retenidos en la actualización), `CLAUDE_UPDATE` (`6h`, `<N>h`,
-`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `MODS` (`on` u `off`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
+`daily`, `always`, `off`), `CODEX_UPDATE` (mismos valores), `CODEX_ARGS` (argumentos adicionales para Codex), `CODEX_PRECOMMIT` (`off` = sin revisión previa al commit, lo pone `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (mismos valores que `CODEX_UPDATE`; también `PLUGIN_UPDATE`), `OPENCODE_ARGS` (argumentos adicionales para OpenCode), `REVIEWERS` (`codex`, `opencode` o `codex,opencode`), `MODS` (`on` u `off`), `NOFILE_LIMIT` (ver abajo). `VOICE` / `SIDEKEY` (`on` / `off`). Solo en la configuración de Termux: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), ver `ptt help`.
 
 `NOFILE_LIMIT` (por defecto `2048`, `0` = dejar el límite como está) es el límite de descriptores de archivo con el que
 se inicia Claude Code. Claude Code cierra todos los descriptores hasta ese límite tras cada fork, y bajo proot cada

@@ -6,7 +6,7 @@
 #                    [--theme NAME] [--model NAME|none] [--apt-upgrade 6h|<N>h|daily|always|off]
 #                    [--claude yes|no] [--codex yes|no] [--codex-bypass yes|no] [--guidelines yes|no] [--voice yes|no]
 #                    [--opencode yes|no] [--reviewers codex|opencode|codex,opencode] [--mods yes|no]
-#                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--uninstall]
+#                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--plugin-update M] [--uninstall]
 #
 #   --claude yes|no   Claude Code is part of the installation (default yes). no = Codex only: no Claude Code
 #                     settings, hooks, managed settings or claude() wrapper (an existing value in the config stays
@@ -41,6 +41,7 @@
 #   --codex-update M  CODEX_UPDATE in /etc/termux-rootbridge.conf: `codex update` at the
 #                     start of a session (rootbridge-update). Same values and rules as --claude-update.
 #   --opencode-update M  OPENCODE_UPDATE: the update of OpenCode 2 at the start of a session, the same way.
+#   --plugin-update M    PLUGIN_UPDATE: the update of the plugins of Claude Code, the same way.
 #   --src DIR         directory that contains bin/, lib/ and claude/ (default: next to this script)
 #   --root DIR        install below DIR instead of / (staging, tests)
 #   --voice yes|no    voice dictation for Claude Code (default yes; needs Claude Code): ~/.claude/keybindings.json gets
@@ -94,6 +95,7 @@ APT_MODE=""; APT_MODE_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
+PLUGIN_UPD_MODE=""; PLUGIN_UPD_SET=0
 OPENCODE_ON=""; REVIEWERS=""; MODS_ON=""; CROSS_ON=""
 CLAUDE_ON=""; CODEX_ON=""; VOICE_ON=yes; SPEAK_ON=""; BYPASS_ON=""; GUIDE_ON=""
 LANGUAGE=""; LANGUAGE_SET=0   # de | en: Claude Code's "language", the texts in CLAUDE.md, the voice that reads aloud
@@ -124,6 +126,9 @@ while [ $# -gt 0 ]; do
         --opencode-update)
             [ $# -ge 2 ] || { echo "--opencode-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
             OPENCODE_UPD_MODE="$2"; OPENCODE_UPD_SET=1; shift 2 ;;
+        --plugin-update)
+            [ $# -ge 2 ] || { echo "--plugin-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
+            PLUGIN_UPD_MODE="$2"; PLUGIN_UPD_SET=1; shift 2 ;;
         --opencode)
             [ $# -ge 2 ] || { echo "--opencode braucht yes oder no" >&2; exit 2; }
             OPENCODE_ON="$2"; shift 2 ;;
@@ -194,6 +199,7 @@ check_mode apt-upgrade "$APT_MODE" "$APT_MODE_SET"
 check_mode claude-update "$CLAUDE_UPD_MODE" "$CLAUDE_UPD_SET"
 check_mode codex-update "$CODEX_UPD_MODE" "$CODEX_UPD_SET"
 check_mode opencode-update "$OPENCODE_UPD_MODE" "$OPENCODE_UPD_SET"
+check_mode plugin-update "$PLUGIN_UPD_MODE" "$PLUGIN_UPD_SET"
 case "$REVIEWERS" in
     ""|codex|opencode|codex,opencode) ;;
     opencode,codex) REVIEWERS=codex,opencode ;;
@@ -686,7 +692,7 @@ for kv in "BRIDGE_DIR=$BRIDGE_DIR" "WORKDIR=/root/work" \
           "AUTH_OPEN=auto" "AUTH_REPLACE_OUTPUT=0" \
           "APT_UPGRADE=6h" "APT_TIMEOUT=600" "CLAUDE_UPDATE=6h" "CODEX_UPDATE=6h" "NOFILE_LIMIT=2048" \
           "TOOL_CLAUDE=$(onoff "$CLAUDE_ON")" \
-          "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")" "OPENCODE_UPDATE=6h"; do
+          "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")" "OPENCODE_UPDATE=6h" "PLUGIN_UPDATE=6h"; do
     key="${kv%%=*}"
     grep -q "^$key=" "$ROOT$CONF" || printf '%s\n' "$kv" >> "$ROOT$CONF"
 done
@@ -705,6 +711,9 @@ if [ "$APT_MODE_SET" = 1 ]; then conf_set APT_UPGRADE "$APT_MODE" "APT_UPGRADE=$
 if [ "$CLAUDE_UPD_SET" = 1 ]; then conf_set CLAUDE_UPDATE "$CLAUDE_UPD_MODE" "CLAUDE_UPDATE=$CLAUDE_UPD_MODE"; fi
 if [ "$CODEX_UPD_SET" = 1 ]; then conf_set CODEX_UPDATE "$CODEX_UPD_MODE" "CODEX_UPDATE=$CODEX_UPD_MODE"; fi
 if [ "$OPENCODE_UPD_SET" = 1 ]; then conf_set OPENCODE_UPDATE "$OPENCODE_UPD_MODE" "OPENCODE_UPDATE=$OPENCODE_UPD_MODE"; fi
+if [ "$PLUGIN_UPD_SET" = 1 ]; then conf_set PLUGIN_UPDATE "$PLUGIN_UPD_MODE" "PLUGIN_UPDATE=$PLUGIN_UPD_MODE"; fi
+# an update of Rootbridge: the next start looks for new plugins at once
+rm -f "$ROOT/var/lib/termux-rootbridge/plugin-update-last-success"
 # TOOL_CLAUDE / TOOL_CODEX / TOOL_OPENCODE (which tools this installation has; read by rootbridge-update and later installs) were
 # added above if missing; a changed choice (--claude no, --codex yes, ...) replaces the stored value
 for kv in "TOOL_CLAUDE=$(onoff "$CLAUDE_ON")" "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")"; do

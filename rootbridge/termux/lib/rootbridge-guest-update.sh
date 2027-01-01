@@ -34,6 +34,9 @@ for c in "$procdir"/[0-9]*/comm; do
     [ "$n" != proot ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
 done
 
+# after an update that is asked for, the next start looks for new plugins at once (rootbridge-update)
+rm -f "$top"/state/*/plugin-update-last-success
+
 if [ "$action" = apt ]; then
     mkdir -p "$top/tmp/apt" || die "tmp/apt ließ sich nicht anlegen"
     rm -f "$g/var/lib/termux-rootbridge/apt-last-success"      # a run that is asked for is not held back by the interval

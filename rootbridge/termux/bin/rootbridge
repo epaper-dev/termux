@@ -701,7 +701,7 @@ cmd_stop() {
 
 # agent_state <claude|codex|opencode> <guest root, empty inside the guest>: the program of the agent, its login and, for Claude, its hooks,
 # read from the files (nothing is started, no login is shown). It runs here for the shared guest, and as text in the guest of each separated agent
-# (protect_text): so this one and the three below keep to what sh knows, and to TOOL_CODEX and TOOL_OPENCODE
+# (protect_text): so this one and the four below keep to what sh knows, and to TOOL_CODEX and TOOL_OPENCODE
 agent_state() {
     local home="$2/root" login="FEHLT (in Claude: /login)"
     [ -n "$2" ] || [ -x /usr/local/bin/androidsu ] || echo "androidsu für $1: FEHLT"
@@ -718,6 +718,7 @@ agent_state() {
             else echo "Managed Settings: FEHLT"; fi
             state_review "$2"
             ! grep -qsx 'MODS=on' "$2/etc/termux-rootbridge.conf" || echo "Plugins: AutoMode, Brewmod"
+            state_plugins "$2"
             if [ "$TOOL_CODEX" = on ]; then
                 if [ -n "$(ls -d "$home"/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ]; then echo "Codex-Plugin: ok"
                 else echo "Codex-Plugin: FEHLT"; fi
@@ -730,6 +731,16 @@ agent_state() {
             if [ -s "$home/.local/share/opencode/auth.json" ]; then echo "OpenCode-Login: ok"
             else echo "OpenCode-Login: FEHLT (im OpenCode-Fenster: /connect)"; fi ;;
     esac
+}
+
+# state_plugins <guest root>: the installed plugins of Claude Code with their versions, and when they were last brought up to date
+state_plugins() {
+    local when versions
+    if grep -qsx 'PLUGIN_UPDATE=off' "$1/etc/termux-rootbridge.conf"; then echo "Plugin-Update: aus (PLUGIN_UPDATE)"; return; fi
+    when="$(head -n 1 "$1/var/lib/termux-rootbridge/plugin-update-last-success" 2>/dev/null)"
+    when="$([ -z "$when" ] || date -d "@$when" '+%d.%m. %H:%M' 2>/dev/null)"
+    versions="$(sed -n 's/^ *"\([^"@]*\)@[^"]*": \[.*/\1/p; s/^ *"version": "\([^"]*\)".*/\1,/p' "$1/root/.claude/plugins/installed_plugins.json" 2>/dev/null | tr '\n' ' ')"
+    echo "Plugin-Update: ${when:-beim nächsten Start}${versions:+ (${versions%, })}"
 }
 
 # state_program <name> <path>: the tools in ~/.local/bin are links with an absolute target INSIDE the guest, which does not resolve out
@@ -2053,7 +2064,7 @@ agent_script() {
 # "@ ", so that each agent is started only once
 protect_text() {
     if [ "${RB_AGENT_STATE:-}" = 1 ]; then
-        declare -f agent_state state_program state_review state_reviewers
+        declare -f agent_state state_plugins state_program state_review state_reviewers
         printf 'TOOL_CODEX=%s; TOOL_OPENCODE=%s\nagent_state %s "" < /dev/null 2>&1 | sed "s/^/@ /"\n' "$TOOL_CODEX" "$TOOL_OPENCODE" "$1"
     fi
     cat "$RB_LIB_DIR/rootbridge-protect-check.sh" || echo 'echo "FEHLER: das Prüfprogramm ließ sich nicht lesen"; exit 1'

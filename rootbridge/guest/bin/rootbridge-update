@@ -4,16 +4,20 @@
 # rootbridge-opencode at the start of a session, so starting any one updates ALL of them
 # (they review each other: they should be current at the same time). Can also be run by hand.
 # It never blocks the start: every problem is reported and the exit code is always 0.
+# rootbridge-update --plugins: only the plugins of Claude Code. They take a minute and more under proot, so a hook of Claude Code
+# (SessionStart in the managed settings) starts it in the background. Codex updates its plugins itself.
 #
-# Config (/etc/termux-rootbridge.conf, read as data):
+# Config (/etc/termux-rootbridge.conf, read as data; without root a separated agent gets the one of the shared guest at each start, see
+# app_prepare in termux/bin/rootbridge):
 #   TOOL_CLAUDE=on|off, TOOL_CODEX=on|off, TOOL_OPENCODE=on|off   which tools are part of the installation (default
 #                                           on, OpenCode off; a tool that is off, or whose program is missing, is skipped)
 #   CLAUDE_UPDATE=6h|<N>h|daily|always|off  `claude update`
 #   CODEX_UPDATE=6h|<N>h|daily|always|off   `codex update`
 #   OPENCODE_UPDATE=6h|<N>h|daily|always|off   the update of OpenCode (the installer of OpenCode 2 when a newer one is out)
+#   PLUGIN_UPDATE=6h|<N>h|daily|always|off   the plugins of Claude Code (--plugins)
 #                                  6h (default): at most once per 6 h after a success; <N>h: the same with N
 #                                  hours (1-999); daily = 24h; always: at every start; off: never
-# Last success of each step: /var/lib/termux-rootbridge/{claude,codex,opencode}-update-last-success
+# Last success of each step: /var/lib/termux-rootbridge/{claude,codex,opencode,plugin}-update-last-success
 # A failed or aborted step leaves no stamp, so the next start tries again.
 #
 # Nothing here updates nodejs and git: they are apt packages and come with rootbridge-apt (apt-get upgrade).
@@ -110,6 +114,78 @@ update_opencode() {
     return 0
 }
 
+# plugin_command <args>: claude plugin <args>, shows the last line of its output
+plugin_command() {
+    local out rc=0
+    out="$( cd "${HOME:-/root}" && limit_nofile && exec timeout 120 "$claude_bin" plugin "$@" 2>&1 < /dev/null )" || rc=$?
+    echo "  ${out##*$'\n'}"
+    return "$rc"
+}
+
+# plugin_sources: one line for each marketplace with enabled plugins: its name, address (builtin = part of Claude Code, - = no git
+# repository), branch, local clone and the plugins as <scope>:<id>. Plugins of claude.ai (synced), of Claude Code itself and of a single
+# project are not meant.
+plugin_sources() {
+    local plugins markets
+    plugins="$(timeout 60 "$claude_bin" plugin list --json 2>/dev/null < /dev/null)" || return 1
+    markets="$(timeout 60 "$claude_bin" plugin marketplace list --json 2>/dev/null < /dev/null)" || return 1
+    printf '[%s,%s]' "$plugins" "$markets" | python3 -I -c '
+import json, sys
+plugins, markets = json.load(sys.stdin)
+markets = {market["name"]: market for market in markets}
+found = {}
+for plugin in plugins:
+    name = plugin["id"].rpartition("@")[2]
+    if plugin.get("enabled") and plugin.get("scope") in ("user", "managed") and name not in ("builtin", "synced"):
+        found.setdefault(name, []).append(plugin["scope"] + ":" + plugin["id"])
+for name, ids in found.items():
+    market = markets.get(name)
+    if market is None:
+        url = "builtin"
+    elif market.get("source") == "github":
+        url = "https://github.com/%s.git" % market["repo"]
+    else:
+        url = market["url"] if market.get("source") == "git" else "-"
+    market = market or {}
+    print(name, url, market.get("ref") or "HEAD", market.get("installLocation") or "-", *ids)
+'
+}
+
+# update_source <name> <address> <branch> <clone> <scope:id>...: the plugins of one marketplace. To load it anew takes half a minute
+# under proot, so a git repository is asked for its newest commit first. Each plugin is checked in any case: it can lie in a repository of its own.
+update_source() {
+    local name="$1" url="$2" ref="$3" clone="$4" head="" plugin rc=0
+    shift 4
+    case "$url" in
+        builtin) ;;
+        -) plugin_command marketplace update "$name" || rc=1 ;;
+        *)
+            head="$(GIT_TERMINAL_PROMPT=0 timeout 20 git ls-remote -- "$url" "$ref" 2>/dev/null < /dev/null | head -n 1 | cut -f 1)"
+            # without an answer Claude Code tries it: it also knows other ways to a private one
+            [ -n "$head" ] && [ "$(git -C "$clone" rev-parse HEAD 2>/dev/null)" = "$head" ] || plugin_command marketplace update "$name" || rc=1 ;;
+    esac
+    for plugin; do
+        plugin_command update --scope "${plugin%%:*}" "${plugin#*:}" || rc=1
+    done
+    return "$rc"
+}
+
+# The plugins of Claude Code, next to a session that runs already: what is new counts from the next start. What a run did is in
+# plugin-update.log beside the stamp. One run at a time.
+update_plugins() {
+    local stamp sources line failed=0
+    stamp="$(state_dir)/plugin-update-last-success"
+    update_due "Plugins von Claude Code" PLUGIN_UPDATE "$stamp" || return 0
+    mkdir -p "$(state_dir)" && exec 8>> "$(state_dir)/plugin-update.lock" && flock -n 8 || return 0
+    exec > "$(state_dir)/plugin-update.log" 2>&1
+    sources="$(plugin_sources)" || { echo "Update fehlgeschlagen: Liste der Plugins nicht lesbar"; return 0; }
+    while read -r -a line; do
+        [ "${#line[@]}" = 0 ] || update_source "${line[@]}" || failed=1
+    done <<< "$sources"
+    if [ "$failed" = 0 ]; then stamp_success "$stamp"; else echo "Nicht alle Plugins ließen sich aktualisieren, der nächste Start versucht es erneut."; fi
+    return 0
+}
+
 # prune_versions <label> <link> <folder> <file|release>: Claude Code and Codex keep every version they downloaded
 # (350 to 470 MB each). <link> points to the version in use, which must lie in <folder>, the tool's own folder of
 # versions; of the others only the newest one stays (a way back). Only entries that are a version of the tool are
@@ -173,6 +249,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     opencode_bin="${ROOTBRIDGE_OPENCODE_BIN:-/root/.opencode/bin/opencode}"
     [ -x "$opencode_bin" ] || opencode_bin="$(command -v opencode || true)"
     [ -n "$opencode_bin" ] || use_opencode=0
+
+    if [ "${1:-}" = --plugins ]; then
+        [ "$use_claude" = 0 ] || update_plugins
+        exit 0
+    fi
 
     # Two sessions can start at the same time (both widgets): one update run at a time, the second one then
     # finds the stamps of the first and skips what is done.

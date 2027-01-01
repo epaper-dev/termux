@@ -301,6 +301,14 @@ Claude Code bis zu 6 Stunden hinter der neuesten Version liegen. Abschalten mit 
 jedem Start mit `--claude-update always` (wird in der Termux-Konfig als `CLAUDE_UPDATE` gespeichert, spätere
 Installationen behalten es, auch mit frischem Gast). Ein von Hand gestartetes `claude update` setzt den Stempel nicht.
 
+**Die Plugins von Claude Code** folgen denselben Regeln (`PLUGIN_UPDATE`, Standard `6h`; `--plugin-update M`, `--no-plugin-update`), aber im
+Hintergrund: Ein Hook beim Start einer Sitzung (`rootbridge-update --plugins`, Log `/var/lib/termux-rootbridge/plugin-update.log`) erledigt es, und eine neue Version
+gilt ab dem nächsten Start. Gemeint sind alle eingeschalteten Plugins, auch deine
+eigenen; nicht die von claude.ai, die von Claude Code selbst und die eines einzelnen Projekts. Zuerst wird Git gefragt, ob ein Marketplace
+etwas Neues hat, denn ihn neu zu laden dauert unter proot eine halbe Minute. Nach `rootbridge update` oder `install.sh` sieht der nächste Start
+sofort nach. `rootbridge status` zeigt die Versionen und den letzten Erfolg. Die Plugins kommen von anderen Entwicklern, und niemand prüft hier
+eine neue Version, bevor sie läuft: Schalte das Update ab, wenn du das nicht willst. Codex aktualisiert seine Plugins selbst.
+
 **Startzeit von Hooks und Tools.** Claude Code schließt nach jedem Prozessstart alle Dateideskriptoren bis zum
 Limit (`ulimit -n`), und unter proot ist jedes `close()` ein abgefangener Syscall: Androids Standard von 32768 kostete
 2,5 bis 4 s pro gestartetem Prozess, jeder Hook und jeder Tool-Aufruf brauchte 4 bis 9 s statt unter einer Sekunde.
@@ -372,9 +380,7 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
   `CODEX_UPDATE` = `6h|<N>h|daily|always|off`, Stempel in `/var/lib/termux-rootbridge/`; `--codex-update M`,
   `--no-codex-update`). Starten zwei Sitzungen gleichzeitig, kommen sie nacheinander dran (Sperre), und ein fehlgeschlagener
   Schritt hält den Start nie auf. `nodejs` und `git` sind `apt`-Pakete, `rootbridge-apt` (im Hintergrund, siehe oben) hält sie also aktuell.
-* **Plugin manuell aktualisieren.** Beim Start gibt es kein automatisches Marketplace- oder Plugin-Update. Führe bei Bedarf
-  im Ubuntu-Gast zuerst `/root/.local/bin/claude plugin marketplace update openai-codex` und danach
-  `/root/.local/bin/claude plugin update codex@openai-codex` aus. Starte Claude Code anschließend neu.
+* **Das Plugin** wird mit den anderen Plugins von Claude Code aktualisiert (`PLUGIN_UPDATE`, siehe oben).
 * **Pre-Commit-Review.** Mit beiden Programmen lässt ein Hook in den Managed Settings (`codex-precommit-review.py`, Timeout
   1560 s, `onFailure: "block"`) Codex jeden `git commit` von Claude Code prüfen. Eine erste Zeile `ALLOW` lässt den Commit
   durch; `BLOCK` oder keine klare Antwort hält ihn an und gibt Codex' Befunde an Claude, das sie behebt und erneut committet.
@@ -446,8 +452,8 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
 `install.sh --mods` (standardmäßig aus; mit Claude Code fragt der Installer einmal, Vorgabe ja, gespeichert als `MODS`,
 `--no-mods` schaltet es wieder ab) lässt Claude Code beim Start zwei Plugins laden: [AutoMode](https://github.com/mralexivy/AutoMode)
 und Brewmod (`brewmod-plan-effort` aus [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Beide stehen in
-den Managed Settings als Marketplace über https, ohne automatisches Update; nichts davon liegt in diesem Repository, sie
-folgen beim ersten Abruf dem Standard-Branch ihrer Repositories. Ihre Optionen (`pluginConfigs` in
+den Managed Settings als Marketplace über https, Rootbridge aktualisiert sie (`PLUGIN_UPDATE`, siehe oben); nichts davon liegt in diesem Repository, sie
+folgen dem Standard-Branch ihrer Repositories. Ihre Optionen (`pluginConfigs` in
 `~/.claude/settings.json`) werden dort geschrieben, wo noch keine stehen; was du geändert hast, bleibt. Sie ersetzen die automatische Effort-Wahl früherer
 Versionen (effort-router): `install.sh` nimmt deren Eintrag und die Konfigzeile (`EFFORT_AUTO`) heraus.
 
