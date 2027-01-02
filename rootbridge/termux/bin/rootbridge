@@ -521,6 +521,15 @@ window_ensure() {
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
 }
 
+tool_label() { case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; *) echo "OpenCode" ;; esac; }
+
+# list_title <text>: what the session list of Termux shows for this terminal. A session of a widget (or one named by hand) has its
+# name from Termux, which puts it into the environment; one in which the command was typed has none.
+list_title() {
+    [ -z "${SHELL_CMD__SHELL_NAME:-}" ] && [ -t 1 ] || return 0
+    printf '\033]2;%s\007' "$1"
+}
+
 cmd_attach() {
     local tool="" a
     for a in "$@"; do
@@ -555,7 +564,11 @@ cmd_attach() {
         else
             echo "Warnung: die Clients der Sitzung sind nicht lesbar, ältere Termux-Fenster bleiben ($clients)" >&2
         fi
-        tmux attach -t "=$session" ${detach[@]+"${detach[@]}"}
+        local rc=0
+        list_title "$(tool_label "$tool")"
+        tmux attach -t "=$session" ${detach[@]+"${detach[@]}"} || rc=$?
+        list_title ""       # a typed command leads back to the shell
+        return "$rc"
     fi
 }
 
@@ -592,9 +605,7 @@ cmd_start() {
     extras_start
     [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return; }
     if ! session_exists "$tool"; then
-        local label="Claude Code"
-        case "$tool" in codex) label="Codex" ;; opencode) label="OpenCode" ;; esac
-        printf '%s startet in %ss - beliebige Taste für die Termux-Shell ' "$label" "$AUTOSTART_DELAY"
+        printf '%s startet in %ss - beliebige Taste für die Termux-Shell ' "$(tool_label "$tool")" "$AUTOSTART_DELAY"
         if read -r -s -n 1 -t "$AUTOSTART_DELAY" _; then
             echo; return 0
         fi
