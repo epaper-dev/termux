@@ -4,7 +4,8 @@
 
 [Deutsch](README.de.md) · [Español](README.es.md) · [Comparison with other projects](docs/COMPARISON.md) · [Login & MCP details](docs/LOGIN.md) · [Security](SECURITY.md)
 
-> **Status: v2.1.2-dev.** Unit and integration tests pass (notice hook, login hook, daemon, installers).
+> **Version 3.** `rootbridge version` shows the exact number. New: each agent can run under its own Android user number, [with and without root](#with-and-without-root).
+> Unit and integration tests pass (notice hook, login hook, daemon, installers).
 > Confirmed on a device (Hisense A9): the root prompt also in bypass mode, a complete `/login` including the automatic
 > `localhost` redirect, opening the browser from the guest and copying links into the Android clipboard (through the
 > daemon and with the `c` key through tmux). Still to check: the exact `tool_response` format of MCP login tools.
@@ -49,12 +50,20 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
   the dialog itself, never a file the guest could write, so neither Claude Code nor Codex can approve anything. No answer
   within `ASK_TIMEOUT` (120 s), a missing dialog or a command longer than 4000 characters means refused. With the Termux:API of
   this repository (`api/`) the dialog has the buttons in the language of the phone (Ja/Nein, Sí/No, else Yes/No), a title that
-  counts down to the deadline and closes itself then, and only a tap on a button answers it. With any other Termux:API build
-  the buttons are English, there is no countdown, and a dialog you swipe away (or a keyboard that hides it) shows
+  counts down to the deadline and closes itself then, only a tap on a button answers it, and the notification sound of the phone
+  comes with it (`ASK_SOUND=off` in the Termux config turns that off; silent mode counts). With any other Termux:API build
+  the buttons are English, there is no countdown and no sound, and a dialog you swipe away (or a keyboard that hides it) shows
   again until you tap Yes or No; a Yes within one second of the dialog appearing counts as a slip and is asked again.
 * **Refusals reach the agent.** The daemon leaves a note for the agent that asked (`~/.rootbridge/events/`), and the hook
   `rootbridge-hook.py` (PostToolUse and UserPromptSubmit, in the managed settings of Claude Code and in
   `/etc/codex/requirements.toml` for Codex) hands it over as context: you said no, no workarounds (`su`, `adb`, bridge files).
+* **What a root command changes is saved first.** Before it asks, the daemon reads from the command which files change
+  (redirections, `sed -i`, `cp`, `mv`, `rm`, `chmod`, …) and says so in the dialog, or warns that it cannot tell (a script,
+  `settings put`, `find -delete`, …). After your Yes it saves them, then runs the command; if saving fails (more than 50 MB,
+  an error), the command does not run; only a file that is written through a link which the command makes itself does not stop it when it is too large, the answer then
+  says that it is not saved. The backups lie in `/data/adb/rootbridge/backups`, which only Android root reads and
+  writes, for 30 days; `rootbridge root-restore` lists them and brings one back. They cover what the command names, not what
+  a script does inside it or what Android keeps elsewhere.
 * **The guest is cut off from Termux.** Agent sessions and shells open with `proot-distro login --isolated` and bind in
   only `~/.rootbridge`, the shared storage (`/sdcard`) and, for voice, the PulseAudio cookie: no Termux home, no `usr`, no daemon, no `su` wrapper
   (`GUEST_ISOLATE=off` in the Termux config switches that off). The hooks therefore use the guest's own `python3`.
@@ -66,7 +75,7 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
 
 * Android with Termux (F-Droid/GitHub build), `proot-distro` with an Ubuntu guest, Claude Code installed in the guest
   (`curl -fsSL https://claude.ai/install.sh | bash`); `install.sh` sets up what is missing of this and of the packages below
-* A working `su` (Magisk, KernelSU, ...) — without it, only the login features work
+* Root (Magisk, KernelSU, ...) is optional, see the table below
 * Onyx Boox: in the app overview, under App Management → App Freeze, switch **Termux** and **Termux:API** off (also
   Termux:Boot and Termux:Widget if you use them). A frozen Termux:API shows no root request, so every request is refused;
   check again after reinstalling one of these apps. This switch is separate from the permission to run in the background.
@@ -78,9 +87,40 @@ The Termux:API of this repository, `api/`, shows them in the language of the pho
   plugin also needs `git` and `nodejs` (≥ 18.18) in the guest (the pre-commit review needs only `git`), and Codex needs `bubblewrap`
   (`bwrap`). The installer sets up these packages with `apt`.
 
+### With and without root
+
+One installer for both: it looks for root itself and asks only for what the phone can do. `--no-root` / `--root` decide it by hand (for a
+root manager that hides `su`), stored as `PHONE_ROOT=auto|on|off`. `rootbridge status` says what was found.
+
+| | without root | with root |
+|---|---|---|
+| Claude Code, Codex, OpenCode, login links, widgets, backup | yes | yes |
+| Dictation, push to talk (widget, key bar), reading aloud | yes, Android asks for the microphone | yes |
+| Long press on Home | you choose Termux as the assistant in the settings | set by the installer |
+| Android ending background processes | a switch in the developer options | set by the installer |
+| Headset key (long press) | you choose Termux for Android's voice search | read as root, set by the installer |
+| Side key | no | yes |
+| Root commands with your confirmation, and their backup | no, answered with code 127 at once | yes |
+| Agents under their own user numbers (`--separation`) | yes, each in its own app; you confirm every app in Android | yes, installed by root |
+| Hooks an agent cannot change | with `--separation`: they lie in the apps; holds mistakes, not intent | with `--separation`: root owns them |
+
+**Separated agents without root.** `bash install.sh --separation` loads one small app for each installed agent, and Android asks whether to install it
+(this needs the Termux app of this repository). Then each app asks once whether this Termux may use it; there you also allow the
+shared storage, running in the background and, for Claude, the microphone. Each agent gets a copy of the guest in its app, about 1 GB each; the shared guest (the one of proot-distro, where all agents run together without the separation)
+stays, and `--no-separation` brings your conversations and work back (`--separation` takes them along again). The shared folder `/root/share` lies on the shared storage, where other apps can read it.
+A new version of the hooks is a new version of the apps: the installer offers it, and you confirm it in Android. What this does not
+hold back: [SECURITY.md](SECURITY.md).
+
 ## Install
 
-In a **Termux** shell (not inside proot):
+In a **Termux** shell (not inside proot), first update all Termux packages; if it asks about a configuration file, press Enter. Without this, the new `git` can
+fail to start with `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Then load the repository and start the installer:
 
 ```bash
 pkg install -y git
@@ -92,8 +132,8 @@ bash install.sh
 ```
 
 `epaper-dev/termux` also holds the Termux apps (`app/`, `float/` and others, about 110 MB). The sparse
-checkout fetches only `rootbridge/` (about 1.5 MB), which is all the installer needs. To update later, run `git pull` in
-`~/termux` and `bash install.sh` again. A plain `git clone --depth 1 https://github.com/epaper-dev/termux` works too and
+checkout fetches only `rootbridge/` (about 1.5 MB), which is all the installer needs. To update later, run
+`rootbridge update`; it does not need the clone. A plain `git clone --depth 1 https://github.com/epaper-dev/termux` works too and
 gives you the whole repository.
 
 The installer sets up what is missing, by itself and without asking: the Termux packages (`pkg install`), the Ubuntu guest
@@ -137,8 +177,17 @@ new installation reads it first, so everything it names comes back) (`settings|s
 termux|guest PATH`, `exclude termux|guest PATH`). `rootbridge restore` checks the checksums and the seal with your password
 (other apps can write to the shared storage; a missing, empty or unreadable seal is refused, an older backup without
 one only with `--legacy` and after you typed "ja"; `exclude` lines hold for restore too), shows what goes where,
-asks, then copies, never through a link; nothing from the folder runs. On a new installation with a backup the installer asks with the other questions whether to restore it at
+asks, then copies, never through a link; nothing from the folder runs. With separated agents each one hands over and gets back its own files under its own user number; what only your own list names and no agent has (a signing key in `/root`, say) comes from the shared guest and goes back there (for a restore all sessions must be closed), and a backup fits both ways, with and without the separation. On a new installation with a backup the installer asks with the other questions whether to restore it at
 the end.
+
+**Conversations and work folders** come along only when you ask for them, because they are big: `rootbridge backup --chats` saves the
+conversations of Claude Code, Codex and OpenCode, `--work` the work folders, with and without root. Each agent gets a file of its own for
+them, encrypted with your password (`chats-claude.enc`, `work-claude.enc` …), beside the others; a later backup without the switches leaves
+them as they are, with their password too (`restore` asks for it when the new one does not fit). All sessions must be closed. `rootbridge restore` asks for each of the two, `rootbridge restore --chats --work` brings only
+them back. Nothing is overwritten: a project that is in the work folder already goes beside it into `aus-sicherung-<time>/`; a conversation
+that is here already stays (missing ones are also added to the databases of Codex and OpenCode, when their versions match), or you let it be replaced, and the old one is kept in `~/.rootbridge-vor-wiederherstellung`.
+The common work folder of an installation without the separation goes to Claude where the agents are separated; when Claude does not run
+there, to another agent (`restore` asks when there are several). On a fresh installation the installer names the command for them at its end; the guest is not ready for them before.
 
 **What comes back** is yours to choose: `rootbridge restore` numbers what it would restore, asks whether to take the
 device configuration (device file, Termux keys row, and in the config the device, its keys, the phantom process killer
@@ -146,8 +195,8 @@ and the Remote Control name; on another device say no: you get the logins, the d
 to leave out. `--no-device` leaves the device configuration out without asking.
 
 **Ubuntu or Debian as the guest** (`--distro ubuntu|debian`): on a device without a guest the installer asks once
-(Enter: Ubuntu) and stores `DISTRO` once the guest is there; the widget and the alias are named after it (`ubuntu` and
-`debian` both open the guest shell). With an installed guest `--distro` switches: the sessions stop, the old guest stays
+(Enter: Ubuntu) and stores `DISTRO` once the guest is there; the widget is named after it. `ubuntu` and
+`debian` each open the shell of that guest, and the other one when it is not installed. With an installed guest `--distro` switches: the sessions stop, the old guest stays
 (back with `--distro` and its name, remove it with `proot-distro remove NAME`), and on a terminal the installer offers to
 take its settings and logins along (a backup of it into `/sdcard/backup/termux-NAME`, restored into the new guest, which
 asks what of it) and the work folder (copied into the new guest when that one is empty) with the conversations of Claude Code (the ones
@@ -160,7 +209,10 @@ config, and its option changes it later: Claude Code (`--claude`/`--no-claude`),
 installed, Codex checks every commit of Claude Code), the **language** (`--language de|en`: the language of Claude Code,
 the texts in its CLAUDE.md and the voice that reads aloud), the device name (`--remote-name NAME`), **reading aloud** (`--speak`/`--no-speak`) and **voice
 dictation** (`--voice`/`--no-voice`) apart, the keys for push to talk (only with dictation) and Android's **phantom process
-killer** (`--phantom-killer-off`/`--phantom-killer-on`, needs root). It ends the child
+killer** (`--phantom-killer-off`/`--phantom-killer-on`, needs root) and the **separation of the agents** (`--separation`/`--no-separation`,
+default no: the installer loads the small apps from a release of this repository (`agents-apk/prebuilt`), installs them, copies the guest and protects the
+hooks, without root as described above; running sessions are ended for it; the shared guest stays, and `--no-separation` brings everything back, also the conversations and the work, and `--separation` after it takes along what is new).
+The phantom process killer ends the child
 processes of an app beyond 32 ("Trimming phantom processes"), tmux with the sessions among them. Switched off, the
 installer runs `rootbridge phantom-killer off` as root on every run (an Android update may set it back). So that Android does not turn
 it back by itself, it also stops loading system settings from remote (`device_config`), for the whole phone; `on` lifts
@@ -174,8 +226,8 @@ Options: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`,
 `--apt-upgrade 6h|<N>h|daily|always|off`, `--no-apt-upgrade`, `--claude-update 6h|<N>h|daily|always|off`, `--no-claude-update`, `--codex-update 6h|<N>h|daily|always|off`, `--no-codex-update`, `--no-claude`, `--no-codex`, `--cross-session` / `--no-cross-session` (see [Messages from your other sessions](#messages-from-your-other-sessions)), `--no-codex-bypass` (`--codex-bypass` turns Codex' sandbox-less mode back on), `--no-guidelines` (the code quality blocks in the guest's `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` are on by default; your own text in those files stays, `--guidelines` turns them on again; stored as `GUIDELINES`; `--claude` / `--codex` turn a tool on again, see [Codex next to Claude Code](#codex-next-to-claude-code)). The installer is idempotent, backs up what it changes, and
 migrates the old v1 popup bridge if it finds one.
 
-**Widgets.** With the Termux:Widget app you get three shortcuts: **Claude** (attach to the Claude Code session), **Codex** (its own Termux window with its own tmux session `ubuntu-codex`, see
-[Codex next to Claude Code](#codex-next-to-claude-code)) and **Ubuntu** (a plain Ubuntu shell). The installer puts them into
+**Widgets.** With the Termux:Widget app you get four shortcuts: **Claude** (attach to the Claude Code session), **Claude neu** (a new conversation in place of the running one, asks first), **Codex** (its own Termux window with its own tmux session `ubuntu-codex`, see
+[Codex next to Claude Code](#codex-next-to-claude-code)) and **Ubuntu** or **Debian** (a plain shell of the guest; one for each, when both are installed). The installer puts them into
 `~/.shortcuts` together with the widget icon (`termux/shortcuts/icons/widget.png`, copied to `~/.shortcuts/icons/<name>.png`,
 the same one for all; `tools/make-widget-icon.py` makes it from the logo `termux/shortcuts/icons/logo.png`). The coloured
 icon of the previous version (`icons/legacy/widget-colour.png`) is replaced by it too. The neutral `>_`
@@ -195,6 +247,10 @@ block sets `volume-keys = volume`: the volume keys change the volume also while 
 CTRL and FN). A row of your own (an `extra-keys` line outside our block) is never replaced, the installer
 only tells you which key to add by hand (template: `termux/extra-keys.snippet`). `--no-extra-keys` skips all of this,
 `uninstall.sh` removes the block. The colours of the bar are fixed by Termux and cannot be changed from here.
+
+**New conversation.** Claude Code always goes on with the last conversation. A new one starts with `/clear`, or with the widget **Claude neu** or
+`rootbridge new`: after a question the running conversation ends and Claude Code starts afresh in the same window, with a new Remote Control session under
+the name of the device (`/clear` keeps the old one with its title). `/resume` brings the old conversation back.
 
 **End of the session.** `/exit` (or Ctrl+C) in Claude Code ends everything: the tmux window and session close, `rootbridge attach`
 returns, and the Termux window opened by the **Claude** widget closes with it. You do not land in the Ubuntu shell. Only if Claude Code
@@ -231,6 +287,14 @@ note and Claude Code starts anyway; the next start tries again. With the default
 newest version. `bash install.sh --no-claude-update` turns it off, `--claude-update always` runs it at every start (stored in
 the Termux config as `CLAUDE_UPDATE`, so later installs keep it, also with a fresh guest). A `claude update` you run by
 hand does not set the stamp.
+
+**The plugins of Claude Code** follow the same rules (`PLUGIN_UPDATE`, default `6h`; `--plugin-update M`, `--no-plugin-update`), but in the
+background: a hook at the start of a session (`rootbridge-update --plugins`, log `/var/lib/termux-rootbridge/plugin-update.log`) does it, and a new version counts from
+the next start. All enabled plugins are meant, your own too; not those of
+claude.ai, of Claude Code itself or of a single project. Git is asked first whether a marketplace has anything new, because loading one anew
+takes half a minute under proot. After `rootbridge update` or `install.sh` the next start looks at once. `rootbridge status` shows the versions and
+the last success. The plugins come from other developers and nobody here checks a new version before it runs: turn the update off if you do not
+want that. Codex updates its own plugins itself.
 
 **Colours and theme.** The installer writes no colour file. The E-Paper Termux build (`epaper-dev/termux`) has a light and a
 dark scheme built in and follows the phone's light/dark mode, so the terminal is light in light mode and dark in dark mode
@@ -294,9 +358,7 @@ a new window.
   `6h|<N>h|daily|always|off`, stamps in `/var/lib/termux-rootbridge/`; `--codex-update M`, `--no-codex-update`). Two
   sessions starting at once take turns (lock), and a failing step never stops the start. `nodejs` and `git` are `apt`
   packages, so `rootbridge-apt` (in the background, see above) keeps them current.
-* **Update the plugin manually.** Startup does not update the marketplace or plugin automatically. When needed, run
-  `/root/.local/bin/claude plugin marketplace update openai-codex` followed by
-  `/root/.local/bin/claude plugin update codex@openai-codex` in the Ubuntu guest, then restart Claude Code.
+* **The plugin** is updated with the other plugins of Claude Code (`PLUGIN_UPDATE`, see above).
 * **Pre-commit review.** With both tools, a hook in the managed settings (`codex-precommit-review.py`, timeout 1560 s,
   `onFailure: "block"`) lets Codex review every `git commit` of Claude Code. A first line `ALLOW` lets the commit through;
   `BLOCK`, or no clear answer, stops it and hands Codex's findings to Claude, which fixes them and commits again. It is a
@@ -339,7 +401,7 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
 * **Updates.** `rootbridge-update` compares the installed with the newest version when a session starts, at most every
   6 h, and runs the installer again for a new one (`opencode upgrade` updates nothing in OpenCode 2) (`OPENCODE_UPDATE`,
   `--opencode-update M`, `--no-opencode-update`); OpenCode's own update check is off.
-* **Guidelines.** With `--guidelines` the code quality block also goes into `~/.config/opencode/AGENTS.md`.
+* **Guidelines.** With `--guidelines` the block about code quality and version numbers also goes into `~/.config/opencode/AGENTS.md`.
 * **Who reviews the commits.** `--reviewers codex|opencode|codex,opencode` (stored as `REVIEWERS`) chooses who reviews every
   `git commit` of Claude Code. With `codex,opencode`, Codex reviews, and only when it reports that its usage limit is reached
   does OpenCode review in its place, with the model set in OpenCode, or with the first that answers of the
@@ -360,10 +422,14 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
 `install.sh --mods` (off unless chosen; with Claude Code the installer asks once, default yes, stored as `MODS`,
 `--no-mods` turns it off again) lets Claude Code load two plugins at startup: [AutoMode](https://github.com/mralexivy/AutoMode)
 and Brewmod (`brewmod-plan-effort` of [claude-brewcode](https://github.com/kochetkov-ma/claude-brewcode)). Both are declared
-in the managed settings as marketplaces fetched over https, without auto update; nothing of them is in this repository, so
-they follow the default branch of their repositories when they are fetched first. Their options (`pluginConfigs` in
+in the managed settings as marketplaces fetched over https, updated by Rootbridge (`PLUGIN_UPDATE`, see above); nothing of them is in this repository, so
+they follow the default branch of their repositories. Their options (`pluginConfigs` in
 `~/.claude/settings.json`) are written where none are set yet; options you changed stay. They replace the automatic effort of
 earlier versions (effort-router): `install.sh` takes its declaration and its config line (`EFFORT_AUTO`) away.
+
+The managed settings also let Brewmod run after all other plugins (`appendPlugins`; entries of your own there stay). Otherwise AutoMode takes
+the effort that Brewmod raises in plan mode for a choice of yours and stops choosing one itself. Without root and with separated agents these
+settings are in Claude's app, so this comes with version 8 of the apps.
 
 ## Messages from your other sessions
 
@@ -379,18 +445,30 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 |---|---|
 | `rootbridge start` | daemon + session; `--no-attach` creates it in the background (Termux:Boot runs that after a reboot) |
 | `claude` / `rootbridge attach claude` | open the Claude Code session or attach to the running session (widget **Claude**) |
+| `rootbridge new` | a new conversation with Claude Code in place of the running one (widget **Claude neu**; asks first) |
 | `codex` / `rootbridge attach codex` | attach to the Codex session `ubuntu-codex` (widget **Codex**; created if it is missing), in a Termux window of its own |
-| `ubuntu` / `rootbridge shell` | plain Ubuntu shell in this terminal (starts the daemon for `androidsu`, but no Claude Code and no tmux session; widget "Ubuntu") |
+| `ubuntu`, `debian` / `rootbridge shell [ubuntu\|debian]` | plain shell of the guest in this terminal (starts the daemon for `androidsu`, but no Claude Code and no tmux session; widgets "Ubuntu" and "Debian"). Without a name: the guest of the agents |
 | `rootbridge attach` | open the default tool: Claude Code, or Codex on an installation without Claude Code |
-| `rootbridge status` | daemon, session, guest install, last audit lines |
+| `rootbridge status` | everything in one command: the number of this Rootbridge, what runs, the protection (with separated agents it tries as each one to change the protected files, like `protect check`; that takes a few seconds), the apps of the agents with their number, the programs and logins (with separated agents those in the home of each one; it looks whether a login is there, not whether it is still valid), voice, the last audit lines. What needs you is marked with `!` and stands once more at the end under "Zu tun" (to do) |
+| `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
+| `rootbridge agents-uninstall NAME\|--all` | takes the small agent apps off the phone again (asks, root; refused for an agent that still runs separated: `separation off` first) |
+| `rootbridge agents-install [--yes] [DIR]` | the small apps (`rootbridge-agent-<name>.apk`, signed with the key of the release set; without `DIR` it loads the ones that belong to this version (`agents-apk/prebuilt`)) that give Claude Code, Codex and OpenCode a user number with network and the shared storage: asks (not with `--yes`), then installs the missing ones as root. Without root Android asks for each one, and only the agents of this installation get one |
+| `rootbridge agents-renew NAME\|--check\|--update` | puts the current app in the place of the installed one of a separated agent, and gives the files of the agent to the new user number that Android hands out when the signing key changed (asks, root; one agent at a time; no session may run; make a backup first). A run that was cut off is carried on by the next one. `--check` only says which apps are out of date. `--update` installs newer apps with the same signing key over the old ones, number and files stay (the installer does this too). An installed app that is newer than the one of this Rootbridge stays |
+| `rootbridge separation setup` | copies the guest to `/data/local/rootbridge`, where Android root owns it: no agent can change a program, a hook or a setting there. The old work folder `/root/work` goes to Claude at its first start, each agent gets a home and a work folder of its own under its own user number (and all share `/root/share`), proot and its libraries are copied. Asks first, needs no running session, the shared guest stays as the way back (run again after installing more apps). Without root each agent gets its own copy, in its app |
+| `rootbridge separation off\|on [--keep-work\|--take-work] [--yes]`, `separation work\|remove [--discard-work]` | the way back and ahead again: `off` takes the agents out of the separation (root checks first that no session runs, also not a `rootbridge shell`; first everything the agents made goes back into the shared guest, so that the conversation goes on there: the homes (conversations, memory, plans, settings, logins; no caches and no programs) into `/root`, the work folder of Claude into `/root/work`, a file only when it is not there or newer, and what it replaces is kept in `/root/.rootbridge-vor-rueckfuehrung/<time>/`, nothing is deleted; when both changed `/root/work` the return stops and says so (`work` copies the agent's folder next to it; after merging by hand `off --keep-work` keeps `/root/work` as it is and completes the switch, a later change of the agent is a conflict again, unless `on` took `/root/work` along before; `off --take-work` puts the agent's folder in its place and keeps the old one in the backup); a login that was refreshed in the copy comes along, but one that the shared guest refreshed since may be invalid then (`rootbridge codex-login`); then they start in the shared guest again; the copy stays); `on` goes back into that copy and brings along what the shared guest got since, with and without root (asks, checks that the copy is finished, that no session runs and which agents still have their app): for each agent its own conversations, memory, plans, settings and logins (Codex keeps the login of its separated guest), for Claude also `/root/work`; no programs, no caches, and no hooks: those of the separated guest stay as they are. The newer file counts, what it replaces is kept in `/root/.rootbridge-vor-hinweg/<time>/` of the agent, nothing is deleted; when both changed the work it stops, and `on --keep-work` or `on --take-work` (the one of the shared guest) decides; when something fails the agents stay in the shared guest; `work` copies what the agents made in their work folders to `/root/work-from-<agent>` of the shared guest, the shared folder to `/root/share-from-separation` and the old work that no agent took over yet to `/root/work-from-unclaimed` (root, nothing is overwritten); `remove` deletes the copy, the homes and the work folders in `/data/local/rootbridge` (root, asks first, only after `off`, refuses while work lies in it, also in the backups of `on`, unless `--discard-work`; takes the immutable flag off first). `uninstall.sh` does `off` and `remove` for you and uninstalls nothing while the separation is still there. The three agent apps stay installed: `su -c 'pm uninstall dev.epaper.rootbridge.agent.claude'` (likewise `codex`, `opencode`) removes them |
+| `rootbridge protect [on\|off\|status\|list\|add PATH\|remove PATH\|check]` | the protected files of the separated guest: the hooks and their settings (`/etc/claude-code`, `/etc/codex`, `/etc/termux-rootbridge.conf`, `/usr/local/lib/termux-rootbridge`) and the programs of the guest scripts get owner root, no write for others and the immutable flag (`chattr +i`; the folders that are only theirs carry it too, so they cannot be renamed), and so does every path you add with `add` (a path in the guest). `separation setup` runs `on` at the end; `off` takes the flag away for an update of the copy. `check` runs a test as each agent that tries to change, rename or delete them and reports every way that still works (root; no session needed) |
+| `rootbridge update` | looks for a newer Rootbridge on `main`, loads it (checksum checked), ends the sessions after asking and runs its installer; then `guest` and `apt` for separated agents. With and without root |
+| `rootbridge update guest\|apt` | the separated guest: `guest` brings the new programs, hooks and settings (`install.sh` puts them into the shared guest, the list is `guest-sync.list`) into the copy, with the `protect` flag taken off for it and set again; `apt` runs `rootbridge-apt` in the copy as Android root, now (asks first: the scripts of the packages run as root under proot, no container; only a few devices and `/proc` are in it) (root; no session may run; the tools of the agents update themselves at the start of a session, in their own home) |
+| `rootbridge agent-run <agent> <command>` | internal: what a tmux window runs after `rootbridge separation setup`. Root gets the home and the exchange folder of the agent ready, then `su` starts the guest under the agent's user number (see `rootbridge start`) |
 | `rootbridge login <server>` | `claude mcp login <server>` with browser hand-off |
-| `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser) |
-| `rootbridge stop` | stop session and daemon |
-| `rootbridge guard-off` / `guard-on` | emergency switch for the hooks |
+| `rootbridge codex-login` | `codex login` with browser hand-off (`--device-auth` without a browser). Separated agents: one login for Codex and one for the review of Claude's commits; it asks before it repeats a stored one |
+| `rootbridge stop [--yes]` | end the agents, open guest shells (`rootbridge shell`) and the daemon, and wait until the sessions are gone. On a terminal it says what is running and asks first; `--yes` does not ask |
+| `rootbridge guard-off` / `guard-on` | emergency switch for the hooks. Separated agents: with root it changes their copy too (like `update guest`; no session may run), without root the hooks lie in the apps and stay on |
 | `opencode` / `rootbridge attach opencode` | attach to the OpenCode session `ubuntu-opencode` (widget **OpenCode**; with `--opencode`) |
-| `rootbridge review-off` / `review-on` | emergency switch for the pre-commit review (restart Claude Code; also `codex-off` / `codex-on`) |
+| `rootbridge review-off` / `review-on` | emergency switch for the pre-commit review (restart Claude Code; also `codex-off` / `codex-on`). Separated agents: with root like `guard-off`, without root from the next start on |
 | `ptt start` / `stop` / `toggle` / `status` | push to talk: presses a key in the Claude Code window for `/voice` (see below) |
 | `rootbridge voice start\|stop\|status\|grant` | PulseAudio and the microphone for `/voice`; `grant` gives Termux Android's microphone permission (root) |
+| `rootbridge voice headset` | without root: brings up Android's question which app takes the headset key while the phone is locked |
 | `rootbridge voice speak on\|off\|toggle\|stop\|status` | reading the answers aloud on or off (`off` also ends what is being read), `stop` only ends it now |
 
 Inside Claude Code, nothing changes: ask for what you want. When Claude needs root it runs
@@ -404,6 +482,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
 * **`sox`** in the guest (`rec`, which Claude Code records through) and **PulseAudio** in Termux. PulseAudio listens on `127.0.0.1` only, lets a client in only with its cookie
   (private to Termux; the guest gets `PULSE_COOKIE`), and carries the phone's microphone (`~/.config/pulse/default.pa`: Termux' own file plus the microphone source and 200 % gain, since
   Android's "voice recognition" source is quiet). It starts with the session (`rootbridge start` / `attach`); a `default.pa` of your own stays.
+  The session also takes the wake lock of Termux, so that a key works while the phone sleeps; that needs some battery, and Termux's notification releases it.
 * **Claude Code's settings**: `~/.claude/keybindings.json` gets `meta+k` = `voice:pushToTalk`, and `~/.claude/settings.json` gets
   `"voice": {"enabled": true, "mode": "tap"}`. Both only where you have not decided yet (an existing binding for the action, or a `voice` value, stays).
   `tap` fits both triggers: the side key starts on press and sends on release, the long press on Home starts and the next one sends (Android
@@ -430,7 +509,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   would record the voice, and goes on afterwards where it stopped. Reading aloud is on
   after the installation. Switch it with the widget **Vorlesen** (on/off, with a toast; off also ends what is being read) and the widget
   **Stopp** (quiet now), both in `~/.shortcuts/tasks/` (they run in the background), or `rootbridge voice speak on|off|toggle|stop`. A prompt that is a stop sentence ("Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Hör auf zu reden", "Beende das Vorlesen", "Stop reading aloud", "Stop the speech", "Stop talking now"; spoken or typed, case and marks aside) ends the reading and what waits at once and does not go to Claude. Dictated, it is sent by itself (several words); a press of the push-to-talk key already pauses the reading meanwhile. "Schalte die Sprachausgabe aus" / "Turn speech off" switches reading off for good (like `rootbridge voice speak off`), "Schalte die Sprachausgabe ein", "Starte das Vorlesen" / "Turn speech on" on again. "Lies weiter vor" / "Fahre mit dem Vorlesen fort" goes on with the last text at the sentence where it was stopped, "Wiederhole den letzten Satz" reads that sentence again, "Wiederhole den Text nochmal" the whole text. A text that waited more than 2 minutes for its turn is dropped unread. `rootbridge voice speak first` reads only a short version of each answer: its whole first paragraph and the paragraph of the last question further down (a question alone in its paragraph comes with the paragraph before it; the file
-  `~/.rootbridge/speak-first`; the first installation with voice switches it on, `SPEAK_SHORT=set` in the config remembers that), `all` the whole answer again. A plan (plan mode) is always read in full.
+  `~/.rootbridge/speak-first`; the first installation with voice switches it on, `SPEAK_SHORT=set` in the config remembers that), `all` the whole answer again. A plan (plan mode) is always read in full, but without the commands, paths and other code in it.
   So that the short version carries the answer, the installer's block in `~/.claude/CLAUDE.md` (template `guest/templates/speech.claude.md`) asks for
   a summary of at most five sentences first and every question to you at the very end. When Claude Code answers in German
   (`"language": "german"` in `~/.claude/settings.json`), the German templates (`*.de.claude.md`) are used instead. In the
@@ -440,7 +519,7 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   phonemes in `[[…]]` (German forms like "gemergt" with a German spelling, "gemörtscht"); another word: a line there (word, tab, replacement),
   then `install-guest.sh` again (it overwrites the installed copy next to `speak.py`).
   **In your own voice:** `setup-guest.sh` also installs Articulino (`/opt/articulino`, about 230 MB); record your voice in the guest
-  with `rootbridge-speak --record` (speak calmly for about 10 s). From then on a small server (`speak-server.py`, about 500 MB while it
+  with `rootbridge-speak --record` (speak calmly for about 10 s; in a separated session of Claude the new recording is for Claude only; `rootbridge separation off` takes it along into the shared guest when it is newer, `on` brings none back). From then on a small server (`speak-server.py`, about 500 MB while it
   runs, it ends after 30 minutes without a text) reads with your voice; the first text after its start takes about 9 s longer; sending a prompt therefore starts it in the background (and keeps a running one), so it is ready when the answer comes. Without
   a recording, or when Articulino is missing, Piper reads if it is installed: the setup installs it only when Articulino is missing, without the microphone (`--no-voice`), when you said "nie" to the recording or with `bash install.sh --piper`
   (one already there stays; after "nie" it comes with the next `bash install.sh --setup`, which the answer names); until
@@ -448,22 +527,24 @@ On by default; `--no-voice` leaves it out (stored as `VOICE`, so a reinstall kee
   Claude Code asks for it: `j` records at once, Enter or `n` asks again at the next start, "nie" never again (the file `voice-never` next to `voice.wav`); without an answer Claude Code starts after 60 s.
   **Music and calls:** while it reads, the daemon in Termux asks the Termux:API of this repository for the audio focus for speech, so
   Android turns music down (like for a navigation app) and up again afterwards; during a phone call nothing is read, and a call that comes
-  in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 4 seconds after the last text, so it does not swell between two texts. With the stock Termux:API music just plays on.
+  in ends the reading. The music goes down when the first sound of a text is ready (not while it is still being computed) and stays down for 2 seconds after the last text (`FOCUS_HOLD=` in the Termux config, 0 to 60 seconds), so it does not swell between two texts. With the stock Termux:API music just plays on.
+  How a player answers is up to it: Poweramp needs "Short Audio Focus Change" on (settings, Audio, Audio Focus); on an Xperia (Android 9) it then paused instead of going down.
 
 **Triggers without root** (the Termux app of this repository, `app/`, shows "Termux push to talk" to Android; each one runs `ptt toggle`: one
 event, the first starts talking, the next stops):
 * **Voice commands for reading aloud**: these sentences, spoken or typed (case and marks aside), do not go to Claude; Claude
   Code shows briefly what happened instead. "Welche Sprachbefehle gibt es" shows this list in Claude Code.
-  * Stop (and what waits): "Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Stopp die Sprachausgabe", "Beende die Sprachansage", "Stoppe die Sprachansage", "Stoppe jetzt die Sprachansage", "Beende das Vorlesen", "Stoppe das Vorlesen", "Stopp das Vorlesen", "Hör auf zu reden", "Höre auf zu reden", "Stop reading aloud", "Stop the speech", "Stop talking now"
+  * Stop (and what waits): "Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Stopp die Sprachausgabe", "Beende die Sprachansage", "Stoppe die Sprachansage", "Stoppe jetzt die Sprachansage", "Beende das Vorlesen", "Stoppe das Vorlesen", "Stopp das Vorlesen", "Hör auf zu reden", "Höre auf zu reden", "Hör auf zu sprechen", "Höre auf zu sprechen", "Hör auf zu lesen", "Höre auf zu lesen", "Hör auf vorzulesen", "Höre auf vorzulesen", "Stop reading aloud", "Stop the speech", "Stop talking now"
   * Go on (from the sentence that was stopped): "Lies weiter vor", "Lese weiter vor", "Lies bitte weiter vor", "Lies den Text weiter", "Fahre mit dem Vorlesen fort", "Continue reading aloud"
   * Repeat the last sentence: "Wiederhole den letzten Satz", "Lies den letzten Satz nochmal", "Lies den letzten Satz noch mal", "Repeat the last sentence"
   * Repeat the whole text: "Wiederhole den Text nochmal", "Wiederhole den Text noch mal", "Lies das nochmal vor", "Lies das noch mal vor", "Wiederhole die letzte Ausgabe", "Repeat the last text", "Wiederhole den Text", "Lies es nochmal vor", "Lese es nochmal vor", "Lies es noch mal vor", "Lese es noch mal vor", "Lies nochmal vor", "Lese nochmal vor", "Lies noch mal vor", "Lese noch mal vor"
-  * Off for good: "Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Sprachausgabe dauerhaft aus", "Turn speech off", "Turn reading off", "Switch speech off"
+  * Off for good: "Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Schalte die Sprachausgabe ab", "Schalte das Vorlesen ab", "Sprachausgabe dauerhaft aus", "Turn speech off", "Turn reading off", "Switch speech off"
   * On again: "Schalte die Sprachausgabe ein", "Schalte die Sprachausgabe an", "Schalte das Vorlesen ein", "Schalte das Vorlesen an", "Starte die Sprachausgabe", "Starte das Vorlesen", "Turn speech on", "Turn reading on", "Switch speech on"
   * Read the newest answer whole once, without code: "Lies alles vor", "Lese alles vor", "Lies mir alles vor", "Lese mir alles vor", "Lies die ganze Antwort vor", "Lies mir die ganze Antwort vor", "Lies den gesamten Text vor", "Lies mir den gesamten Text vor", "Lese mir den gesamten Text vor", "Read everything aloud", "Read the whole answer", "Lese den kompletten Text", "Lies den kompletten Text", "Lese den kompletten Text vor", "Lies den kompletten Text vor", "Lese den ganzen Text", "Lies den ganzen Text", "Lese den ganzen Text vor", "Lies den ganzen Text vor", "Lies mir den ganzen Text vor", "Lies die komplette Antwort vor", "Read the whole text"
   * From now on always whole answers (as `rootbridge voice speak all`): "Lies immer alles vor", "Lies mir immer alles vor", "Lese immer alles vor", "Lies ab jetzt alles vor", "Lies ab jetzt immer alles vor", "Always read everything", "Always read the whole answer"
   * From now on only the short version (as `rootbridge voice speak first`): "Lies nur die Kurzfassung vor", "Lies immer nur die Kurzfassung vor", "Lies ab jetzt nur die Kurzfassung vor", "Lies die Kurzfassung vor", "Lies mir die Kurzfassung vor", "Lese mir die Kurzfassung vor", "Lies nur die Zusammenfassung vor", "Lies nur das Wichtigste vor", "Read only the summary", "Read only the short version", "Always read only the summary"
   * Show this list: "Welche Sprachbefehle gibt es", "Zeige die Sprachbefehle", "Zeig mir die Sprachbefehle", "Zeige mir die Sprachbefehle", "Show the speech commands"
+  * Typed, it is shorter: `/speak on`, `/speak off`, `/speak stop`, `/speak all` (whole answers from now on), `/speak short` (only the short version from now on) and `/speak status` (shows what is set).
 * **Long press on Home**: Settings, Apps, Default apps, Digital assistant app, "Termux push to talk". Some phones do not show that choice (the
   Hisense A9 does not); the app is a valid assistant all the same, and with root you set it yourself:
   `rootbridge voice assistant on` (undo with `off`, check with `status`). "Force stop" of Termux in the app info drops the role, and the
@@ -506,6 +587,19 @@ It takes the device for itself, so Android no longer sees a long press (before, 
 was held, and Android's voice search started); short and double presses and louder/quieter reach Android through a virtual
 device ("rootbridge headset"). When the reader ends, the device is Android's again.
 
+**Without root** the Termux app of this repository takes the voice search that Android starts on a long press of the headset key. At the first long press
+Android asks for the app: choose "Termux push to talk" and "Always". For the locked phone and the dark
+screen Android asks a second time, but its question does not show on the lock screen. So bring it up in Termux with the phone unlocked, and choose the same (the installer asks whether you want that, and does it then; by hand after `rootbridge stop`, or Claude would listen):
+
+```bash
+rootbridge voice headset
+```
+
+With this second choice you can talk to Claude Code while the phone is locked, and so can whoever holds the headset ([SECURITY.md](SECURITY.md)); leave it out if you do not want that. From then on other
+buttons that start this voice search (the microphone of a search bar, for example) do push to talk as well; Android's settings, Apps, Termux,
+"Open by default" takes the choice back. If Android asks again and again although you chose "Always", another app takes the long press too. In
+Poweramp the option "Disable default long press" (settings, Headset/Bluetooth) has to be off.
+
 ## Logins and MCP links
 
 Short version (details and troubleshooting: [docs/LOGIN.md](docs/LOGIN.md)):
@@ -519,10 +613,10 @@ Short version (details and troubleshooting: [docs/LOGIN.md](docs/LOGIN.md)):
 ## Configuration
 
 Termux: `~/.config/termux-rootbridge/config` (parsed as data, never executed): `DISTRO`, `WORKDIR`, `SESSION`,
-`ASK_TIMEOUT`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
+`ASK_TIMEOUT`, `ASK_SOUND`, `GUEST_ISOLATE` (`on` / `off`), `SU_ARGS` (`-c` or `-mm -c`), `AUTOSTART_DELAY`, `REMOTE_NAME`, `APT_UPGRADE`, `CLAUDE_UPDATE`, `CODEX_UPDATE`, `TOOL_CLAUDE` and `TOOL_CODEX` (all read by `install.sh`).
 Guest: `/etc/termux-rootbridge.conf`: `BRIDGE_DIR`, `WORKDIR`, `AUTH_OPEN`, `AUTH_REPLACE_OUTPUT`,
 `CLAUDE_ARGS`, `APT_UPGRADE` (`6h`, `<N>h`, `daily`, `always`, `off`), `APT_TIMEOUT` (seconds for the
-download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `MODS` (`on` or `off`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
+download of the packages, default 600), `APT_HOLD` (packages held back from the upgrade), `CLAUDE_UPDATE` (`6h`, `<N>h`, `daily`, `always`, `off`), `CODEX_UPDATE` (same values), `CODEX_ARGS` (extra arguments for Codex), `CODEX_PRECOMMIT` (`off` = no pre-commit review, set by `rootbridge codex-off`), `TOOL_CLAUDE` / `TOOL_CODEX` / `TOOL_OPENCODE` (`on` / `off`), `OPENCODE_UPDATE` and `PLUGIN_UPDATE` (same values as `CODEX_UPDATE`), `OPENCODE_ARGS` (extra arguments for OpenCode), `REVIEWERS` (`codex`, `opencode` or `codex,opencode`), `MODS` (`on` or `off`), `NOFILE_LIMIT` (see below). `VOICE` / `SIDEKEY` (`on` / `off`). Termux config only: `PTT_TARGET`, `PTT_KEY`, `PTT_MODE` (`auto` / `hold` / `tap`), `PTT_INTERVAL` (ms), `PTT_MAX` (s), see `ptt help`.
 
 `NOFILE_LIMIT` (default `2048`, `0` = leave the limit alone) is the file-descriptor limit Claude Code is started with.
 Claude Code closes every descriptor up to that limit after each fork, and under proot every `close()` is a trapped
@@ -552,6 +646,10 @@ Confirmed on a device (Hisense A9, 2026-11-04): installer, colours and theme, ap
 file-descriptor limit, widgets, ending the session with `/exit`, the root prompt in bypass mode (the hook asked inside Claude Code and `androidsu` ran only
 after the answer), a complete `/login` with the automatic `localhost` redirect (no code to paste), opening the browser from the guest and copying links into the Android clipboard (`--copy-only` through the daemon, and the `c` key through tmux).
 
+Confirmed on a phone without root (Sony Xperia, Android 9, 2026-12-27, Claude Code and Codex): separated agents, each in its own app, `rootbridge protect check`,
+the commit review by Codex (one commit let through, a faulty one blocked), reading aloud, `rootbridge update apt`. Dictation works; now and
+then Claude Code ended a recording there with "lost the microphone", and the cause is not known yet.
+
 Run the tests: `python3 -I -m unittest discover -s tests && bash tests/test_daemon.sh`.
 
 ## Limits
@@ -578,4 +676,5 @@ start-up and logins* on top of it: [bd-loser/claude-code-termux](https://github.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). The apps of the agents also hold proot (GPL, version 2 or later), libtalloc (LGPL, version 3 or later) and libandroid-shmem (BSD) from
+the packages of Termux; versions and sources are in [agents-apk/prebuilt/CONTENTS.md](agents-apk/prebuilt/CONTENTS.md).

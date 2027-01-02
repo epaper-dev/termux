@@ -1,0 +1,270 @@
+# shellcheck shell=sh
+# rootbridge-agent-start.sh - gets everything ready that a session of one agent needs, before it starts under the user number
+# of the agent's app. It runs as Android root: `rootbridge agent-run` hands this text to `su -c`. Only Android's own tools
+# (toybox), never programs of Termux, apart from the one file that is copied (the recorded voice).
+#
+# stdin: the folder of the separation, the agent (claude, codex, opencode), the group number of the shared folder, the name of the
+# apps (<name>.claude, ...), the home of Termux, 1 when sound is on (0 when not: then nothing of it is handed to the
+# guest), 1 or app when Claude may record (app: through its own app), and a secret for the pairing with the app, or nothing
+# What it does (the folder of the separation is the one `rootbridge separation setup` built):
+#   home/<agent>   filled once from the template (/root of the guest: the GitHub login, the shell settings, and the
+#                  program, data and login of the agent's own tool; Claude's home also gets the SSH keys, the program, settings and logins of
+#                  Codex and OpenCode, which its review hook calls), later starts leave it alone; the agent changes it, nobody
+#                  else gets in
+#   workdirs/<agent> the work folder of the agent (/root/work in its guest): nobody else gets in. The first start of Claude takes
+#                  over what the move put in work/ (the old /root/work); the other agents start with an empty one
+#   share/         the one folder all agents share (/root/share): root:group, 2770, the way to hand something to another agent
+#   tmp/<agent>    root's (the agent only walks through it): proot is the temporary folder of proot, guest the /tmp of the agent in the guest
+#   state/<agent>  /var/lib/termux-rootbridge of the guest scripts (locks, the stamps of the updates): the one of the guest is
+#                  root's, and an update that cannot write its stamp would run at every start
+#   stage/         where the daemon of Termux works on the requests of the agents and makes its answers before it puts them into a
+#                  bridge/<agent>: owned by Termux (700), under the same folder as the exchange folders, so a move between them is a
+#                  rename (no copy, whatever the encryption of the phone does with the folders of the apps)
+#   bridge/<agent> the folder where the agent hands in requests (androidsu): Termux owns it, the agent's number is its group
+#                  (2770), and it has the SELinux label of ~/.rootbridge of Termux, which the daemon needs to reach it
+# It prints "reviewers=<words>" (REVIEWERS of the config of the guest, codex when it says nothing), "audio=<words>" (voice: the
+# recorded voice for Articulino is there for the guest, readable by this agent only; play: the guest has rootbridge-speak-play;
+# app: the programs of the guest know the sound of the agent's app; rec: Claude records through it; mic: Claude gets a copy of the PulseAudio cookie for /voice, readable by
+# its group only), "paired=1" when the app has taken the secret, and, as its last line,
+# "uid=<user number of the agent>".
+[ ! -d /system/bin ] || PATH=/system/bin:/system/xbin   # on Android its own tools only (elsewhere: the tests)
+export PATH
+umask 077
+
+die() { echo "$*" >&2; exit 1; }
+# each_path <f|d> <folder> <command and fixed arguments...>: the command with the paths of that type under the folder, 200 at a
+# time (a list from find -print0, so that any name stays one name). Not find ... -exec cmd {} +: the toybox find of Android hands the
+# command more than execve takes in a tree of tens of thousands of files ("Argument list too long"). The status is find's, then the
+# command's.
+each_path() {
+    t=$1; d=$2; shift 2
+    l=$(mktemp "$top/.paths.XXXXXX") || return 1
+    find "$d" -type "$t" -print0 > "$l" && xargs -r -0 -n 200 "$@" < "$l"; r=$?
+    rm -f "$l"; return $r
+}
+plain_path() { case $1 in ''|*..*|*[!A-Za-z0-9._/-]*) return 1 ;; /*) return 0 ;; *) return 1 ;; esac; }
+
+{ read -r top && read -r name && read -r group && read -r apps && read -r thome && read -r audio && read -r mic && read -r secret; } || die "Eingabe unvollständig"
+plain_path "$top" && plain_path "$thome" || die "unerwarteter Pfad"
+case $name in ''|*[!a-z]*) die "unerwarteter Name des Agenten" ;; esac
+case $group in ''|*[!0-9]*) die "unerwartete Gruppennummer" ;; esac
+case $audio in 0|1) ;; *) die "unerwartete Angabe zum Ton" ;; esac
+case $secret in *[!0-9a-f]*) die "unerwartetes Geheimnis" ;; esac
+case $mic in 0|1|app) ;; *) die "unerwartete Angabe zum Mikrofon" ;; esac
+case $apps in ''|*[!A-Za-z0-9.]*) die "unerwarteter Name der Apps" ;; esac
+
+# what separation setup built: the folder is root's, and the agent has a number
+[ -d "$top" ] && [ ! -L "$top" ] && [ "$(stat -c %u "$top")" = 0 ] || die "$top gehört nicht Root: rootbridge separation setup"
+[ -d "$top/guest" ] && [ -x "$top/bin/proot" ] || die "Der Gast ist nicht eingerichtet: rootbridge separation setup"
+uid=""
+while read -r n u; do
+    if [ "$n" = "$name" ]; then uid=$u; break; fi
+done < "$top/agents"
+case $uid in ''|*[!0-9]*) die "$name hat keine Benutzernummer: rootbridge agents-install, dann rootbridge separation setup" ;; esac
+[ ! -e "$top/renew/$name.apk" ] || die "Die App von $name ist halb erneuert, ihre Dateien liegen sicher da: rootbridge agents-renew $name"
+# the app must still have that number: after an uninstall Android may give it to another app, and the home would be its own
+now=$(pm list packages -U "$apps.$name" </dev/null 2>/dev/null | sed -n "s/^package:$apps\.$name uid:\([0-9]*\).*/\1/p" | head -n 1)
+[ "$now" = "$uid" ] || die "Die App $apps.$name hat jetzt die Nummer ${now:-keine} (gespeichert: $uid): rootbridge agents-renew $name"
+home="$top/home/$name"
+[ -d "$home" ] && [ ! -L "$home" ] && [ "$(stat -c %u "$home")" = "$uid" ] \
+    || die "Das Home von $name fehlt oder gehört nicht zur App: rootbridge separation setup"
+
+# a work folder that nobody has taken over yet is for root alone (a move of an earlier version left it open to the group)
+if [ -d "$top/work" ] && [ ! -L "$top/work" ]; then
+    chown -hR 0:0 "$top/work" && each_path f "$top/work" chmod go-rwx \
+        && each_path d "$top/work" chmod u=rwx,go=,g-s || die "Der alte Arbeitsordner ließ sich nicht schließen"
+fi
+
+# the home: the first start fills it (rootbridge-agent-home.sh, whose text stands before this one), built beside it and put in place whole
+# (no half filled home)
+# shellcheck disable=SC2034  # for the functions of that file
+guest="$top/guest"
+read_reviewers
+if [ ! -e "$top/home/.filled-$name" ]; then
+    tpl="$top/guest/root"
+    new="$top/home/.fill-$name"
+    [ -d "$tpl" ] && [ ! -L "$tpl" ] || die "/root im Gast ist kein Ordner"
+    rm -rf "$new"
+    trap 'rm -rf "$new"' EXIT
+    mkdir "$new" && mkdir "$new/work" "$new/share" || die "Das Home von $name ließ sich nicht anlegen"
+    fill_home
+    chown -hR "$uid:$uid" "$new" && chmod 700 "$new" || die "Das Home von $name ließ sich nicht füllen"
+    # nobody has been in this home yet: it is empty (if it is not, nothing is deleted)
+    rmdir "$home" || die "Das Home von $name ist nicht leer, es wird nichts überschrieben"
+    mv "$new" "$home" || die "Das Home von $name ließ sich nicht an seinen Platz legen"
+    trap - EXIT
+    : > "$top/home/.filled-$name"
+fi
+# what separation on replaced before the first start (rootbridge-separation-ahead.sh)
+old="$top/guest/root/.rootbridge-vor-hinweg-$name"
+if [ -d "$old" ] && [ ! -L "$old" ] && [ ! -e "$home/.rootbridge-vor-hinweg" ] && [ ! -L "$home/.rootbridge-vor-hinweg" ]; then
+    chown -hR "$uid:$uid" "$old" && mv "$old" "$home/.rootbridge-vor-hinweg" || die "Die Sicherung von $name ließ sich nicht in sein Home legen"
+fi
+
+# the work folder of the agent. The move left the old /root/work in work/ (root:group, with group rights): Claude takes it over,
+# built beside the place and put there whole; no other agent keeps a right to it (not the group)
+wd="$top/workdirs/$name"
+if [ ! -e "$wd" ]; then
+    new="$top/workdirs/.new-$name"
+    mkdir -p "$top/workdirs" && chown 0:0 "$top/workdirs" && chmod 711 "$top/workdirs" || die "workdirs ließ sich nicht anlegen"
+    if [ ! -e "$new" ]; then
+        if [ "$name" = claude ] && [ -d "$top/work" ] && [ ! -L "$top/work" ]; then mv "$top/work" "$new"; else mkdir "$new"; fi \
+            || die "Der Arbeitsordner von $name ließ sich nicht anlegen"
+    fi
+    chown -hR "$uid:$uid" "$new" \
+        && each_path d "$new" chmod u=rwx,go=,g-s && each_path f "$new" chmod go-rwx \
+        && mv "$new" "$wd" || die "Der Arbeitsordner von $name ließ sich nicht herrichten"
+fi
+[ -d "$wd" ] && [ ! -L "$wd" ] || die "Der Arbeitsordner von $name ist kein Ordner"
+mkdir -p "$top/share" && chown "0:$group" "$top/share" && chmod 2770 "$top/share" || die "share ließ sich nicht anlegen"
+
+# the folders of proot and of the guest scripts
+mkdir -p "$top/state/$name" && chown 0:0 "$top/state" && chown "$uid:$uid" "$top/state/$name" \
+    && chmod 711 "$top/state" && chmod 700 "$top/state/$name" || die "state/$name ließ sich nicht anlegen"
+# tmp/<agent> is root's (the agent and root only walk through it: group = its number, 710), so the agent cannot rename or replace what
+# is in it; in it the folder proot of the agent (its temporary files) and guest (its /tmp, below)
+t="$top/tmp/$name"
+mkdir -p "$t" && chown 0:0 "$top/tmp" && chmod 711 "$top/tmp" && chown -h "0:$uid" "$t" && chmod 710 "$t" || die "tmp/$name ließ sich nicht anlegen"
+[ -d "$t/proot" ] && [ ! -L "$t/proot" ] || { rm -f "$t/proot" && mkdir "$t/proot"; } || die "tmp/$name/proot ließ sich nicht anlegen"
+chown -h "$uid:$uid" "$t/proot" && chmod 700 "$t/proot" || die "tmp/$name/proot ließ sich nicht herrichten"
+
+# the /tmp of the agent: its own (tmp/<agent>/guest, bound over /tmp of the guest). The /tmp of the copy is the one of the shared guest,
+# with what its sessions left there (for Claude Code the files of the conversations that go on), and it belongs to root: the first
+# start of Claude takes it over (a copy with files of their own: a file of /tmp that is a hard link of a file of the guest must not
+# become Claude's by the chown), the others start with an empty one
+tg="$t/guest"
+if [ ! -e "$tg" ] && [ ! -L "$tg" ]; then
+    new="$top/tmp/.new-$name"        # in the folder of root's, not in the one of the agent
+    ro=$(stat -c %u "$top/guest") || die "$top/guest ließ sich nicht lesen"      # the owner of the copy: root
+    if [ ! -e "$new" ]; then
+        rm -rf "$new.part"
+        mkdir "$new.part" || die "Das /tmp von $name ließ sich nicht anlegen"
+        if [ "$name" = claude ] && [ -d "$top/guest/tmp" ] && [ ! -L "$top/guest/tmp" ]; then
+            # only what came from the shared guest: it is owned by the owner of the copy (root). What an agent made in /tmp of the copy
+            # before it had a /tmp of its own is not Claude's and stays where it is (in a folder of the shared guest, with a file of
+            # another number in it, the whole folder). The sockets of sessions that are over lead nowhere and cp cannot copy
+            # them: they go. The rest has to be copied whole, or the start stops (nothing is deleted before the copy is in place).
+            find "$top/guest/tmp" -type s -user "$ro" -delete || die "Die Sockets in /tmp der Kopie ließen sich nicht entfernen"
+            for e in "$top/guest/tmp"/* "$top/guest/tmp"/.[!.]* "$top/guest/tmp"/..?*; do
+                [ -e "$e" ] || [ -L "$e" ] || continue
+                [ "$(stat -c %u "$e")" = "$ro" ] && [ -z "$(find "$e" ! -user "$ro" | head -n 1)" ] || continue
+                cp -a "$e" "$new.part/" || die "Das /tmp der Kopie ließ sich nicht für $name kopieren (Platz?): nichts geändert, der nächste Start versucht es noch einmal"
+            done
+        fi
+        mv -T "$new.part" "$new" || die "Das /tmp von $name ließ sich nicht anlegen"
+    fi
+    chown -hR "$uid:$uid" "$new" && chmod 1777 "$new" && mv -T "$new" "$tg" || die "Das /tmp von $name ließ sich nicht herrichten"
+    # what went to Claude leaves the copy (only after the whole of it is Claude's); the folder stays, open like any /tmp
+    if [ "$name" = claude ] && [ -d "$top/guest/tmp" ] && [ ! -L "$top/guest/tmp" ]; then
+        for e in "$top/guest/tmp"/* "$top/guest/tmp"/.[!.]* "$top/guest/tmp"/..?*; do
+            [ -e "$e" ] || [ -L "$e" ] || continue
+            [ "$(stat -c %u "$e")" = "$ro" ] && [ -z "$(find "$e" ! -user "$ro" | head -n 1)" ] || continue
+            rm -rf "$e" || die "/tmp der Kopie ließ sich nicht leeren"
+        done
+        chmod 1777 "$top/guest/tmp" || die "/tmp der Kopie ließ sich nicht herrichten"
+    fi
+fi
+[ -d "$tg" ] && [ ! -L "$tg" ] || die "Das /tmp von $name ist kein Ordner"
+
+# the exchange folder: Termux (its daemon) writes the answers, the agent its requests
+tuid=$(stat -c %u "$thome") || die "$thome ließ sich nicht lesen"
+case $tuid in ''|*[!0-9]*|0) die "unerwarteter Besitzer von $thome" ;; esac
+bridge="$top/bridge/$name"
+mkdir -p "$bridge" && chown 0:0 "$top/bridge" && chmod 711 "$top/bridge" \
+    && chown "$tuid:$uid" "$bridge" && chmod 2770 "$bridge" || die "bridge/$name ließ sich nicht anlegen"
+stage="$top/stage"
+mkdir -p "$stage" && chown "$tuid:$tuid" "$stage" && chmod 700 "$stage" || die "stage ließ sich nicht anlegen"
+label=$(stat -c %C "$thome/.rootbridge" 2>/dev/null)
+case $label in ''|'?'|'(null)') ;; *) chcon "$label" "$top" "$top/bridge" "$bridge" "$stage" || echo "Warnung: das Etikett von $bridge ließ sich nicht setzen" >&2 ;; esac
+
+# sound: a copy of the recorded voice for each agent that reads aloud, that only root and the group of that agent's own number
+# can read. The guest gets it bound in over a file that root makes in the guest for it; nothing in the home of an agent is
+# touched. (Sound itself goes through the playback-only inputs of PulseAudio, rootbridge-speak-play: no cookie.)
+# copy_audio <source> <name> <max bytes> <group>: when the source is an ordinary file (every folder up to the home of Termux or
+# the template a real one) and not too big, it becomes $top/audio/<name>, owned by root and that group (640), if it differs
+copy_audio() {
+    p=${1%/*}
+    while [ "$p" != "$thome" ] && [ "$p" != "$tpl" ]; do
+        [ -d "$p" ] && [ ! -L "$p" ] || return 1
+        p=${p%/*}
+        [ -n "$p" ] || return 1
+    done
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %s "$1")" -le "$3" ] || return 1
+    mkdir -p "$top/audio" && chown 0:0 "$top/audio" && chmod 755 "$top/audio" || die "audio ließ sich nicht anlegen"
+    if cmp -s "$1" "$top/audio/$2" && [ "$(stat -c %a "$top/audio/$2")" = 640 ]; then return 0; fi
+    rm -f "$top/audio/$2.new"
+    cp "$1" "$top/audio/$2.new" && chown "0:$4" "$top/audio/$2.new" && chmod 640 "$top/audio/$2.new" \
+        && mv -f "$top/audio/$2.new" "$top/audio/$2" || die "$2 ließ sich nicht kopieren"
+}
+# mount_point <path in the guest>: the file the guest gets a sound file bound over (real folders only, in the copy of root's)
+mount_point() {
+    p=$top/guest; rest=${1#/}
+    while [ "${rest#*/}" != "$rest" ]; do
+        p=$p/${rest%%/*}; rest=${rest#*/}
+        [ ! -L "$p" ] || return 1
+        [ -d "$p" ] || ( umask 022; mkdir "$p" ) || return 1      # the agent has to be able to walk through it
+    done
+    p=$p/$rest
+    [ ! -L "$p" ] || return 1
+    [ -e "$p" ] || : > "$p"
+}
+tpl="$top/guest/root"
+audio_out=
+# only the agents that read aloud (claude, codex) get anything: opencode none, so it cannot record what the others say
+case $name in claude|codex) ;; *) audio=0 ;; esac
+if [ "$audio" = 1 ]; then
+    case $name in claude|codex)
+        # the voice only in the group of that agent alone (its own number): the group that all agents share must not read it
+        if copy_audio "$tpl/.local/share/rootbridge/voice.wav" "voice-$name.wav" 100000000 "$uid" \
+                && mount_point /usr/local/share/rootbridge-voice/voice.wav; then
+            audio_out="$audio_out voice"
+        fi ;;
+    esac
+fi
+# the program that plays for the guest (rootbridge-speak-play): the guest is a copy from `rootbridge separation setup`; one made
+# before this program existed does not have it, and then the agent gets no sound until setup is run again
+case $name in claude|codex) [ "$audio" = 1 ] && [ -x "$top/guest/usr/local/bin/rootbridge-speak-play" ] && audio_out="$audio_out play" ;; esac
+# the sound of the agent's app (mic is app when that one also records): a guest from before does not know it, and goes on with PulseAudio
+if grep -qs RB_SOUND "$top/guest/usr/local/bin/rootbridge-speak-play" "$top/guest/usr/local/bin/rootbridge-ptt-watch"; then audio_out="$audio_out app"; fi
+rec=$top/guest/usr/local/lib/termux-rootbridge/rec
+if [ "$mic" = app ]; then
+    if [ -x "$rec" ]; then audio_out="$audio_out rec"; else mic=1; fi
+fi
+# Claude's app may record from its next start on, if it knows how, and no more with VOICE=off: its number could use the permission without Termux.
+# What the user has decided in the settings of Android stays
+permissions=$(dumpsys package "$apps.$name" </dev/null 2>/dev/null)
+case $permissions in *"$apps.$name.pairing"*) app_sound=1 ;; *) app_sound=0 ;; esac      # dumpsys names the providers of the app: RootPairing
+own_choice=$(echo "$permissions" | grep 'android\.permission\.RECORD_AUDIO: granted=' | grep -E 'USER_(SET|FIXED)')
+if [ "$name" = claude ] && [ -z "$own_choice" ]; then
+    case $mic:$permissions in
+        1:*android.permission.RECORD_AUDIO:\ granted=false*) [ "$app_sound" = 0 ] || [ ! -x "$rec" ] || pm grant "$apps.$name" android.permission.RECORD_AUDIO </dev/null >/dev/null 2>&1 ;;
+        0:*android.permission.RECORD_AUDIO:\ granted=true*) pm revoke "$apps.$name" android.permission.RECORD_AUDIO </dev/null >/dev/null 2>&1 \
+            || echo "Warnung: das Mikrofonrecht von $name ließ sich nicht zurücknehmen" >&2 ;;
+    esac
+fi
+if [ "$app_sound" = 1 ] && [ -n "$secret" ] \
+        && content call --uri "content://$apps.$name.pairing" --method pair --arg "$secret" </dev/null 2>/dev/null | grep -q 'paired=true'; then
+    echo paired=1
+fi
+# the microphone (/voice of Claude Code) without the app: only Claude gets the cookie of PulseAudio, a copy of its own that only its group reads and that
+# is bound over the placeholder of the Termux cookie in the guest. With it Claude can record whenever it likes, and play and control
+# streams; the other agents get none (SECURITY.md).
+if [ "$mic" = 1 ] && [ "$name" = claude ] \
+        && copy_audio "$thome/.config/pulse/cookie" "cookie-$name" 4096 "$uid" \
+        && mount_point /data/data/com.termux/files/home/.config/pulse/cookie; then
+    audio_out="$audio_out mic"
+fi
+# what is not handed over any more goes
+case " $audio_out " in *" voice "*) ;; *) rm -f "$top/audio/voice-$name.wav" ;; esac
+case " $audio_out " in *" mic "*) ;; *) rm -f "$top/audio/cookie-$name" ;; esac
+
+# the shared storage: Android opens it to the number of an app that holds the permission. It can be taken away in the settings of
+# Android; an app of an earlier version does not ask for it. Without it the session starts without the folder.
+storage=0
+if echo "$permissions" | grep -q 'android\.permission\.WRITE_EXTERNAL_STORAGE: granted=true'; then storage=1; fi
+
+echo "storage=$storage"
+# shellcheck disable=SC2154  # set by read_reviewers
+echo "reviewers=$reviewers"
+echo "audio=${audio_out# }"
+echo "uid=$uid"

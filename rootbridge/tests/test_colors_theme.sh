@@ -252,7 +252,7 @@ check "--no-guest: Gast-Installer nicht aufgerufen"   0 "$(wc -l < "$STUB_LOG" |
 # --help lists the option and is not cut off
 help_out="$(bash "$INSTALL" --help 2>&1)"
 check "--help nennt [--no-colors]"                    1 "$(printf '%s\n' "$help_out" | grep -c -- '\[--no-colors\]')"
-check "--help endet mit dem Gast-Schritt"             1 "$(printf '%s\n' "$help_out" | tail -n 1 | grep -c 'stored as CLAUDE_UPDATE')"
+check "--help endet mit dem Gast-Schritt"             1 "$(printf '%s\n' "$help_out" | tail -n 1 | grep -c 'stored as PLUGIN_UPDATE')"
 
 # ---------------------------------------------- 3. block in ~/.bashrc
 run_bashrc() {  # run_bashrc <home> [env assignments...]: interactive bash with that ~/.bashrc
@@ -268,13 +268,21 @@ check "In tmux (TMUX gesetzt): weder Reload noch Start"     "" "$(run_bashrc "$H
 : > "$RB_LOG"
 env -u TMUX HOME="$H" PATH="$T/stubs:$PATH" bash -c 'true' > /dev/null 2>&1
 check "Nicht interaktiv: nichts"                            "" "$(tr '\n' '|' < "$RB_LOG")"
+# the $ of the Termux prompt is bright white (0;97): the block turns it into the colour of the text, nothing else changes
+prompt_after() {  # prompt_after <home> <PS1>: PS1 after the .bashrc block ran
+    env -u TMUX HOME="$1" PATH="$T/stubs:$PATH" bash -c 'PS1="$1"; . "$HOME/.bashrc"; printf %s "$PS1"' _ "$2" 2> /dev/null
+}
+TERMUX_PS1='\[\e[0;32m\]\w\[\e[0m\] \[\e[0;97m\]\$\[\e[0m\] '
+check "Prompt: das \$ ist nicht mehr hellweiß, der Rest bleibt" '\[\e[0;32m\]\w\[\e[0m\] \[\e[0m\]\$\[\e[0m\] ' "$(prompt_after "$H" "$TERMUX_PS1")"
+check "Prompt: ein eigener Prompt bleibt, wie er ist"          '\u@\h:\w\$ '                                  "$(prompt_after "$H" '\u@\h:\w\$ ')"
+check "Prompt: ohne PS1 (Skript) wird keiner gesetzt"          "unset"                                        "$(env -u PS1 -u TMUX HOME="$H" PATH="$T/stubs:$PATH" bash -c '. "$HOME/.bashrc"; echo "${PS1-unset}"' 2> /dev/null)"
 run_shortcut() {  # run_shortcut <home> <command>: execute a shortcut from the installed .bashrc
     local home="$1" cmd="$2"
     : > "$RB_LOG"
     env -u TMUX HOME="$home" PATH="$T/stubs:$PATH" bash -i -c "$cmd" > /dev/null 2>&1
     tr '\n' '|' < "$RB_LOG"
 }
-for entry in "ubuntu:shell" "claude:attach claude" "codex:attach codex"; do
+for entry in "ubuntu:shell ubuntu" "claude:attach claude" "codex:attach codex"; do
     check "Kurzbefehl ${entry%%:*}: richtiger Aufruf" "reload|rootbridge ${entry#*:}|" "$(run_shortcut "$H" "${entry%%:*}")"
 done
 
@@ -298,7 +306,7 @@ check "Altes .bashrc: kein 'rootbridge start' mehr"         0 "$(grep -c 'rootbr
 check "Altes .bashrc: Block genau einmal"                   1 "$(grep -c '^# >>> termux-rootbridge >>>$' "$H6/.bashrc")"
 check "Altes .bashrc: eigene Zeilen bleiben"                2 "$(grep -c '^# my own line$\|^export MYVAR=1$' "$H6/.bashrc")"
 check "Altes .bashrc: danach nur Reload"                    "reload|" "$(run_bashrc "$H6")"
-check "Altes .bashrc: ubuntu öffnet jetzt die Shell"        "reload|rootbridge shell|" "$(run_shortcut "$H6" ubuntu)"
+check "Altes .bashrc: ubuntu öffnet jetzt die Shell"        "reload|rootbridge shell ubuntu|" "$(run_shortcut "$H6" ubuntu)"
 check "Altes .bashrc: claude öffnet Claude Code"            "reload|rootbridge attach claude|" "$(run_shortcut "$H6" claude)"
 check "Altes .bashrc: codex öffnet Codex"                    "reload|rootbridge attach codex|" "$(run_shortcut "$H6" codex)"
 before="$(cksum < "$H6/.bashrc")"
@@ -306,7 +314,7 @@ rinstall "$H6" --no-guest
 check "Neue Kurzbefehle: zweiter Installationslauf unverändert" "$before" "$(cksum < "$H6/.bashrc")"
 
 # ----------------------------------------------------------- 4. widgets
-for w in "claude:rootbridge attach" "ubuntu:rootbridge shell"; do
+for w in "claude:rootbridge attach" "ubuntu:rootbridge shell ubuntu" "debian:rootbridge shell debian"; do
     f="$ROOT/termux/shortcuts/${w%%:*}"
     : > "$RB_LOG"
     PATH="$T/stubs:$PATH" bash "$f" > /dev/null 2>&1

@@ -47,6 +47,31 @@ class TestSpeakable(unittest.TestCase):
         self.assertEqual(speak.speakable("```\nnur Code\n```\n"), "")
 
 
+class TestPlanText(unittest.TestCase):
+    def test_inline_code_goes_a_plain_word_stays(self):
+        self.assertEqual(speak.plan_text("Der Befehl `backup` ruft `rootbridge-backup.py --chats` auf, siehe [`lib.sh`](a/lib.sh)."),
+                         "Der Befehl backup ruft auf, siehe.")
+
+    def test_nothing_is_left_of_lists_of_code(self):
+        self.assertEqual(speak.plan_text("Der Daemon (`scan_exchange`, `rb_put`) bleibt, `a_b`, `c_d`, wie er ist `x_y`."),
+                         "Der Daemon bleibt, wie er ist.")
+        self.assertEqual(speak.plan_text("- `lib/a.py`: Der Bau entsteht aus den Vorlagen."), "Der Bau entsteht aus den Vorlagen.")
+
+    def test_a_line_that_is_mostly_code_goes(self):
+        self.assertEqual(speak.plan_text("# Prüfen\n\n- `bash tests/test_a.sh` und `python3 -m unittest`\n- `x_y`\n- Dann der Merge."),
+                         "Prüfen\nDann der Merge.")
+
+    def test_code_that_goes_on_in_the_next_line(self):
+        self.assertEqual(speak.plan_text("Dann führe ich `rootbridge backup\n--chats --work` aus und `x.sh` danach."),
+                         "Dann führe ich aus und danach.")
+        self.assertEqual(speak.plan_text("Ein ` allein\n- und `a_b` hier drin\n\nEnde ` hier."), "Ein allein\nund hier drin\nEnde hier.")
+
+    def test_a_line_without_code_stays_as_it_is(self):
+        text = "Erst dies, dann das:\nz. B. um 10:30 Uhr (vor dem Merge) ... weiter!"
+        self.assertEqual(speak.plan_text(text), speak.speakable(text))
+        self.assertEqual(speak.plan_text("Ein ` allein."), "Ein allein.")
+
+
 class TestSummary(unittest.TestCase):
     def test_the_whole_first_paragraph(self):
         self.assertEqual(speak.summary("PR #47 ist gemergt. Tests grün.\nZweiter Absatz."), "PR #47 ist gemergt. Tests grün.")
@@ -194,13 +219,14 @@ class TestServer(unittest.TestCase):
             fh.write("A")
         self.sock = os.path.join(d, "s.sock")
         self.lock = self.sock + ".lock"
+        self.own = os.path.join(d, "own.wav")
         server = os.path.join(HERE, "..", "guest", "claude", "speak-server.py")
         with open(self.lock, "a") as lock:   # as speak.py starts it: with its start lock, which the server then holds
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.proc = subprocess.Popen([sys.executable, "-I", "-c", "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
                                           "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')",
                                           os.path.join(d, "lib"), server, self.sock, d, self.voice, str(lock.fileno())],
-                                         env=dict(os.environ, RB_SPEAK_SERVER_IDLE="2"), stderr=subprocess.PIPE,
+                                         env=dict(os.environ, RB_SPEAK_SERVER_IDLE="2", RB_SPEAK_OWN_VOICE=self.own), stderr=subprocess.PIPE,
                                          pass_fds=(lock.fileno(),))
         end = time.time() + 10
         while not os.path.exists(self.sock) and time.time() < end and self.proc.poll() is None:
@@ -245,6 +271,12 @@ class TestServer(unittest.TestCase):
         with open(self.voice, "w") as fh:
             fh.write("B")
         os.utime(self.voice, (time.time() + 5, time.time() + 5))   # a new mtime also on a coarse clock
+        self.assertEqual(self.say("Zwei"), "B:Zwei|")
+
+    def test_the_first_own_recording_of_a_separated_agent_too(self):
+        self.assertEqual(self.say("Eins"), "A:Eins|")
+        with open(self.own, "w") as fh:
+            fh.write("B")
         self.assertEqual(self.say("Zwei"), "B:Zwei|")
 
     def test_computes_at_a_lower_priority(self):
@@ -302,6 +334,101 @@ python3 -c 'import sys, wave
 w = wave.open(sys.argv[1], "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
 w.writeframes(b"\0\0" * int(24000 * float(sys.argv[2]))); w.close()' "$3" "${STUB_SECONDS:-5}"
 """
+
+
+class TestSignOfLife(unittest.TestCase):
+    """speak.pid and speak-ready get a new time while the player lives: the daemon of a session under its own user number
+    cannot see the process and takes the files for a player only while they are fresh."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def old_file(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as fh:
+            fh.write(text)
+        os.utime(path, (1000, 1000))
+        return path
+
+    def test_a_file_that_names_this_player_gets_a_new_time(self):
+        path = self.old_file("speak-ready", "123\n")
+        speak.touch_if_mine(path, "123")
+        self.assertGreater(os.stat(path).st_mtime, time.time() - 5)
+
+    def test_a_file_of_another_player_or_a_link_is_left_alone(self):
+        other = self.old_file("speak.pid", "999\n")
+        speak.touch_if_mine(other, "123")
+        self.assertEqual(os.stat(other).st_mtime, 1000)
+        target = self.old_file("target", "123\n")
+        link = os.path.join(self.dir, "link")
+        os.symlink(target, link)
+        speak.touch_if_mine(link, "123")
+        self.assertEqual(os.stat(target).st_mtime, 1000)
+
+    def test_the_sign_of_life_goes_on_until_the_end(self):
+        path = self.old_file("speak-ready", "123\n")
+        old_pid, old_ready = speak.PIDFILE, speak.READY
+        speak.PIDFILE, speak.READY = os.path.join(self.dir, "none"), path
+        self.addCleanup(setattr, speak, "PIDFILE", old_pid)
+        self.addCleanup(setattr, speak, "READY", old_ready)
+        done = threading.Event()
+        thread = threading.Thread(target=speak.keep_fresh, args=("123", done, speak.stop_mark(), 0.05, 0.01))
+        thread.start()
+        time.sleep(0.3)
+        done.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertGreater(os.stat(path).st_mtime, time.time() - 5)
+
+    def test_a_stop_ends_the_player_through_its_group(self):
+        """Termux cannot signal a player of another user number: the player watches speak-stopped itself."""
+        old_stopped = speak.STOPPED
+        speak.STOPPED = os.path.join(self.dir, "speak-stopped")
+        self.addCleanup(setattr, speak, "STOPPED", old_stopped)
+        killed = []
+        real_killpg = os.killpg
+        os.killpg = lambda pgid, sig: killed.append((pgid, sig))
+        self.addCleanup(setattr, os, "killpg", real_killpg)
+        mark = speak.stop_mark()
+        done = threading.Event()
+        thread = threading.Thread(target=speak.keep_fresh, args=("4242", done, mark, 60, 0.01))
+        thread.start()
+        time.sleep(0.1)
+        self.assertEqual(killed, [])   # nothing changed: nothing happens
+        with open(speak.STOPPED, "w"):
+            pass   # a new speak-stopped
+        thread.join(2)
+        done.set()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(killed, [(4242, speak.signal.SIGTERM)])
+
+    def test_a_switch_that_exists_is_on_also_when_the_guest_may_not_write_to_it(self):
+        """Termux makes speak-first (644, its owner): turning it on again must not fail; a link is still refused."""
+        flag = os.path.join(self.dir, "speak-first")
+        with open(flag, "w"):
+            pass
+        os.chmod(flag, 0o444)
+        speak.switch(flag, True)
+        self.assertTrue(os.path.isfile(flag))
+        link = os.path.join(self.dir, "speak-off")
+        os.symlink(os.path.join(self.dir, "target"), link)
+        with self.assertRaises(OSError):
+            speak.switch(link, True)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "target")))
+
+    def test_the_files_for_termux_are_readable_for_it(self):
+        """An agent under its own user number has umask 007: speak.pid, speak-ready and prompt-clear are made 644."""
+        old = (speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR)
+        speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR = (os.path.join(self.dir, n) for n in ("speak.pid", "speak-ready", "prompt-clear"))
+        self.addCleanup(lambda: setattr(speak, "PIDFILE", old[0]) or setattr(speak, "READY", old[1])
+                        or setattr(speak, "PROMPT_CLEAR", old[2]))
+        old_umask = os.umask(0o007)
+        self.addCleanup(os.umask, old_umask)
+        speak.write_pidfile(os.getpid())
+        speak.write_ready(os.getpid())
+        speak.clear_prompt("Stoppe das Vorlesen")
+        self.assertEqual([oct(os.stat(p).st_mode & 0o777) for p in (speak.PIDFILE, speak.READY, speak.PROMPT_CLEAR)], ["0o644"] * 3)
 
 
 class TestPlayer(unittest.TestCase):
@@ -621,6 +748,23 @@ class TestPlayer(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.getsize(env["RB_SPEAK_VOICE_SAMPLE"]) > 24000 * 2 * 5)
 
+    def test_a_separated_agent_records_into_its_home(self):
+        env = self.articulino()
+        handed, own = env["RB_SPEAK_VOICE_SAMPLE"], os.path.join(self.tmp.name, "home", "share", "voice.wav")
+        env["RB_SPEAK_OWN_VOICE"] = own
+        self.run_speak(["Hallo."], **env)
+        self.assertTrue(self.wait_for(lambda: self.out_file("server.starts")))
+        self.assertIn(" %s " % handed, self.out_file("server.starts"))
+        rec = self.stub("rec", STUB_REC.split("\n", 1)[1])
+        r = self.run_speak(["--record"], RB_SPEAK_REC=rec, STUB_SECONDS="6", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(own, r.stdout.decode())
+        self.assertTrue(os.path.getsize(own) > 24000 * 2 * 5)
+        self.assertEqual(os.path.getsize(handed), 0, "the voice of root stays as it is")
+        self.assertTrue(self.wait_for(lambda: not os.path.exists(env["RB_SPEAK_SOCKET"])), "the server still runs")
+        self.run_speak(["Hallo."], **env)
+        self.assertTrue(self.wait_for(lambda: " %s " % own in self.out_file("server.starts")))
+
     def test_a_recording_ends_an_earlier_nie(self):
         env = self.articulino(voice=False)
         never = os.path.join(os.path.dirname(env["RB_SPEAK_VOICE_SAMPLE"]), "voice-never")
@@ -761,7 +905,8 @@ class TestPlayer(unittest.TestCase):
         threading.Thread(target=daemon, daemon=True).start()
         self.run_speak(["Hallo."])
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Hallo."))
-        self.assertEqual(len(seen), 1)
+        # the player computes the first sentence before it says ready: the daemon thread may not have seen the note yet
+        self.assertTrue(self.wait_for(lambda: len(seen) == 1))
         self.assertTrue(self.wait_for(lambda: not os.path.exists(ready)))   # gone with the player
 
     def test_reads_after_the_answer_of_the_daemon(self):
@@ -883,6 +1028,7 @@ class TestPlayer(unittest.TestCase):
 
     def test_each_stop_sentence_counts(self):
         for word in ("Stoppe die Sprachausgabe!", "hör auf zu reden", "Beende das Vorlesen.", "Stopp das Vorlesen!", "Höre auf, zu reden.", "STOP READING ALOUD",
+                     "Hör auf zu sprechen.", "Höre auf zu lesen", "Hör auf vorzulesen!",
                      "Stop the speech.", "Stop talking now"):
             self.assertEqual(json.loads(self.command(word).stdout)["decision"], "block", word)
 
@@ -897,6 +1043,42 @@ class TestPlayer(unittest.TestCase):
         r = self.command("Starte das Vorlesen.")
         self.assertEqual(json.loads(r.stdout), {"decision": "block", "reason": "Vorlesen eingeschaltet."})
         self.assertFalse(os.path.exists(off))
+
+    def test_switch_off_also_with_ab(self):
+        off = os.path.join(self.bridge, "speak-off")
+        for sentence in ("Schalte das Vorlesen ab.", "schalte die Sprachausgabe ab"):
+            self.assertEqual(json.loads(self.command(sentence).stdout)["decision"], "block", sentence)
+            self.assertTrue(os.path.exists(off), sentence)
+            os.remove(off)
+
+    def test_speak_typed_as_a_command(self):
+        off, first = (os.path.join(self.bridge, n) for n in ("speak-off", "speak-first"))
+        r = self.command("/speak off")
+        self.assertEqual(json.loads(r.stdout)["decision"], "block")
+        self.assertTrue(os.path.exists(off))
+        self.assertEqual(json.loads(self.command("/speak status").stdout)["reason"],
+                         "Vorlesen ist aus, ganze Antworten (ohne Code).")
+        self.assertEqual(json.loads(self.command(" /Speak ON ").stdout)["reason"], "Vorlesen eingeschaltet.")
+        self.assertFalse(os.path.exists(off))
+        self.command("/speak short")
+        self.assertTrue(os.path.exists(first))
+        self.assertEqual(json.loads(self.command("/speak status").stdout)["reason"], "Vorlesen ist an, nur die Kurzfassung.")
+        self.command("/speak all")
+        self.assertFalse(os.path.exists(first))
+        for prompt in ("/speak", "/speak help"):
+            self.assertIn("Getippt: /speak on", json.loads(self.command(prompt).stdout)["reason"], prompt)
+        # a word it does not know stays from Claude too, and says what there is
+        reason = json.loads(self.command("/speak lauter").stdout)["reason"]
+        self.assertTrue(reason.startswith("Unbekannt: /speak lauter\nSprachbefehle"), reason)
+        # Claude Code puts it back into its input line: Termux empties that
+        with open(os.path.join(self.bridge, "prompt-clear")) as fh:
+            self.assertEqual(fh.read(), "/speak lauter")
+        os.remove(os.path.join(self.bridge, "prompt-clear"))
+        # another command, or /speak inside a prompt, goes to Claude
+        for prompt in ("/speaker on", "bitte /speak off"):
+            r = self.command(prompt)
+            self.assertEqual((r.returncode, r.stdout), (0, b""), prompt)
+        self.assertFalse(os.path.exists(os.path.join(self.bridge, "prompt-clear")))
 
     def test_a_beep_that_cannot_play_is_logged(self):
         play = self.stub("play-fails", 'cat > /dev/null; echo "kein PulseAudio" >&2; exit 2\n')
@@ -1158,6 +1340,30 @@ class TestPlayer(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.out_file("piper.in"), "alt")
 
+    def test_a_second_stop_does_not_cut_off_the_end_of_a_player(self):
+        # the second signal comes while the player removes speak.pid, before its ticket
+        player = """
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("speak", sys.argv[1])
+speak = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(speak)
+os.makedirs(speak.QUEUE)
+open(os.path.join(speak.QUEUE, "1.%d" % os.getpid()), "w").close()
+remove = os.remove
+
+def remove_after_stop(path):
+    os.kill(os.getpid(), signal.SIGTERM)
+    remove(path)
+
+speak.wait_turn = lambda *_: speak.write_pidfile(os.getpid())   # and nothing to read
+os.remove = remove_after_stop
+speak.run("1", "0")
+"""
+        job = json.dumps({"parts": ["Hallo."], "first": 0, "end": 1, "since": 1, "after": 0})
+        r = subprocess.run([sys.executable, "-I", "-c", player, SPEAK], input=job.encode(), env=self.env(), capture_output=True, timeout=20)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual((os.listdir(os.path.join(self.bridge, "speak-queue")), os.path.exists(self.pidfile())), ([], False))
+
     def test_a_ticket_of_a_dead_player_is_skipped_and_goes(self):
         dead = subprocess.Popen(["true"])
         dead.wait()
@@ -1180,13 +1386,20 @@ class TestPlayer(unittest.TestCase):
         other.kill()
         other.wait()
 
-    def transcript(self, *entries):
+    CALL = ("c1", "assistant", [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}])
+
+    def write_transcript(self, *entries, mode="a"):
         path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write('{"kaputt\n')
+        with open(path, mode) as fh:
             for uuid, kind, content in entries:
                 fh.write(json.dumps({"type": kind, "uuid": uuid, "message": {"content": content}}) + "\n")
-        return json.dumps({"transcript_path": path})
+        return json.dumps({"transcript_path": path, "tool_use_id": "toolu_1"})
+
+    def transcript(self, *entries):
+        """The input of the hook for the call after the entries, which is in the transcript already."""
+        with open(os.path.join(self.tmp.name, "session.jsonl"), "w") as fh:
+            fh.write('{"kaputt\n')
+        return self.write_transcript(*entries, self.CALL)
 
     def test_progress_reads_the_newest_note_once(self):
         data = self.transcript(("u1", "user", "Mach mal"),
@@ -1236,32 +1449,52 @@ class TestPlayer(unittest.TestCase):
         self.assertIsNone(self.out_file("piper.in"))
         self.assertIn("Zwischenstand nicht vorgelesen", self.read_log())
 
-    def test_progress_waits_for_its_tool_call(self):
-        path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write(json.dumps({"type": "user", "uuid": "u1", "message": {"content": "Mach mal"}}) + "\n")
-        proc = subprocess.Popen([sys.executable, "-I", SPEAK, "--progress"], stdin=subprocess.PIPE, env=self.env())
-        proc.stdin.write(json.dumps({"transcript_path": path, "tool_use_id": "toolu_9"}).encode())
-        proc.stdin.close()
-        time.sleep(0.5)   # Claude Code writes the note and the call after the hook started
-        with open(path, "a") as fh:
-            fh.write(json.dumps({"type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "Spät."}]}}) + "\n")
-            fh.write(json.dumps({"type": "assistant", "uuid": "a2", "message": {"content": [
-                {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {}}]}}) + "\n")
-        proc.wait(timeout=20)
+    def test_progress_ends_before_its_tool_call_is_written(self):
+        # Claude Code writes the note and the call only when the hook and its output have ended (run_speak waits for both)
+        data = self.write_transcript(("u1", "user", "Mach mal"))
+        self.assertEqual(self.run_speak(["--progress"], data).returncode, 0)
+        time.sleep(0.5)
+        self.assertIsNone(self.out_file("piper.in"))
+        with open(json.loads(data)["transcript_path"], "a") as fh:   # a line that names the call comes before the note
+            fh.write('{"type": "call-started", "toolUseId": "toolu_1"}\n')
+        time.sleep(0.5)
+        self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Spät."}]), self.CALL)
         self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Spät."))
 
+    def test_progress_waits_for_its_call_until_the_next_prompt(self):
+        # another call can be written first while a slow hook holds this one; Claude Code never writes some calls of its own
+        data = self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Alt."}]))
+        self.run_speak(["--progress"], data)
+        later = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_2", "name": "Read"}]}},
+                 {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_2"}]}},
+                 {"type": "user", "message": {"content": "Neue Frage"}}]
+        for entry in later:
+            self.assertFalse(self.logged("nicht im Sitzungsprotokoll"))
+            with open(json.loads(data)["transcript_path"], "a") as fh:
+                fh.write(json.dumps(dict(entry, timestamp="2999-01-01T00:00:00.000Z")) + "\n")
+            time.sleep(0.5)
+        self.assertTrue(self.wait_for(lambda: self.logged("nicht im Sitzungsprotokoll")))
+        self.assertIsNone(self.out_file("piper.in"))
+
+    def test_progress_reads_nothing_that_comes_after_its_call(self):
+        self.transcript(("a1", "assistant", [{"type": "text", "text": "Vorher."}]))
+        data = self.write_transcript(("t1", "user", [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+                                     ("a2", "assistant", [{"type": "text", "text": "Die Antwort."}]))   # the Stop hook reads it
+        self.run_speak(["--progress"], data)
+        self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Vorher."))
+
+    def test_progress_in_a_subagent_reads_nothing(self):
+        data = json.loads(self.transcript(("a1", "assistant", [{"type": "text", "text": "Schon gelesen."}])))
+        self.run_speak(["--progress"], json.dumps(dict(data, agent_id="agent-1")))
+        time.sleep(0.5)
+        self.assertIsNone(self.out_file("piper.in"))
+
     def test_a_stop_while_progress_waits_cancels_it(self):
-        path = os.path.join(self.tmp.name, "session.jsonl")
-        with open(path, "w") as fh:
-            fh.write(json.dumps({"type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "Zu spät."}]}}) + "\n")
-        proc = subprocess.Popen([sys.executable, "-I", SPEAK, "--progress"], stdin=subprocess.PIPE, env=self.env())
-        proc.stdin.write(json.dumps({"transcript_path": path, "tool_use_id": "toolu_kommt_nie"}).encode())
-        proc.stdin.close()
-        time.sleep(0.5)
-        self.run_speak(["--stop"])   # push to talk or the widget "Stopp" while the hook waits
-        proc.wait(timeout=20)
-        time.sleep(0.5)
+        data = self.write_transcript(("a1", "assistant", [{"type": "text", "text": "Zu spät."}]))
+        self.run_speak(["--progress"], data)
+        self.run_speak(["--stop"])   # push to talk or the widget "Stopp" while it waits
+        self.write_transcript(self.CALL)
+        self.assertTrue(self.wait_for(lambda: self.logged("nicht gelesen, gestoppt")))
         self.assertIsNone(self.out_file("piper.in"))
         with open(os.path.join(self.bridge, "speak-progress")) as fh:
             self.assertEqual(fh.read(), "a1\n")
@@ -1315,6 +1548,8 @@ class TestPlayer(unittest.TestCase):
         piper = self.piper_stub("piper-all", 'printf "%s\\n" "$line" >> "$OUT/piper.all"')
         self.run_speak(["--progress"], self.transcript(("a1", "assistant", [{"type": "text", "text": "Erst."}])),
                        RB_SPEAK_PIPER_PYTHON=piper, **env)
+        queue = os.path.join(self.bridge, "speak-queue")
+        self.assertTrue(self.wait_for(lambda: os.path.isdir(queue) and os.listdir(queue)))   # it works in the background
         self.run_speak(["--hook"], json.dumps({"last_assistant_message": "Dann."}), RB_SPEAK_PIPER_PYTHON=piper, **env)
         time.sleep(0.5)
         self.assertIsNone(self.out_file("piper.all"))
@@ -1370,11 +1605,17 @@ class TestPlayer(unittest.TestCase):
         piper = self.piper_stub("piper-all", 'printf "%s\\n" "$line" >> "$OUT/piper.all"')
         data = json.loads(self.transcript(("a1", "assistant", [{"type": "text", "text": "Der Plan steht.\nDetails."}])))
         data.update(tool_name="ExitPlanMode",
-                    tool_input={"plan": "# Plan\n\nErst dies.\n\n- Dann das.\n\n```\ncode\n```\nZuletzt prüfen."})
+                    tool_input={"plan": "# Plan\n\nErst dies.\n\n- Dann das.\n\n```\ncode\n```\nZuletzt mit `test_x.sh` prüfen."})
         self.run_speak(["--progress"], json.dumps(data), RB_SPEAK_PIPER_PYTHON=piper)
         self.assertTrue(self.wait_for(lambda: (self.out_file("piper.all") or "").endswith("prüfen.\n")),
                         self.out_file("piper.all"))
-        self.assertEqual(self.out_file("piper.all"), "Der Plan steht.\nPlan\nErst dies.\nDann das.\nZuletzt prüfen.\n")
+        self.assertEqual(self.out_file("piper.all"), "Der Plan steht.\nPlan\nErst dies.\nDann das.\nZuletzt mit prüfen.\n")
+
+    def test_a_plan_does_not_wait_long_for_its_call(self):
+        data = json.loads(self.write_transcript(("u1", "user", "Plane das")))
+        data.update(tool_name="ExitPlanMode", tool_input={"plan": "Erst dies."})
+        self.run_speak(["--progress"], json.dumps(data))
+        self.assertTrue(self.wait_for(lambda: self.out_file("piper.in") == "Erst dies."))
 
     def test_another_tool_reads_no_plan(self):
         data = json.loads(self.transcript(("u1", "user", "Frage")))
@@ -1388,7 +1629,7 @@ class TestPlayer(unittest.TestCase):
                                ("u1", "user", "Neue Frage"),
                                ("a2", "assistant", [{"type": "tool_use", "name": "Bash", "input": {}}]))
         self.run_speak(["--progress"], data)
-        self.run_speak(["--progress"], json.dumps({"transcript_path": "/gibt/es/nicht"}))
+        self.run_speak(["--progress"], json.dumps({"transcript_path": "/gibt/es/nicht", "tool_use_id": "toolu_1"}))
         self.run_speak(["--progress"], "kein json")
         time.sleep(0.5)
         self.assertIsNone(self.out_file("piper.in"))

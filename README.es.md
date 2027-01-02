@@ -79,7 +79,14 @@ No hace falta configurar los colores ni la fuente: el terminal sigue el modo cla
 
 ### 2. Claude Code en el móvil (opcional)
 
-En un shell de Termux:
+En un shell de Termux, actualiza primero todos los paquetes; si pregunta por un archivo de configuración, pulsa Enter. Si no, es posible
+que el nuevo `git` no arranque y muestre `CANNOT LINK EXECUTABLE`:
+
+```bash
+pkg upgrade -y
+```
+
+Después descarga el repositorio e inicia el instalador:
 
 ```bash
 pkg install -y git
@@ -99,10 +106,9 @@ Detalles: [rootbridge/README.es.md](rootbridge/README.es.md) ([English](rootbrid
 Cada nueva versión también incluye **`rootbridge.tar.gz`** y **`rootbridge.tar.gz.sha256`**, creados a partir de su
 etiqueta. Para instalar sin clonar el repositorio, descarga ambos archivos en la misma carpeta y ejecuta en Termux
 `sha256sum -c rootbridge.tar.gz.sha256`, después `tar -xzf rootbridge.tar.gz` y `cd rootbridge && bash install.sh`.
-El archivo solo contiene `rootbridge/`. Para actualizar, extrae una versión más reciente en otra carpeta;
-`git pull` requiere el clon descrito arriba.
+El archivo solo contiene `rootbridge/`. Para actualizar, ejecuta `rootbridge update`.
 
-Las nuevas versiones aparecen en **Releases**. Instala los nuevos APK sobre los antiguos; la clave es la misma, y se conservan los datos y la configuración. Para rootbridge, ejecuta `git pull` en la carpeta clonada `termux` y, a continuación, en su carpeta `rootbridge/`, vuelve a ejecutar `bash install.sh` (el instalador es idempotente).
+Las nuevas versiones aparecen en **Releases**. Instala los nuevos APK sobre los antiguos; la clave es la misma, y se conservan los datos y la configuración. Rootbridge se actualiza en Termux con `rootbridge update`.
 
 ## Estructura del repositorio
 

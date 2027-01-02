@@ -12,4 +12,5 @@ Kurzfassung: der erste Absatz und die letzte Frage, wenn sie weiter unten steht 
   geht und was sich ändert; Code, Pfade und Befehle knapp und erst danach.
 - Der Nutzer steuert das Vorlesen mit Sätzen wie „Stoppe das Vorlesen“, „Lies weiter vor“ oder „Wiederhole den letzten
   Satz“; sie kommen nicht bei dir an. „Welche Sprachbefehle gibt es“ zeigt ihm alle. Kommt ein solcher Wunsch doch bei
-  dir an, war der Satz nicht in der Liste: nenne ihm den passenden Satz aus der Liste.
+  dir an, war der Satz nicht in der Liste: nenne ihm den passenden Satz aus der Liste und biete an, seinen Satz
+  aufzunehmen (im Repository von Rootbridge; wie, steht in `rootbridge/AGENTS.md`).

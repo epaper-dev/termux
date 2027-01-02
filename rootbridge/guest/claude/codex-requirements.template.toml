@@ -1,0 +1,18 @@
+# Hands the refusals of the Termux daemon (Android root) to Codex: install.sh of termux-rootbridge.
+[hooks]
+managed_dir = "@LIBDIR@"
+
+[[hooks.PostToolUse]]
+matcher = "Bash"
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "@PYTHON@ -I @LIBDIR@/rootbridge-hook.py"
+timeout = 15
+
+[[hooks.UserPromptSubmit]]
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "@PYTHON@ -I @LIBDIR@/rootbridge-hook.py"
+timeout = 15

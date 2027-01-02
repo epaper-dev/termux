@@ -1,8 +1,247 @@
 # Changelog
 
-## 2.1.2-dev (unreleased)
+## 3.0.0 (was 2.1.2-dev, in between 2.2.0-dev)
 
-Claude reads its answers aloud; the microphone goes off after a push-to-talk stop; Termux without clang.
+**New: the separation of the agents, with and without root.** Claude Code, Codex and OpenCode can run under their own Android user numbers,
+so that no agent can change the hooks or other important files. Each one has a home, a login and a work folder of its own, and a small app
+that Android knows it by. With root the agents share one guest that root owns; without root each app holds a guest of its own. Microphone and sound go
+through the apps as well (`rootbridge agents-install`, `separation setup|on|off|work|remove`, `protect`, `update`, `backup`, `restore`).
+
+The version goes up from 2.1.2 to 3.0.0 because the structure is a new one, not because something old stops working: without the
+separation everything works as in 2.1.2, and `--no-separation` leads back. Besides: Claude reads its answers aloud; the microphone goes off
+after a push-to-talk stop; root commands save the files they change; Termux without clang.
+
+Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
+
+### Added
+* **`rootbridge update` updates Rootbridge itself**, with and without root and also without the separation. It looks for a higher number on `main`, loads the archive of that
+  release, checks its checksum, ends the sessions after asking, and runs the installer; then the separated agents get the new programs and packages as before. Without a newer one
+  only the latter happens. An installation that did not get done starts again with the next `rootbridge update`. `git pull` and the clone are no longer needed. Tests: `tests/test_update.sh`.
+* **The version number goes up with every merge into `main`.** It stood still for weeks while the software changed. It now lies in `VERSION`, and GitHub raises its last part after each merge
+  (`.github/workflows/rootbridge_version.yml`, with the logic of <https://github.com/yurijde/versioning>); a large pull request there asks which part goes up. Each number is a release too. Other branches count nothing.
+  `rootbridge status` also shows the numbers of the installed agent apps, and says when one is out of date. The guidelines for the agents (`--guidelines`) tell them to do the same in other
+  projects. All of it with and without root. Tests: `tests/test_noroot.sh`, `tests/test_apps_noroot.sh`, `tests/test_codex.sh`, `tests/test_voice.sh`.
+* **The plugins of Claude Code stay current.** They were fetched once and never again. A hook at the start of a session now updates all enabled ones in the background
+  (`rootbridge-update --plugins`), at most once per 6 h (`PLUGIN_UPDATE`, `--plugin-update M`, `--no-plugin-update`); what is new counts from the next start. Git is asked
+  first whether a marketplace has anything new, because loading one anew takes half a minute under proot. After `rootbridge update` or `install.sh` the next start looks at once; a failure never stops the start.
+  `rootbridge status` shows the versions and the last success. Without root and with separated agents it needs version 8 of the apps. Codex updates its own
+  plugins itself. Tests: `tests/test_plugin_update.sh`, `tests/test_mods.sh`, `tests/test_update.sh`, `tests/test_apps_noroot.sh`.
+* **`rootbridge separation on` brings along what is new in the shared guest**, with and without root: for each agent its own conversations, memory, plans, settings and
+  logins (Codex keeps the login of its separated guest), for Claude also `/root/work`. The newer file counts, what it replaces is kept in
+  `/root/.rootbridge-vor-hinweg/<time>/`. When both sides changed the work it stops until `--keep-work` or `--take-work` decides; when something fails the agents
+  stay in the shared guest. `install.sh --separation` after a way back goes this way too, instead of asking for a new copy. Tests: `tests/test_separation_end.sh`,
+  `tests/test_separation_apps.sh`, `tests/test_install_separation.sh`, `tests/test_noroot.sh`.
+* **`/speak on|off|stop|all|short|status`**, typed in Claude Code, switches the reading aloud like the spoken sentences and never reaches Claude. Claude Code
+  refuses a command that it does not know before any hook sees it, so the installer adds a managed skill (`/etc/claude-code/.claude/skills/speak`) with the protected
+  files. With root: `rootbridge update`; without root and with separated agents it needs version 6 of the apps. Tests: `tests/test_speak.py`,
+  `tests/test_voice.sh`, `tests/test_own_policy.py`, `tests/test_update.sh`, `tests/test_agent_app_files.sh`.
+* **A restore of modes checks the kind of each name** (`rootbridge root-restore`, with root): a mode saved for a file no longer goes onto a folder that
+  stands there now (it took its search right and still reported success); nothing is restored then. Backups from before have no types and are restored as before.
+  Test: `tests/test_rootbackup.py`.
+* **The build of the agent apps keeps the packages of Termux** (proot and two libraries, `RB_DEB_CACHE`; the workflow keeps them between its runs and
+  checks their sums each time): a new version in the archive of Termux deletes the old one, and the build then broke with a 404.
+* **The dialog for a root request comes with the notification sound of the phone** (`ASK_SOUND=off` turns it off; silent mode counts). The sound is part of the
+  dialog of our Termux:API (`api/`, extra `input_sound`), so it needs a build of it from this version on; any other one stays silent. Only with
+  root: without it there is no such dialog. Test: `tests/test_daemon.sh`.
+* **The emergency switches work for separated agents**: with root `guard-off|on` and `review-off|on` change the shared guest and then the protected copy, as
+  `rootbridge update guest` does (no session may run). Without root `review-off|on` counts from the next start on, and `guard-off` says that the hooks
+  lie in the apps. Tests: `tests/test_update.sh`, `tests/test_separation_apps.sh`.
+* **A new conversation with one tap** (widget `Claude neu`, `rootbridge new`; with and without root): after a question it ends the running conversation and
+  starts Claude Code afresh in the same window, so there is still only one. After `/clear` Claude Code keeps its Remote Control session with the old title; a new
+  start makes a new one, under the name of the device. `/resume` brings the old conversation back. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.
+* **The app of Claude tries again when Android refuses the microphone** (`agents-apk`, version 5), for two seconds, instead of ending the recording at once ("lost the microphone").
+  `rootbridge voice status` names when and why it failed the last time. The three apps come from the release `agent-apps-8` (with proot 5.1.107.107). Test: `tests/test_voice.sh`.
+* **The headset key without root** (the Termux app of this repository, `app/`): a long press starts push to talk, the next one sends, as with root.
+  Android starts its voice search on that press, and Termux can be chosen for it now ("Termux push to talk", "Always"). The installer says so on a phone without root.
+  It works with the phone locked as well, after a second choice: the installer asks for it, `rootbridge voice headset` brings it up again. `SECURITY.md` says what
+  that means. Confirmed on an Xperia (Android 9).
+  Tests: `PttAssistActivityTest`, `tests/test_noroot.sh`.
+* **A session takes the wake lock of Termux** (with voice dictation on, with and without root), so that the headset key works while the phone sleeps. Until
+  now only Termux:Boot took it, after a restart of the phone. Test: `tests/test_voice.sh`.
+* **Separated agents without root** (`install.sh --separation`; `agents-apk/README.md`): each agent has a guest of its own in its app, and the app starts the
+  sessions after a pairing that you confirm. The window in Termux shows them; login links and the switches of reading aloud go over the same
+  connection. `rootbridge separation setup|off|on|work|remove`, `rootbridge backup|restore` and
+  `rootbridge stop` work on such a phone; the way back checks first whether there is room for it. The hooks and the settings of the agents
+  lie in the apps, where an agent cannot change them. `rootbridge agents-install`, `agents-renew`, `update` and `protect check` work there too:
+  Android asks before it installs an app. The installer offers all of it, and gives an app only to the agents that are installed.
+  With root everything stays as it is.
+* **Sound through the agents' apps** (`agents-apk`, version 4): the app of a separated agent plays what is read aloud and the tones of push to talk, and
+  the one of Claude records for `/voice`. So separated agents without root can dictate as well, and with root Claude needs no PulseAudio cookie any more. With an
+  older app or guest everything goes through Termux as before.
+* **Rootbridge loads the apps of the agents from a release** (`rootbridge agents-install`, `agents-renew`; `agents-apk/prebuilt`) and compares them with the checksums of the repository, which no
+  longer holds the files themselves. Only when they are needed and not there yet; without a network the installed apps stay.
+* **The separated agents get the shared storage (`/sdcard`)**, all three, to read and write. Their apps (`agents-apk`, version 2) ask for it, and
+  `agents-install` grants it; take it away in Android's settings, and the next session starts without the folder. An app of version 1 goes on as
+  before, without the storage. The app of Claude also declares the microphone. `SECURITY.md` says what the
+  agents can see and delete there. Without root nothing changes: the agents have the storage already.
+* **`rootbridge agents-renew NAME`** replaces the app of a separated agent by the current one and gives the files of the agent to its new user
+  number (another signing key means another number). It keeps the old app until all is done and puts it back when the new one cannot be
+  installed; a run that was cut off is carried on by the next one. `--check` names the apps that are out of date, and so does the installer.
+  Without root the command says that there is nothing to renew.
+* **`rootbridge agents-renew --update`** installs newer apps of the agents over the old ones when they carry the same signing key (user number
+  and files stay). The installer does it at each run with separated agents; an app with another key is only named, as before.
+* **The apps of the agents carry the key of the release set**, no longer a throwaway key: a later version can be installed over them, and
+  `agents-install` refuses an app with another certificate.
+* **A probe app for the separation without root** (`probe-apk/`): it starts a small guest of its own under its own user number and reports
+  what an ordinary phone allows: storage, microphone, sound, a window in Termux, running on while the screen is dark, and whether the agent can
+  change a hook that lies in the APK. Only a test; nothing of Rootbridge uses it.
+* **Conversations and work folders in the backup, when you ask for them**: `rootbridge backup --chats --work`, with and without root and from
+  one variant to the other. Each agent gets files of its own (`chats-<agent>.enc`, `work-<agent>.enc`), encrypted with your password and written
+  and read in one stream, so their size does not matter; each part is checked before it is used. No session may run meanwhile. `restore`
+  asks for each kind (or brings only them back, with the same options) and overwrites nothing: a project that is in the work
+  folder already goes beside it into `aus-sicherung-<time>/`; a conversation that is here stays, or it is kept in
+  `~/.rootbridge-vor-wiederherstellung` when you let it be replaced. The backup without the options is as small as before.
+* **`rootbridge backup` and `rootbridge restore` work with separated agents**, and a backup of either variant can be restored on the other.
+  Each agent hands over its own files, and gets them back, under its own user number (`rootbridge-agent-files.py` in the guest); root
+  touches no path of an agent. The git and GitHub logins come from Claude's home and go to every agent, its settings of git to
+  no other (git runs programs that they name; each agent gets its own ones back, and the name and e-mail for commits where it has none); the SSH keys of each agent
+  go back to that agent only (in a guest without separation those of Codex and OpenCode wait in `~/.ssh-codex` and `~/.ssh-opencode`; `separation
+  off` puts them there too, and a changed `.bashrc` of an agent as `~/.bashrc-<agent>`). A restore is all or nothing over Termux, the guest and all agents; what it replaces is
+  kept in `~/.rootbridge-vor-wiederherstellung`. The login and settings of the OpenCode that reviews Claude's commits stay apart from those of
+  OpenCode: in a guest without separation they lie in `claude-reviewer` below `~/.config`, `~/.local/share` and `~/.local/state`, and the review
+  hook uses them when they are there (delete the three folders, and it uses OpenCode's own login again). The list of your own protected files is saved too, and `SEPARATION` counts as the device's
+  configuration. With separated agents `REVIEWERS` stays as it is on this phone: Claude's home has the programs of those reviewers.
+  The su of Magisk loses the output of a pipe while the errors go to a terminal, and the backup stopped; the errors take a pipe now, too.
+  What no agent has (the files of your own list, the adb keys) comes from the shared guest and goes back there, not into Claude's home.
+* More sentences stop the reading: "Hör auf zu sprechen", "Hör auf zu lesen", "Hör auf vorzulesen" (also with "Höre"). `AGENTS.md` (new,
+  `CLAUDE.md` points to it) holds the rule for them: a voice command that reaches an agent because it is missing goes into the list, in all
+  the places that hold it; the text about reading aloud in the CLAUDE.md of the guest says so too.
+* "Schalte das Vorlesen ab" and "Schalte die Sprachausgabe ab" switch the reading off, like the sentences with "aus" (the first one reached Claude). Without root
+  and with separated agents it needs version 7 of the apps. Tests: `tests/test_speak.py`, `tests/test_voice.sh`.
+* **A phone without root is a variant of its own.** Termux always brings a `su`, a script that only looks for the real one, so every phone
+  counted as rooted: the installer asked for keys and the separation, and commands failed late. Now the real `su` is looked for (never
+  started), `--root` / `--no-root` (`PHONE_ROOT=auto|on|off`) decide it by hand, and without root the installer leaves out what cannot work,
+  `voice assistant` and `phantom-killer` open the page of Android's settings, a root request is answered with 127 at once, and
+  `rootbridge status` has a line about it. `voice grant` first lets Android itself ask for the microphone (Termux:API), also with root.
+  A "no" there stands; `voice grant --root` sets the permission with root.
+* **The separation in one go with the normal installer.** `bash install.sh` asks once (on a terminal, default no; stored as `SEPARATION`)
+  whether the agents should run under their own user numbers, or `--separation` says yes. Then the installer puts the apps that are missing
+  on the phone (the three small files of `agents-apk/prebuilt`, kept as Base64 text and decoded by the installer, from one run of the workflow `rootbridge_agents_apk`; `SHA256SUMS` is
+  checked first, and `rootbridge agents-install` shows the sums again before it hands the files to Android; an app that is installed
+  already is left as it is), copies the guest and protects the hooks (`rootbridge agents-install --yes DIR`, `rootbridge separation setup
+  --yes`: the question of the installer has said all of it). A run that is cut off is carried on by the next one. `bash install.sh
+  --no-separation` is the way back (`rootbridge separation off`). `rootbridge agents-uninstall NAME|--all` takes the apps off the phone
+  (asks, root; refused for an agent that still runs separated); `bash uninstall.sh` takes the separation back (as before) and asks about the
+  apps too (without a terminal it prints the command).
+  `separation off` and `separation on` store the choice (`SEPARATION`), so a plain installer run after the way back does not
+  set the separation up again; `separation off --yes` skips the question (what `--no-separation` uses); the installer ends with an error
+  status when the separation or its way back could not be done.
+
+### Changed
+* **`rootbridge status` is the one command to ask how things are.** It is in short sections now (what runs, protection, guest, voice, the last three audit lines), marks what
+  needs you with `!` and names it once more at the end, or says "Alles in Ordnung". With separated agents it includes the check of the protected files: it tries as each
+  agent to change them (`rootbridge protect check`, which stays), and with root it says whether they are immutable. An agent that gives no answer counts as not checked. Without
+  root the check runs in the apps; without the separation there is none. Tests: `tests/test_agent_run.sh`, `tests/test_apps_noroot.sh`, `tests/test_codex.sh`.
+* **`rootbridge status` reads the programs and logins of the separated agents in their own homes.** It read the shared guest, which is only the source for updates then: "Alles
+  in Ordnung" could stand there while a separated agent had no login. Each agent now says it in the same start that checks the protected files; for Claude also its hooks and
+  the logins of its reviewers, without which its commits are blocked. An agent that says nothing counts as not checked. New for everybody: the login of Claude Code (a key
+  in its settings counts too). Only whether a login is there is read, not whether it is still valid. With and without root. Tests: `tests/test_agent_run.sh`, `tests/test_apps_noroot.sh`.
+* **The guest of proot-distro is called the shared guest** (was: the old guest) in the messages, the installer and the guides: without the separation all agents run in it
+  together. The other one is the separated guest. The old guest is now only the one that a change of the distribution (`--distro`) leaves behind.
+* **`rootbridge stop` asks before it ends anything** (with and without root): on a terminal it names the running agents and the open shells of the guest
+  (`rootbridge shell`), and ends all of them or nothing. `--yes` does not ask. Until now it ended the agents at once and said nothing about a shell, and the
+  next backup, update or switch refused. Without a terminal it ends the agents as before and names an open shell. `uninstall.sh` and the
+  installer (setting up the separation) ask as well and stop there after a no. Tests: `tests/test_rootbridge_shell.sh`, `tests/test_noroot.sh`, `tests/test_install_separation.sh`.
+* **`rootbridge separation off` gives the microphone back to PulseAudio at once.** While the app of Claude records, PulseAudio has none; after the way back
+  `rootbridge status` called it missing until the next start of Claude. When Termux lacks the permission, it says so. Test: `tests/test_separation_end.sh`.
+* **A plan is read aloud without its code**: commands, paths and keys in the text are left out, and so is a line that is mostly code; a single plain word in
+  code marks stays. Without root it needs version 6 of the agents' apps. Test: `tests/test_speak.py`.
+* **`rootbridge stop` waits until the sessions it ended are really gone** (up to 15 seconds; with separated agents as root, which sees them),
+  so that a backup or an update right after it no longer refuses. Without root it waits for the sessions that Termux sees.
+* **`rootbridge backup --chats --work` and `restore` show in a terminal how far they are**, and Ctrl-C ends them with one line that says what is
+  saved instead of a Python traceback.
+* **Every separated agent has SSH keys of its own.** The first start copied `~/.ssh` into the home of every agent; now only Claude gets it, and
+  keys that you make in the home of Codex or OpenCode stay there. The GitHub login still goes to all of them, the
+  settings of git and gh to Claude only (Codex and OpenCode start with your name, your mail address and the login). A home that is filled already
+  keeps its copy until you delete it.
+* The `$` of the Termux prompt has the colour of the text. Termux paints it bright white, which is white on white on the light E-Paper
+  scheme and only an outline with Android's high-contrast text; the block of the installer in `.bashrc` changes that colour and nothing else.
+* **`rootbridge separation off` brings everything back into the shared guest first** (the way back is two-track: one can go back at any time, with
+  the conversation and the memory). Before the agents leave the separation, root merges what they made into the shared guest: the homes
+  (conversations, memory, plans, settings, logins; no `.cache`, no programs such as `.codex/packages`, `.opencode/bin`, `.local/bin`, no
+  `.bashrc`/`.profile` that setup made from `/etc/skel`) into `/root`. A file is taken only when it is not there or newer; the older file
+  that it replaces is kept (once) in `/root/.rootbridge-vor-rueckfuehrung/<time>/`, which belongs to the Termux user; nothing is deleted, no
+  link is followed or copied; a database goes together with its journal as one set. The work folder of Claude goes back to `/root/work`
+  as a whole (never file by file, so that a repository does not get loose refs of one side and packed refs of the other): when only the
+  agent changed it since the last return or the setup, the old folder goes into the backup and the agent's folder takes its place; when
+  both changed it, nothing is done and the message says what to do (`rootbridge separation off --keep-work` completes the switch and keeps `/root/work` as the user merged it, and a change the agent makes after that is a conflict again; `--take-work` puts the agent's folder in its place, the old one goes into the backup). Logins (they rotate their refresh tokens) come along as the newer file wins: the one that was refreshed last is the valid one, and it can be invalid on the other side after going back and forth (`rootbridge codex-login`). A failure leaves the agents separated; running it again changes
+  nothing. The work folders of the other agents and the shared folder stay in the copy (`rootbridge separation work`).
+* **The beeps of push to talk are three times as loud** (`ptt` in Termux and `rootbridge-ptt-watch` in the separated guest; found on the
+  device: the high tone was hard to hear over music).
+
+### Added
+* **`FOCUS_HOLD`: how long the music stays down** after the last text read aloud or the last recording (seconds, 0 to 60, default 2, was a fixed
+  4 seconds; found on the device: the music came back late). `RB_FOCUS_HOLD` (rounds) stays as an override for tests.
+* **Protected files in the guest of the separation** (sixth piece of the user separation, first half). `rootbridge protect on`
+  (run at the end of `rootbridge separation setup`) makes the hooks and their settings (`/etc/claude-code`,
+  `/etc/codex`, `/etc/termux-rootbridge.conf`, `/usr/local/lib/termux-rootbridge`) and the programs of the guest scripts in the copy
+  of the guest owned by root without write for others, with the immutable flag (`chattr +i`: not even root can change, rename or
+  delete them until `rootbridge protect off`); the folders that hold only protected files carry the flag too (they cannot be renamed
+  or emptied), the shared ones above (`/usr/local/bin`) are owned by root and closed to others without it, because other programs need them. A file system without that flag still
+  has owner and modes (an agent has no root in the guest); `on` says so. `rootbridge protect add|remove PATH` keeps your own
+  list (`~/.config/termux-rootbridge/protect.list`, paths in the guest), `status` and `list` show what is protected. `rootbridge protect check`
+  puts a test into the exchange folder of each agent and runs it in the guest under that agent's number: it tries to open each
+  protected file for writing, set its mode, rename it and create a file in its folder (what deleting would need), undoes what
+  works at once and reports every way that did. Links are never followed. Tests: `tests/test_protect.sh`, `tests/test_agent_run.sh`.
+  A copy with the flag cannot be deleted until `rootbridge protect off` has run.
+  The updates of the copy are `rootbridge update` (below).
+
+* **`rootbridge update` for the separated guest** (sixth piece of the user separation, second half). A copy that `rootbridge separation setup`
+  made does not follow `bash install.sh` (that updates the shared guest): `rootbridge update guest` copies the programs, hooks and
+  settings of `guest-sync.list` (the guest scripts, `/usr/local/lib/termux-rootbridge`, `/etc/claude-code`, `/etc/codex`,
+  `/etc/termux-rootbridge.conf`: so also the new `rootbridge-speak-play` and `speak.py` for a copy made before) from the shared guest into
+  the copy, as root, each file made beside its place and renamed into it, never through a link, a folder of the list mirrored (what the
+  shared guest does not have any more goes). The `protect` flag is taken off for it and set again, also when the copy fails.
+  `rootbridge update apt` asks first, then runs `rootbridge-apt` in the copy as Android root now (under proot, no container: only a few
+  devices and `/proc`, no `/sys`; the interval of `APT_UPGRADE` does not hold back a run that is asked for; `off` still does); without a word both, the programs first. No session may run, and none starts meanwhile. The tools of the agents
+  keep updating themselves at the start of a session (`rootbridge-update` under the number of the agent, in its own home). Modes: what
+  the source has without write for group and others, and no more read than a file in the copy had. `bash install.sh` runs again while the
+  agents are separated: it refreshes the shared guest (the source of the programs) and says to run `rootbridge update` next; another distribution
+  (`--distro`) is still refused then. Test:
+  `tests/test_update.sh`.
+
+* **`rootbridge separation on`**: after `off` (or when the list of the agents is gone) the copy of the guest is used again. `setup` refuses a
+  finished copy that is not active, and `remove` refuses while work lies in it: there was no way back into the copy. `on` asks, root checks
+  that the copy is finished (`.complete`), that no session runs and which agents still have their app under the number the copy knows
+  (`rootbridge-separation-end.sh agents`), and the list of the agents is written from that. What the shared guest got since the move is not
+  in the copy. The message of `setup` names `on`. A refused `setup` no longer closes the folder of a finished copy (mode 700 shut the agents out); `on` opens it again (711). Test: `tests/test_separation_end.sh`.
+* **Its own `/tmp` for each agent** (found in the first start in the separated guest: Claude Code could not use `/tmp/claude-0`, which the
+  copy had taken over from the shared guest, owned by root). Each agent gets a `/tmp` of its own (`tmp/<agent>/guest`, bound over `/tmp` of
+  the guest, owned by its number, mode 1777). `tmp/<agent>` is root's now (group = the number of the agent, mode 710: the agent only
+  walks through it and cannot rename or replace what is in it); the temporary folder of proot moved to `tmp/<agent>/proot`. Claude takes over the `/tmp` of the copy at its first start, as it takes the old work folder,
+  so the files of the conversations that go on are there; the copy keeps an empty `/tmp`; Codex and OpenCode start with an empty one.
+* **`rootbridge separation setup` with a big work folder** (found in the first run on the device: "find: exec sh: Argument list too long"
+  with about 40,000 files in `/root/work`). The root scripts no longer use `find ... -exec cmd {} +` for the work folder and the links
+  of the guest: `find -print0` writes a list and `xargs -0 -n 200` hands the paths over in batches (the toybox `find` of Android hands
+  over more than `execve` takes). The same in the first start of an agent (`rootbridge-agent-start.sh`). Test: `tests/test_separation.sh`
+  (450 files, a name with a line break).
+* **Push to talk in the separated guest: the music goes down while recording, and the beeps** (found on the device: recording worked, but the
+  music was not turned down and the high tone "speak now" was missing). Termux does not see the recorder of an agent's session, where `ptt`
+  and the daemon looked for it. The new guest program `rootbridge-ptt-watch` (started by `rootbridge-claude` with `RB_PTT_WATCH=on`, which
+  `rootbridge agent-run` sets for Claude with the microphone) watches the recorder in the guest, puts its pid into `recording` of the
+  exchange folder (touched every second; the daemon counts it while it is fresh, `rb_exchange_recorders`, and asks for the audio focus), and
+  with `PTT_BEEP=on` plays the two tones through the 8 kHz input of PulseAudio (`RB_PTT_BEEP=on`). It is a protected and synced program
+  (`protect`, `update`). Not covered: hold mode of `ptt` and the clean-up of left-over recorders still look for the recorder in Termux.
+  Tests: `tests/test_ptt_watch.py`, `tests/test_daemon_exchange.sh`, `tests/test_agent_run.sh`.
+* **Microphone for Claude in the separated guest** (`/voice`, found missing in the first real run on the device). With `VOICE=on`, Claude
+  (not Codex, not OpenCode) gets a copy of the PulseAudio cookie that only its own group reads, bound over the placeholder of the Termux
+  cookie in the guest, and `PULSE_SERVER=127.0.0.1` / `PULSE_COOKIE` in its session; `rootbridge-claude` already used the cookie when it
+  was readable. `VOICE=off` removes the copy at the next start. Claude can then record whenever it likes (SECURITY.md). Test:
+  `tests/test_agent_run.sh`.
+* **The way back from the separation** (sixth piece of the user separation, last part): `rootbridge separation off` (root checks first that no session runs, a shell outside tmux included; the agents start in the old
+  guest again; the copy stays but is outdated, so a new separation needs `remove` and `setup`), `separation work` (the work of each
+  agent from its work folder into `/root/work-from-<agent>` of the shared guest, the shared folder into `/root/share-from-separation`, old
+  work that no agent took over into `/root/work-from-unclaimed`; owned by Termux, links stay links, nothing overwritten) and `separation remove [--discard-work]` (deletes
+  `/data/local/rootbridge` after taking the immutable flag off; refuses while a session runs, while the folder is not root's or not one
+  of the separation, and while work or shared files lie in it unless `--discard-work`). Root work is `rootbridge-separation-end.sh` (only
+  Android's own tools). `uninstall.sh` runs `off` and `remove` on a terminal, else it prints the commands; it uninstalls nothing while the separation is still there. Test: `tests/test_separation_end.sh`.
+* **`rootbridge theme` and `rootbridge status` know the separated guest** (sixth piece of the user separation, third part). The theme
+  file `epaper.json` is in the home of Claude, which only its number can enter: `rootbridge theme light|dark` now runs
+  `rootbridge-theme-edit.sh` in the guest under that number (as the command itself, handed over as base64, like the protection check;
+  root is not involved and touches nothing that an agent controls), and restarts Claude Code as before with `THEME_RESTART=on`. The same
+  script changes the file of the shared guest when the agents are not separated. `rootbridge status` names the separation, its agents and the
+  copy, and calls the guest of proot-distro the shared guest, the source of `rootbridge update`; the details of the copy are `rootbridge
+  protect status` and `protect check`. Tests: `tests/test_agent_run.sh`, `tests/test_theme_follow.sh`.
 
 ### Changed
 * **AutoMode and Brewmod instead of effort-router.** `--mods` / `--no-mods` (asked once with Claude Code, default yes, stored
@@ -47,6 +286,56 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **The session list of Termux names a session that you started by typing.** `claude`, `codex` or `debian` typed in Termux left its entry without a name; only the
+  widgets have one. It has the name of the widget now ("Claude", "Codex", "OpenCode", "Ubuntu", "Debian") and below it the folder, and nothing again once you are back in the
+  shell; a session of a widget shows the folder as well. Name and folder together need the Termux app of the next release set (it knows OSC 1): the earlier one
+  shows the name alone, and for a typed guest shell the folder alone. With and without root. Tests: `tests/test_rootbridge_shell.sh`, `OperatingSystemControlTest`.
+* **Each installed guest has its widget and its command.** With Debian as the guest the widget "Ubuntu" went, although Ubuntu was still installed, and `ubuntu` opened Debian.
+  There is one widget for each installed guest now, and `rootbridge shell [ubuntu|debian]`, `ubuntu` and `debian` open the one they name (the other one when it
+  is not installed, and say so). The agents run in the guest of `DISTRO` as before. Tests: `tests/test_distro.sh`, `tests/test_rootbridge_shell.sh`.
+* **Plan mode no longer switches off the effort choice of AutoMode.** Brewmod raises the effort in plan mode, AutoMode saw only the raised one, took it for a choice of
+  yours and kept it. The managed settings now let Brewmod run after the other plugins (`appendPlugins`; entries of your own there stay). With root:
+  `rootbridge update guest`; without root and with separated agents it needs version 8 of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.
+* **The way back with root keeps the links of the work folder readable.** What `rootbridge separation off` and `separation work` copied as root had another label (SELinux) than
+  the files of Termux, and Android then refuses to read a link: git named the links as changed, and the next `rootbridge separation on` stopped with "Cannot readlink:
+  Permission denied". The copies get the label of the shared guest now, and `on` repairs the links in `/root/work` that an earlier way back left without it. Without
+  root Termux makes the files itself, nothing changes there. Seen on a Hisense A9 (Android 14). Test: `tests/test_separation_end.sh`.
+* **A root command that writes through a link which it makes itself is saved as well** (`ln -sfn new /x/l && echo … > /x/l`, only with root): the backup is made
+  before the link moves, so it held the file behind the old link, and the one that was overwritten was lost. Now the file behind the new link is saved too; the
+  dialog names it, or warns when the text does not tell where the link leads. If such a file is too large
+  for the backup (50 MB), the command runs all the same, and its answer says that the file is not saved. Tests: `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
+* **The way back works on Android 9 without root.** `rootbridge separation off` (and `install.sh --no-separation`) stopped with "liegt nicht im gemeinsamen Gast: nichts getan", nothing
+  was changed. The `readlink -f` of older Android versions opens every folder on the way for reading, which an app may not do in `/data`. Without root Rootbridge uses the programs
+  of Termux there now; as root still only Android's own. Tests: `tests/test_separation_apps.sh`, `tests/test_separation_end.sh`.
+* **The installer does not wait for the sound without end.** It stood still at "Sprache (/voice), Vorlesen und Tasten" on an Xperia. `pactl`, the start of PulseAudio and the
+  question to the app of Claude had no time limit, or a long one. Now each has one. A PulseAudio that runs but does not answer is started anew; when that does not help, the
+  installer says so and goes on without the microphone. `rootbridge voice status` names it too. Which of them it was on that phone is not known. Test: `tests/test_voice.sh`.
+* **An app of an agent that is newer than the one of this Rootbridge stays.** It was called out of date and got the older one offered, which Android refuses as a downgrade (with
+  and without root). Tests: `tests/test_apps_noroot.sh`, `tests/test_agent_renew.sh`.
+* **The installer says when the separation of the agents was not done.** Too little room was reported as open windows, and the last lines said
+  "Fertig". Now the last line names the reason, and a lack of room says how much is missing (with and without root). Without root the room is checked before Android asks for the
+  apps. Seen on a phone with 2.8 GB free.
+* **Separated agents without root on Android 8 to 10.** The copy of the guest into the app ended with `chown 0:0 ... Operation not permitted`: the `tar` of
+  these versions always sets the owner. The files now belong to the number of the app from the start. No new apps are needed.
+* **`rootbridge codex-login` with separated agents** says how many logins there are and for whom, and asks before it repeats one that is stored.
+* **Dictation of a separated Claude on Android 8 and 9.** It ended with "lost the microphone": there only one app can record, and PulseAudio held the
+  microphone all the time. It now lets go of it while Claude records through its own app.
+* **`rootbridge protect check` without root** no longer reports the file `no-microphone` as missing.
+* **Separated agents without root need less room.** The copies have to leave 1.5 GB free, no longer 3 GB: too much to ask of a phone with 22 GB.
+* **The installer names the agents that are not separated yet**, for example after an app was not paired in time.
+* **The backup of a file of the guest keeps the old values.** When one run of the installer changed a file more than once, each change overwrote the backup of the one before.
+* **The watcher of push to talk needs less of the processor** (`rootbridge-ptt-watch`, only in a separated session): it read the command line
+  of every process twenty times a second, about 16 % of a core on the A9 all the time. A process that it knows is not read again.
+* **Claude's notes between tool calls are read when they appear, not after the tool.** Claude Code writes a note into the transcript only when
+  its PreToolUse hooks have ended, and the hook that reads it waited for exactly that, 2 s before every tool call, and gave up: a note
+  before a root request came after the request had run out. The hook now ends at once and waits in the background; tool calls start sooner, too.
+  And the player gets the word that it may play about half a second sooner: Termux asks Android once instead of twice.
+* **Claude Code and Codex start in the guest of the separation.** There `/proc/self` was a folder with only `fd` in it
+  (proot, because the bindings of `/proc/self/fd` came before `/proc`), so `/proc/self/cwd` and `/proc/self/exe` did not exist:
+  Claude Code stopped with "Path /root/work does not exist", Codex could not find its own program. `/proc` now comes first. The
+  start also runs from `/`, no longer from the home of Termux, which the number of the agent may not enter (proot stopped with
+  "can't chdir to ... Permission denied").
+* **`rootbridge help` shows the whole list again**, it ended at `voice speak`.
 * **Codex reviews the commits again.** Under proot the sandbox of Codex did not start in a Debian guest, so Codex saw
   nothing, still answered `ALLOW` and the hook counted it. The review now runs `codex exec` without any tool (the sandbox
   would not keep it from writing under proot) and gets the change in the request; a change it cannot be shown, or a tool
@@ -55,6 +344,9 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   slow e-reader (`perl-base` half installed), and every later run failed. The limit now counts for the download only, a
   half done installation is repaired first, and a run that did not succeed is reported at the next start. Tests:
   `tests/test_apt_upgrade.sh`.
+* **Recording your voice anew works in a separated session with root** (`rootbridge-speak --record`): the voice that root hands to the agents lies in a folder
+  of root, so nothing could be saved there. The new one now goes into the home of Claude and is used from the next text on; Codex keeps the one it was given.
+  Without root it always went into the home. With root: `rootbridge update`. Tests: `tests/test_speak.py`, `tests/test_agent_run.sh`.
 
 ### Added
 * **`termux-open app.apk` installs an app through the ordinary window of Android** (the Termux app of this repository, `app/`), without root:
@@ -64,6 +356,113 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   `isolatePeerMachines: false`, so your other Claude Code sessions, also on other machines, reach this one without the
   approval that Claude Code asks for while a session bypasses permissions. `--no-cross-session` takes both out again
   while they still are exactly these, and so does `uninstall.sh`. Test: `tests/test_cross_session.sh`
+* **Reading aloud works in the sessions of the separation** (fifth piece of the user separation). The agents get no PulseAudio
+  cookie (with it they could record, and control the streams of others). Claude and Codex play through `rootbridge-speak-play`
+  (`RB_SPEAK_PLAY`, installed with the speech output by `install-guest.sh`), which sends the raw sound to inputs of PulseAudio
+  that take nothing else: `termux/pulse/default.pa` loads a `module-simple-protocol-tcp` per rate (8000, 16000, 22050 and
+  24000 Hz; port 47000 + rate / 100, `127.0.0.1` only, `playback=true record=false`, after `.nofail`). The program sends at the
+  pace of the sound (at most 0.25 s ahead), so a stop is heard at once (measured on the A9: 0.5 s until the sound has run out),
+  and waits for the end of the sound like `play`. Reading aloud works with the voice assistant on too, and OpenCode gets none of
+  it. Run `bash install.sh` again after the update: it writes the new `default.pa` and restarts PulseAudio, and
+  `rootbridge separation setup` again for a guest copy that was made before (it has no `rootbridge-speak-play`: root reports
+  `audio=play` only for a guest that has it, and without it the agent gets no sound). The program is set only while PulseAudio
+  itself holds the four inputs (`rb_play_inputs_ok`: the server runs and lists the four `module-simple-protocol-tcp` ports), checked
+  at every start of a session: another app that had taken a port first, so that PulseAudio could not, would otherwise get the sound. Without the program the session gets
+  `RB_SPEAK_PLAY=/bin/false` (and a note on the terminal), never the `play` of the guest: that one would use the native port. Every app on the phone
+  can reach those ports and play sound (not record); this is in `SECURITY.md`. For Claude and Codex root also copies the recorded
+  voice for Articulino (`audio/voice-<agent>.wav`, readable only by root and the group of that agent's own number), bound at
+  `/usr/local/share/rootbridge-voice/voice.wav` and named in `RB_SPEAK_VOICE_SAMPLE`; the file that is bound over is made by
+  root in the copy of the guest (real folders only, mode 755). The switches `rootbridge voice speak off|on|first|all` and the
+  marks `speak-stopped` and `speak-hold` (mode 666, so that the guest can touch them too) are put into the exchange folder of
+  each agent; switches set in Termux before the folder existed come along with the first start of the agent, and `toggle` and
+  `status` read the state in the folder of Claude. A switch that Termux has made already counts as on for `speak.py`
+  (`switch()` no longer opens it for writing). A sentence that `speak.py` leaves in `prompt-clear` is read only from the folder
+  of Claude (the input line is in its window), moved into the stage first and read only as a small ordinary file (a link goes, a
+  folder is left alone). `speak.py` makes `speak.pid`, `speak-ready` and `prompt-clear` mode 644 (an agent has umask 007, and the
+  daemon would not be able to read them). The audio focus and the call guard work for the player of an agent too: the daemon
+  takes `speak.pid` and `speak-ready` of the exchange folder for the player while both are fresh (10 s, not in the future; the
+  player touches them every 2 s, `keep_fresh` in `speak.py`; its process is in another user number's `/proc`, which Termux does
+  not see), turns the music down, answers in `speak-focus`, and a phone call stops the reading through the stop mark. As Termux
+  cannot signal that process, the player watches the stop mark itself and ends its process group when a stop comes. Not yet:
+  the microphone (`/voice`, ptt, recorders) does not work in separated sessions (see the entry on the microphone), and a guest copy that was made before this
+  piece is not brought up to date (the player and the new `speak.py` are copied by `install-guest.sh` into the copy; running that
+  against an existing copy is the update step of the next piece, protection and updates; no separated guest exists on a device
+  yet, so a copy that was made before is only a copy of a test). Test: `tests/test_speak_play.py`,
+  `tests/test_agent_run.sh`, `tests/test_daemon_exchange.sh`, `tests/test_speak.py`.
+* **The daemon answers the agents of the separation through their exchange folders** (fourth piece of the user separation).
+  After `rootbridge separation setup`, `androidsu` and `rootbridge-open` of an agent work again: the daemon looks at
+  `bridge/<agent>` of each agent of the flag file, next to the bridge directory, and the folder tells who asks (the dialog
+  says Claude Code, Codex or OpenCode; no process of an app is visible to Termux). The agent can put links and folders into
+  its folder, so a request is first moved into a folder of Termux that no guest sees (`stage`, made by `rootbridge-agent-start.sh` under the same folder as the exchange folders, so a move into it is a rename that copies nothing, whatever the encryption of the phone does) and is read only if it is an
+  ordinary file (a link or a folder is refused with 98, nothing behind it is read); while 8 requests of an agent are still
+  being handled (each has a stage file of its own), no further one of it is taken. Without the stage (a setup of before) the
+  folders are left alone. The daemon never creates a file in an
+  exchange folder by name: answers (`res-*`, `ack-*`, `open-res-*`), the heartbeat `.alive` and the notes are made in the
+  stage and moved over with `mv -T`, which replaces a link instead of following it (mode 644: only Termux and the
+  agent can reach the folder). A refusal leaves a note `event-any-*` in the folder, which the hook of Claude Code and Codex
+  now takes as well as `events/<pid>-*` (Termux does not know the pid of the agent; the hook is a file of the guest, so it
+  reaches the copy of the separation only with the guest installation that `separation setup` copies). `androidsu` and
+  `rootbridge-open` write their request with mode 644 whatever the umask (007 for an agent under its own user number), as the
+  daemon is another user number and could not read it otherwise. Test: `tests/test_daemon_exchange.sh`.
+* **After `rootbridge separation setup`, the agents start under the user number of their app** (third piece of the user
+  separation). `rootbridge start|attach|shell|login|codex-login` open the session with `rootbridge agent-run <agent> <command>`:
+  root first gets the start ready (`rootbridge-agent-start.sh`), then `su` starts proot under the agent's user number with the
+  groups 3003 (internet) and 5700 (the shared folder), and a umask of 007 so that what an agent leaves in the shared folder is
+  writable for the others. The guest sees the home as `/root`, the agent's own work folder as `/root/work` (nobody else gets
+  in: the first start of Claude takes over the old work folder that the move left behind, the others start empty), the folder
+  all agents share as `/root/share` (the way to hand something to another agent) and the exchange folder (owned by Termux,
+  the agent's number as its group, the SELinux label of `~/.rootbridge`) where the bridge directory lies in Termux. The setup writes the agents it found to `~/.config/termux-rootbridge/separation` (one name per line); while that
+  file is there, a tool without an app of its own does not start (`rootbridge agents-install`).
+  The home of an agent is built once from `/root` of the guest, from named paths only (no shell history, no recorded voice,
+  no other folders of `.config` and `.local`; a link in the template is never followed): the GitHub login and the
+  SSH keys for all agents (the shell files come from the template of the system, `/etc/skel`, with a PATH line, not from `/root`, where a tool may keep a key in an export), the program, data and login of a tool only for its agent. Claude's home also gets the
+  program and settings of the reviewers that `REVIEWERS` in the config of the guest names, Codex and OpenCode, not their
+  conversations and not the settings of OpenCode and Codex (a provider setting or an authorization header may hold a key); no login of the reviewers is copied (a refresh token in two homes would let a refresh in one cancel the
+  other), so after the move `rootbridge codex-login` logs in each home that has an app on its
+  own, Codex's and Claude's, and OpenCode as a reviewer in Claude's home needs its own settings and `opencode auth login` (`--with-api-key` reads the key once for both; Claude's only when `REVIEWERS` names Codex, which root reads from the config
+  of the guest before anything starts in Claude's home).
+  Repositories live in the work folder of one agent, so no agent can plant a git hook for another; what is handed over in `/root/share`
+  is the receiver's to check. The state of the guest
+  scripts (`/var/lib/termux-rootbridge`: locks, the stamps of the updates) is a folder of its own for each agent, as the one
+  of the guest is root's. Only `/root/work` is carried over: with another `WORKDIR` (Termux config or config of the guest)
+  neither the move nor a start happens. A copy is only ever activated in the run that made it: the shared guest goes on being used
+  until then, so a finished copy that is not active is old and `separation setup` refuses it (nothing is overwritten, nothing is
+  lost; to start anew remove the folder as root after saving the work folders), and a copy that this script began and no run
+  finished (`.building`) is made again. An app that was installed again with another user number stops the setup before
+  anything changes (the files of the agent belong to the old number), and so does a number that Android gave to another agent after
+  the app of the first was removed (the record of an agent without an app stays in `agents`).
+  Each start asks Android for the number of the app and refuses when it is not the one
+  stored (Android may give a number away after an uninstall), and `rootbridge start` says so when the new session ends at once.
+  `rootbridge codex-login --with-api-key` wants the key on its standard input, not
+  typed at the terminal.
+  Not yet: `/sdcard` is not bound in (the numbers of the apps have no storage
+  permission; the work lives in `/root/work`), the package update of the guest does not start (the system is root's),
+  `backup`, `restore`, `guard-on|off`, `review-on|off` (`codex-on|off`) and `theme` refuse (they change the shared guest, which
+  the agents no longer run in), `install.sh` leaves the guest alone (only `--no-guest` runs: what it would change in the
+  guest does not reach the copy), and `status` still looks at the shared guest. To be seen on the device: a new hard link made
+  by an agent (proot's emulation writes into `/.l2s` of the guest, which an agent cannot write). Test:
+  `tests/test_agent_run.sh`.
+* **`rootbridge separation setup` moves the guest to where the agents will run under their own user numbers** (second piece of the
+  user separation; until the next piece the agents still run in the shared guest). The command asks, then copies the guest to `/data/local/rootbridge`
+  as Android root: root owns everything there, so no agent can change a program, a hook or a setting; the hard links of proot
+  become files; `/root/work` moves out into a folder that only root enters until the first start of Claude takes it over; each installed agent app gets a
+  home that only its user number enters; proot, its loader and its libraries are copied (the prefix of Termux is closed to
+  other user numbers). It refuses while a session runs (a copy of a guest in use is half written) and when less than 3 GB
+  would stay free. The shared guest stays as the way back. Run again, it copies nothing a second time and adds the homes of
+  apps installed since. Test: `tests/test_separation.sh`.
+* **`rootbridge agents-install DIR` installs the apps of the agents** (first piece of the user separation; nothing uses them yet).
+  On Android a process gets network only if its user number belongs to an installed app with the INTERNET permission, so
+  Claude Code, Codex and OpenCode each get a small app that holds nothing else (`rootbridge-agent-<name>.apk`, built by
+  `rootbridge/agents-apk/build.sh`, in CI by the workflow Rootbridge agent apps). The command shows the SHA-256 of each app
+  (to compare with the build log of the CI), asks, copies each app into a folder that only root reaches, checks it against
+  that checksum, installs it as Android root (through a pipe: the package manager reads no file of the shared storage) and
+  gives it the battery exception, without which app standby blocks the network of an app that was never opened.
+  Test: `tests/test_agents_install.sh`.
+* **Files are saved before a root command changes them.** The daemon reads the files from the command, the dialog says what
+  is saved first (or warns that it cannot tell), and a failed backup means the command does not run. The backups lie in
+  `/data/adb/rootbridge/backups` for 30 days; `rootbridge root-restore` lists them and brings one back. SECURITY.md now says
+  that the guest can reach the memory of Termux processes (proot hides files, not processes). Tests:
+  `tests/test_rootbackup.py`, `tests/test_daemon.sh`.
 * **A headset that is plugged in is found within seconds** (before: up to a minute, one root call per try). The root
   lookup of `keyreader.py` now waits for the device itself and ends with its reader. Test: `tests/test_sidekey.py`
 * **OpenCode 2.** `setup-guest.sh` installs OpenCode 2 (`opencode.ai/v2/install`) and replaces an OpenCode 1 with it;
@@ -317,7 +716,7 @@ Claude reads its answers aloud; the microphone goes off after a push-to-talk sto
   Test: `tests/test_codex_precommit.py`.
 * **No second Claude window; Codex goes on with its conversation.** The widget `Claude Neu` and `rootbridge attach claude -n/--new` are gone:
   the new conversation was a window of the session that the Termux window of the open Claude showed, and it needs
-  the performance for the voice (reading aloud and dictation work in one window only). A new conversation starts with `/clear`. An
+  the performance for the voice (reading aloud and dictation work in one window only). A new conversation starts with `/clear` (or `rootbridge new`, above). An
   installation that has the widget `Claude Neu` of rootbridge loses it (a copy goes to `~/.rootbridge/backups`). `rootbridge-codex` starts
   `codex resume --last` when Codex has a saved conversation (`CODEX_HOME/sessions`), as Claude Code starts with `--continue`.
   Tests: `tests/test_codex.sh`, `tests/test_rootbridge_shell.sh`, `tests/test_widgets.sh`.

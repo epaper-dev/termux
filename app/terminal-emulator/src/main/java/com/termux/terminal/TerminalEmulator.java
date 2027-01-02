@@ -222,6 +222,7 @@ public final class TerminalEmulator {
 
 
     private String mTitle;
+    private String mIconName;
     private final Stack<String> mTitleStack = new Stack<>();
 
     /** The cursor position. Between (0,0) and (mRows-1, mColumns-1). */
@@ -2793,10 +2794,12 @@ public final class TerminalEmulator {
         }
 
         switch (value) {
-            case 0: // Change icon name and window title to T.
-            case 1: // Change icon name to T.
+            case 0: // Change icon name and window title to T. Shells send it with every prompt: the icon name stays.
             case 2: // Change window title to T.
                 setTitle(textParameter);
+                break;
+            case 1: // Change icon name to T.
+                setIconName(textParameter);
                 break;
             case 4:
                 // P s = 4 ; c ; spec → Change Color Number c to the color specified by spec. This can be a name or RGB
@@ -3585,6 +3588,18 @@ public final class TerminalEmulator {
         if (!Objects.equals(oldTitle, newTitle)) {
             mSession.titleChanged(oldTitle, newTitle);
         }
+    }
+
+    /** Get the short name of the session that a program has set (null if not set). */
+    public String getIconName() {
+        return mIconName;
+    }
+
+    /** Change the short name of the session. */
+    private void setIconName(String newIconName) {
+        if (Objects.equals(mIconName, newIconName)) return;
+        mIconName = newIconName;
+        mSession.titleChanged(mTitle, mTitle);
     }
 
     /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */

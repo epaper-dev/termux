@@ -13,7 +13,9 @@ import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE;
 /**
  * Runs {@code ptt toggle} (termux-rootbridge: push to talk for Claude Code's /voice) in the background and closes
  * itself at once. It has no screen. A long press on Home starts it when Termux is the digital assistant of the phone
- * ({@link PttVoiceInteractionService}); apps and launchers that send ACTION_ASSIST reach it directly.
+ * ({@link PttVoiceInteractionService}); apps and launchers that send ACTION_ASSIST reach it directly. So does a long
+ * press on the key of a wired headset, when Termux is chosen for the voice search that Android starts then. That
+ * works with the phone locked as well, on purpose: talking to Claude Code without taking the phone out is what the key is for.
  *
  * A long press is one event, so it toggles: the first one starts talking, the next one stops.
  */

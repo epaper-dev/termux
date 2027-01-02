@@ -93,9 +93,13 @@ printf '#!/bin/bash\necho "pkill $*" >> "$STUB_LOG"\nexit 1\n' > "$T/vstubs/pkil
 cat > "$T/vstubs/pactl" <<'EOF'
 #!/bin/bash
 echo "pactl $*" >> "$STUB_LOG"
+# a server that hangs: pactl waits (STUB_HANG: every server, pa.hangs: the one with that pid)
+if [ -n "${STUB_HANG:-}" ] || [ "$(cat "$STUB_STATE/pa.hangs" 2>/dev/null)" = "$(cat "$STUB_STATE/pa.running" 2>/dev/null || echo -)" ]; then exec sleep 60; fi
 case "$1 $2" in
     "list short") [ -z "${STUB_LIST_FAIL:-}" ] || exit 1; [ -e "$STUB_STATE/source" ] && printf '1\tOpenSL_ES_source\tmodule-sles-source.c\ts16le 2ch 44100Hz\tIDLE\n'; exit 0 ;;
-    "load-module module-sles-source") [ -e "$STUB_STATE/perm" ] || { echo "Failure: Module initialization failed" >&2; exit 1; }; touch "$STUB_STATE/source"; exit 0 ;;
+    "unload-module module-sles-source") rm -f "$STUB_STATE/source" ;;
+    "load-module module-sles-source") [ -z "${STUB_HANG_LOAD:-}" ] || { cp "$STUB_STATE/pa.running" "$STUB_STATE/pa.hangs"; exec sleep 60; }
+        [ -e "$STUB_STATE/perm" ] || { echo "Failure: Module initialization failed" >&2; exit 1; }; touch "$STUB_STATE/source"; exit 0 ;;
 esac
 exit 0
 EOF
@@ -112,6 +116,7 @@ touch "$STUB_STATE/perm"
 exit 0
 EOF
 printf '#!/bin/bash\necho "sidekey-ptt $*" >> "$STUB_LOG"\nexit 0\n' > "$T/vstubs/sidekey-ptt"
+printf '#!/bin/bash\necho "termux-wake-lock" >> "$STUB_LOG"\n' > "$T/vstubs/termux-wake-lock"
 printf '#!/bin/bash\necho "headset-ptt $*" >> "$STUB_LOG"\nexit 0\n' > "$T/vstubs/headset-ptt"
 cat > "$T/vstubs/pgrep" <<'EOF'
 #!/bin/bash
@@ -119,7 +124,7 @@ cat > "$T/vstubs/pgrep" <<'EOF'
 [ "$*" = "-x pulseaudio" ] || exit 1
 found=1
 for pid in $(cat "$STUB_STATE/pa.servers" "$STUB_STATE/pa.stubborn" 2>/dev/null); do
-    grep -qx "$pid" "$STUB_STATE/pa.stubborn" 2>/dev/null || kill -0 "$pid" 2>/dev/null || continue
+    grep -qx "$pid" "$STUB_STATE/pa.stubborn" 2>/dev/null || { kill -0 "$pid" 2>/dev/null && ! grep -qs '^State:[[:space:]]*Z' "/proc/$pid/status"; } || continue   # Z: has ended
     tracer=0; grep -qx "$pid" "$STUB_STATE/pa.guest" 2>/dev/null && tracer=4242
     # STUB_NOSTATUS: no status; the /proc entry exists only for a living process
     if [ "${STUB_NOSTATUS:-0}" = 1 ]; then kill -0 "$pid" 2>/dev/null && mkdir -p "$RB_PROC_DIR/$pid"; echo "$pid"; found=0; continue; fi
@@ -132,6 +137,7 @@ printf '#!/bin/bash\nexec "$@"\n' > "$T/vstubs/setsid"
 chmod +x "$T/bin/rootbridge" "$T/bin/rootbridge-daemon" "$T/stubs"/* "$T/vstubs"/*
 mkdir -p "$T/state"
 STUB_FAKEPA="$(command -v sleep)"
+export PA_LIMIT=60 APP_LIMIT=60     # a busy machine is not a server that hangs; the tests of the limits set their own
 export STUB_LOG="$T/stub.log" STUB_STATE="$T/state" BRIDGE_DIR="$T/bridge" STUB_FAKEPA RB_PROC_DIR="$T/proc"
 RBC="$T/home/.config/termux-rootbridge/config"
 rb() {   # rb [env VAR=..] <args...>: the copied rootbridge, voice stubs on the PATH; exit code in $RC
@@ -144,7 +150,11 @@ reset_pa() {   # also ends the stand-in servers
     kill $(cat "$T/state/pa.servers" 2>/dev/null) 2>/dev/null; rm -rf "$T/state"/* "$T/proc"/*
 }
 spawn_pa() { "$STUB_FAKEPA" 600 > /dev/null 2>&1 & echo $! >> "$T/state/pa.servers"; LAST_PA=$!; }   # a server --check does not know
-alive() { local n=0 pid; for pid in "$@"; do kill -0 "$pid" 2>/dev/null && n=$((n + 1)); done; echo "$n"; }
+alive() {   # without the ones that have ended and whose parent has not noticed yet (Z)
+    local n=0 pid
+    for pid in "$@"; do kill -0 "$pid" 2>/dev/null && ! grep -qs '^State:[[:space:]]*Z' "/proc/$pid/status" && n=$((n + 1)); done
+    echo "$n"
+}
 calls() { grep -c -- "$1" "$STUB_LOG" || true; }
 : > "$RBC"; reset_pa
 
@@ -171,6 +181,12 @@ check "voice start: startet PulseAudio"                   1 "$(calls '^pulseaudi
 check "voice start ohne Berechtigung: versucht die Quelle zu laden" 1 "$(calls '^pactl load-module module-sles-source$')"
 check "voice start ohne Berechtigung: Status meldet FEHLT" 1 "$(count "$T/out.txt" 'Mikrofon: *FEHLT')"
 check "voice start ohne Berechtigung: Exit 0"             0 "$RC"
+rb bash "$T/bin/rootbridge" status
+check "status: ein fehlendes Mikrofon ist zu tun"         1 "$(count "$T/out.txt" '[0-9]\. Mikrofon: FEHLT')"
+cp "$RBC" "$T/rbc.keep"; printf 'VOICE=off\nSPEAK=on\n' >> "$RBC"
+rb bash "$T/bin/rootbridge" status
+check "status: nur Vorlesen braucht kein Mikrofon"        "1 0" "$(count "$T/out.txt" '^  Mikrofon: *aus, nur Vorlesen') $(count "$T/out.txt" 'Mikrofon: *FEHLT')"
+cp "$T/rbc.keep" "$RBC"
 rb bash "$T/bin/rootbridge" voice start
 check "voice start bei laufendem PulseAudio: kein zweiter Start" 0 "$(calls '^pulseaudio --start')"
 
@@ -182,8 +198,54 @@ check "voice grant: Exit 0 und Meldung"                   "0 1" "$RC $(count "$T
 check "voice grant: lädt die Quelle und setzt 200 %"      "1 1" "$(calls '^pactl load-module module-sles-source$') $(calls '^pactl set-source-volume OpenSL_ES_source 131072$')"
 rb bash "$T/bin/rootbridge" voice status
 check "voice status danach: PulseAudio läuft, Mikrofon ok" "1 1" "$(count "$T/out.txt" 'PulseAudio: *läuft') $(count "$T/out.txt" 'Mikrofon: *ok')"
+
+# the same with Android's own question (Termux:API) and the order of the installer: PulseAudio runs already, without the source
+reset_pa; mkdir -p "$T/apistubs"
+cat > "$T/apistubs/termux-microphone-record" <<'EOF'
+#!/bin/bash
+[ ! -e "$STUB_STATE/perm" ] || { echo '{"isRecording": false}'; exit 0; }
+echo '{"error": "Please grant the following permission to use this command: android.permission.RECORD_AUDIO"}'
+touch "$STUB_STATE/perm"   # the user allows it
+EOF
+chmod +x "$T/apistubs/termux-microphone-record"
+rb bash "$T/bin/rootbridge" voice start
+check "Frage von Android: vorher läuft PulseAudio ohne Quelle" 1 "$(count "$T/out.txt" 'Mikrofon: *FEHLT')"
+rb env PATH="$T/apistubs:$T/stubs:$T/vstubs:$PATH" ROOTBRIDGE_FORCE_INTERACTIVE=1 bash "$T/bin/rootbridge" voice grant <<< ""
+check "Frage von Android: der laufende Server bekommt die Quelle, ohne Neustart und ohne su" "0 1 0 0" \
+    "$RC $(calls '^pactl load-module module-sles-source$') $(calls '^pulseaudio --start') $(calls '^su ')"
+rb bash "$T/bin/rootbridge" voice status
+check "Frage von Android: danach ist das Mikrofon ok"     1 "$(count "$T/out.txt" 'Mikrofon: *ok')"
 rb bash "$T/bin/rootbridge" voice start
 check "voice start mit Quelle: lädt nichts nach"          0 "$(calls '^pactl load-module')"
+# Claude records through its own app (voice_leave_source wrote it down): PulseAudio leaves the microphone alone, as long as Claude is separated
+mkdir -p "$T/home/.cache"; : > "$T/home/.cache/rootbridge-app-microphone"; echo claude > "${RBC%/*}/separation"
+rb bash "$T/bin/rootbridge" voice start
+check "Claude nimmt über seine App auf: voice start gibt das Mikrofon frei" "1 0 1" \
+    "$(calls '^pactl unload-module module-sles-source$') $(calls '^pactl load-module') $(count "$T/out.txt" 'Mikrofon: *über die App von Claude')"
+check "die App antwortet nicht: kein Ausfall genannt"     0 "$(count "$T/out.txt" 'letzter Ausfall')"
+cat > "$T/lib/termux-rootbridge/rootbridge-app-run.py" <<'EOF'
+import sys
+print('{"version":5,"microphone":true,"microphoneTrouble":"21:04:05 Android startet die Aufnahme nicht","battery":true}' if sys.argv[1] == "info" else "")
+EOF
+rb bash "$T/bin/rootbridge" voice status
+check "voice status nennt den letzten Ausfall des Mikrofons" 1 "$(count "$T/out.txt" '^  letzter Ausfall: 21:04:05 Android startet die Aufnahme nicht$')"
+printf 'import time\ntime.sleep(20)\n' > "$T/lib/termux-rootbridge/rootbridge-app-run.py"
+rb env APP_LIMIT=1 bash "$T/bin/rootbridge" voice status
+check "voice status: die App hängt: nach der Frist sagt er es" "0 1" "$RC $(count "$T/out.txt" 'die App von Claude gibt keine Auskunft')"
+rm "$T/lib/termux-rootbridge/rootbridge-app-run.py"
+rm "${RBC%/*}/separation"
+rb bash "$T/bin/rootbridge" voice start
+check "ohne Trennung nimmt wieder PulseAudio auf"         "1 1" "$(calls '^pactl load-module module-sles-source$') $(count "$T/out.txt" 'Mikrofon: *ok')"
+rm "$T/home/.cache/rootbridge-app-microphone"
+# PulseAudio runs, but answers nobody
+cp "$T/state/pa.running" "$T/state/pa.hangs"
+rb env PA_LIMIT=1 bash "$T/bin/rootbridge" voice status
+check "PulseAudio hängt: voice status sagt es und endet"  "0 1 0" "$RC $(count "$T/out.txt" 'PulseAudio antwortet nicht') $(count "$T/out.txt" 'Mikrofon:')"
+rb env PA_LIMIT=8 bash "$T/bin/rootbridge" voice start
+check "PulseAudio hängt: voice start startet ihn neu"     "0 1 1" "$RC $(calls '^pulseaudio --start') $(count "$T/out.txt" 'Mikrofon: *ok')"
+rb env PA_LIMIT=1 STUB_HANG=1 bash "$T/bin/rootbridge" voice start
+check "auch der neue antwortet nicht: Meldung statt Warten" "1 1 1" "$RC $(calls '^pulseaudio --start') $(count "$T/out.txt" 'PulseAudio läuft, antwortet aber nicht')"
+rb bash "$T/bin/rootbridge" voice start
 printf 'VOICE=off\nSPEAK=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" voice start
 check "nur Vorlesen: der Server mit Mikrofon startet neu, ohne Nachladen von Modulen" "1 1 0" \
@@ -213,6 +275,7 @@ check "Spracheingabe wieder an: neuer Server mit Nachladen, die Datei weg" "1 ne
 
 rb bash "$T/bin/rootbridge" voice stop
 check "voice stop: pulseaudio --kill"                     1 "$(calls '^pulseaudio --kill$')"
+check "voice stop: auch die Apps der Agenten"              off "$(cat "$T/home/.cache/rootbridge-sound")"
 # also a server without a pid file (--check does not know it) ends
 reset_pa; spawn_pa; P1=$LAST_PA
 rb bash "$T/bin/rootbridge" voice stop
@@ -290,8 +353,10 @@ rb env "STUB_ASSISTANT=com.google.android.googlequicksearchbox/com.google.androi
 check "voice assistant status: ein anderer Assistent"     1 "$(count "$T/out.txt" 'Assistent: *com.google.android.googlequicksearchbox - rootbridge')"
 rb env STUB_SU_FAIL=1 bash "$T/bin/rootbridge" voice assistant on
 check "voice assistant on: su verweigert, Fehler"         "1 1" "$RC $(count "$T/out.txt" 'ließ sich nicht setzen')"
-rb env RB_SU="$T/gibt-es-nicht" bash "$T/bin/rootbridge" voice assistant on
-check "voice assistant ohne su: Fehler"                   1 "$RC"
+rb env RB_SU="$T/gibt-es-nicht" RB_AM_CMD=true bash "$T/bin/rootbridge" voice assistant on
+check "voice assistant ohne Root: verweist auf die Einstellungen" "0 1" "$RC $(count "$T/out.txt" 'Standard-Apps')"
+rb bash "$T/bin/rootbridge" voice headset
+check "voice headset mit Root: verweist auf den Leser"    "1 1" "$RC $(count "$T/out.txt" 'install.sh --headset')"
 # Android's phantom process killer (root)
 : > "$STUB_LOG"
 rb bash "$T/bin/rootbridge" phantom-killer off
@@ -327,8 +392,8 @@ check "phantom-killer off: su verweigert, Fehler; die Marke bleibt für den Rüc
 rm -f "$(dirname "$RBC")/phantom-killer-off"; : > "$T/kein-ordner"
 rb env ROOTBRIDGE_CONFIG="$T/kein-ordner/config" bash "$T/bin/rootbridge" phantom-killer off
 check "phantom-killer off: ohne Marke nichts geändert"    "1 0" "$RC $(calls 'phantom')"
-rb env RB_SU="$T/gibt-es-nicht" bash "$T/bin/rootbridge" phantom-killer off
-check "phantom-killer ohne su: Hinweis auf die Entwickleroption" "1 1" "$RC $(count "$T/out.txt" 'untergeordnete Prozesse')"
+rb env RB_SU="$T/gibt-es-nicht" RB_AM_CMD=true bash "$T/bin/rootbridge" phantom-killer off
+check "phantom-killer ohne Root: Hinweis auf die Entwickleroption" "0 1" "$RC $(count "$T/out.txt" 'untergeordnete Prozesse')"
 rb bash "$T/bin/rootbridge" voice assistant nope
 check "voice assistant: unbekannter Befehl"               "1 1" "$RC $(count "$T/out.txt" 'voice assistant: on')"
 rb bash "$T/bin/rootbridge" voice nope
@@ -537,6 +602,29 @@ check "Fokus: zwischen zwei Texten bleibt er gehalten, danach frei" "held;held;h
     for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
     rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
 rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
+# the next text after a release: Termux:API is known to answer, so the request goes out without a status before it
+player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"
+# shellcheck disable=SC2034  # RB_ASK_CMD is read by rb_audio_focus in $LIB
+check "Fokus: beim nächsten Text gleich request" "leer;AudioFocus --es action request;held" "$( ( RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
+    rb_speak_focus; rm "$BRIDGE_DIR/speak-ready"; rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"
+    echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; : > "$T/af.log"; rb_speak_focus; printf '%s;%s' "$(paste -sd'|' "$T/af.log")" "$RB_SPEAK_FOCUS" ) )"
+kill "$PLAYER" 2>/dev/null
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
+# without RB_FOCUS_HOLD the hold is FOCUS_HOLD seconds (2 by default): four rounds of 0.5 s
+focus_value() { ( unset RB_FOCUS_HOLD; [ -z "$1" ] || printf 'FOCUS_HOLD=%s\n' "$1" > "$T/focus.cfg"; export ROOTBRIDGE_CONFIG="$T/focus.cfg"
+    . "$LIB"; rb_load_config 2>/dev/null; echo "$FOCUS_HOLD" ); }
+: > "$T/focus.cfg"
+check "FOCUS_HOLD: Standard 2 Sekunden" "2" "$(focus_value "")"
+check "FOCUS_HOLD: aus der Konfiguration (5, 0, 07, 60)" "5 0 7 60" "$(focus_value 5) $(focus_value 0) $(focus_value 07) $(focus_value 60)"
+check "FOCUS_HOLD: Unsinn bleibt bei 2 (61, abc, -1, leer)" "2 2 2 2" "$(focus_value 61) $(focus_value abc) $(focus_value -1) $(focus_value '')"
+player "python3 -I /usr/local/lib/termux-rootbridge/speak.py --run"
+echo "$PLAYER" > "$BRIDGE_DIR/speak.pid"; echo "$PLAYER" > "$BRIDGE_DIR/speak-ready"; echo none > "$T/af.status"; echo released > "$T/af.release"
+check "Fokus: ohne RB_FOCUS_HOLD hält er FOCUS_HOLD=2 Sekunden (4 Runden)" "held;held;held;held;leer;1" "$( ( unset RB_FOCUS_HOLD; RB_PROC_DIR=/proc RB_ASK_CMD="$T/fake-api" TMPDIR="$T/ftmp"; . "$LIB"
+    : > "$T/af.log"; rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; kill "$PLAYER"; sleep 0.3; echo held > "$T/af.status"
+    for _ in 1 2 3; do rb_speak_focus; printf '%s;' "$RB_SPEAK_FOCUS"; done
+    rb_speak_focus; printf '%s;' "${RB_SPEAK_FOCUS:-leer}"; grep -c 'action release' "$T/af.log" ) )"
+rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
 echo 999999 > "$BRIDGE_DIR/speak.pid"
 check "speak.pid mit einem beendeten Prozess: keine Fehlerzeile" "" "$( ( RB_PROC_DIR=/proc; . "$LIB"; rb_speak_player ) 2>&1 )"
 rm -f "$BRIDGE_DIR/speak.pid" "$BRIDGE_DIR/speak-ready" "$BRIDGE_DIR/speak-focus" "$T/ftmp/rootbridge-audio-focus"
@@ -595,6 +683,12 @@ check "Eingabezeile: ein alter Auftrag geht ohne Taste, mit Log" ";nein;1" "$(ca
 printf 'Stoppe die Sprachausgabe.' > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys.lsfail"; clear_round 2> "$T/clear.err"
 check "Eingabezeile: list-panes scheitert: Log, der Auftrag bleibt" "1;ja" "$(count "$T/clear.err" 'list-panes');$(has "$BRIDGE_DIR/prompt-clear")"
 rm -f "$T/keys.lsfail"
+echo "/speak off" > "$T/pane"; printf '/speak off' > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys"; clear_round
+check "Eingabezeile: ein getipptes /speak off wird geleert" "send-keys -t %1 C-u;nein" "$(cat "$T/keys");$(has "$BRIDGE_DIR/prompt-clear")"
+for text in "/speak off und mehr" "/speaker on" "speak off"; do
+    echo "$text" > "$T/pane"; printf '%s' "$text" > "$BRIDGE_DIR/prompt-clear"; : > "$T/keys"; clear_round 2> "$T/clear.err"
+    check "Eingabezeile: '$text' leert nichts" ";1" "$(cat "$T/keys");$(count "$T/clear.err" 'kein Satz')"
+done
 printf 'Mein Entwurf' > "$BRIDGE_DIR/prompt-clear"; echo "Mein Entwurf" > "$T/pane"; : > "$T/keys"; clear_round 2> "$T/clear.err"
 check "Eingabezeile: ein anderer Text vom Gast leert nichts" ";nein;1" "$(cat "$T/keys");$(has "$BRIDGE_DIR/prompt-clear");$(count "$T/clear.err" 'kein Satz')"
 check "Eingabezeile: die Sätze in Termux und in speak.py sind dieselben" gleich "$( ( . "$LIB"; python3 -I - "$ROOT/guest/claude/speak.py" "${RB_SPEAK_SENTENCES[@]}" <<'PY'
@@ -614,7 +708,7 @@ rm -f "$T/keys.fail" "$BRIDGE_DIR/prompt-clear"
 rb bash "$T/bin/rootbridge" help
 check "help nennt voice start|stop|status|grant"          1 "$(count "$T/out.txt" 'rootbridge voice start|stop|status|grant')"
 rb bash "$T/bin/rootbridge" status
-check "status (VOICE on): zeigt den Abschnitt Sprache"    1 "$(count "$T/out.txt" '^Sprache (/voice, Vorlesen):')"
+check "status (VOICE on): zeigt den Abschnitt Sprache"    1 "$(count "$T/out.txt" '^Sprache (/voice, Vorlesen)$')"
 printf 'VOICE=off\n' > "$RBC"
 rb bash "$T/bin/rootbridge" status
 check "status (VOICE off): nennt --no-voice"              1 "$(count "$T/out.txt" '--no-voice')"
@@ -623,7 +717,7 @@ check "status (VOICE off): nennt --no-voice"              1 "$(count "$T/out.txt
 # =========================================================================== 3. start and attach start what runs next to the session
 reset_pa
 rb bash "$T/bin/rootbridge" attach
-check "attach (VOICE on): PulseAudio gestartet"           1 "$(calls '^pulseaudio --start')"
+check "attach (VOICE on): PulseAudio gestartet, Wachsperre genommen" "1 1" "$(calls '^pulseaudio --start') $(calls '^termux-wake-lock$')"
 sleep 0.3
 check "attach (SIDEKEY off): kein Tasten-Leser"          "0 0" "$(calls '^sidekey-ptt') $(calls '^headset-ptt')"
 reset_pa; printf 'SIDEKEY=on\n' > "$RBC"
@@ -644,7 +738,7 @@ sleep 0.3
 check "attach (beide): je ein Leser"                      "1 1" "$(calls '^sidekey-ptt') $(calls '^headset-ptt')"
 reset_pa; printf 'VOICE=off\n' > "$RBC"
 rb bash "$T/bin/rootbridge" start --no-attach
-check "start (VOICE off): PulseAudio bleibt aus"          0 "$(calls '^pulseaudio --start')"
+check "start (VOICE off): PulseAudio bleibt aus, keine Wachsperre" "0 0" "$(calls '^pulseaudio --start') $(calls '^termux-wake-lock$')"
 reset_pa; printf 'SIDEKEY=on\n' > "$RBC"
 rb bash "$T/bin/rootbridge" start --no-attach
 sleep 0.3
@@ -660,6 +754,7 @@ ln -sf "$(command -v bash)" "$P/bin/bash"
 cp "$ROOT/tests/stubs/proot-distro-guest-scripts" "$T/istubs/proot-distro"
 printf '#!/bin/bash\nexit 0\n' > "$T/istubs/termux-reload-settings"
 printf '#!/bin/bash\necho "rootbridge $*" >> "$STUB_LOG"\nexit 1\n' > "$T/istubs/rootbridge"
+printf '#!/bin/bash\nexit 1\n' > "$T/istubs/tmux"   # no session: uninstall.sh must never end a real one
 # the side key reader is a file: setsid "starts" it (never the real reader, it runs su), pkill ends it (unless STUB_READER_STAYS=1),
 # pgrep -f <the reader> sees it (unless STUB_READER_DIES=1: it left right after the start)
 cat > "$T/istubs/pkill" <<'EOF'
@@ -914,6 +1009,12 @@ env HOME="$SH" PREFIX="$SP" PATH="$T/sbindir:$T/sstubs:$PATH" ROOTBRIDGE_ALLOW_G
     ROOTBRIDGE_FORCE_INTERACTIVE=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice > "$T/install.log" 2>&1 < /dev/null
 check "Setup mit Berechtigung: kein Root-Befehl"           0 "$(count "$ILOG" '^su ')"
 check "Setup mit Berechtigung: Meldung 'Mikrofon: ok'"     1 "$(count "$T/install.log" 'Mikrofon: ok')"
+sinst env PA_LIMIT=1 STUB_HANG=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice
+check "Setup, PulseAudio hängt: sagt es, geht ohne Mikrofon weiter, kein Root-Befehl" "0 1 1 0" \
+    "$IRC $(count "$T/install.log" 'PulseAudio läuft, antwortet aber nicht') $(count "$T/install.log" 'Es geht ohne Mikrofon weiter') $(count "$ILOG" '^su ')"
+sinst env PA_LIMIT=4 STUB_HANG_LOAD=1 bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --voice
+check "Setup, PulseAudio hängt erst beim Laden des Mikrofons: ebenso" "0 1 1 0" \
+    "$IRC $(count "$T/install.log" 'PulseAudio antwortet nicht') $(count "$T/install.log" 'Es geht ohne Mikrofon weiter') $(count "$ILOG" '^su ')"
 # --no-setup never asks for root
 sinst bash "$INSTALL" --no-guest --no-migrate --no-extra-keys --no-colors --no-boot --no-setup --voice
 check "--no-setup: kein Root-Befehl"                       0 "$(count "$ILOG" '^su ')"
@@ -979,6 +1080,8 @@ check "Gast frisch: speak.py und rootbridge-speak"         "ja ja" "$(has "$GA/u
 check "Gast frisch: rootbridge-speak mit dem Python des Gasts" 1 "$(count "$GA/usr/local/bin/rootbridge-speak" '^exec /usr/bin/python3 -I .*/usr/local/lib/termux-rootbridge/speak.py')"
 check "Gast frisch: CLAUDE.md, ein Block mit Code Quality und dem Text fürs Vorlesen" "1 1 1" \
       "$(count "$GA/root/.claude/CLAUDE.md" '^<!-- >>> termux-rootbridge >>> -->$') $(count "$GA/root/.claude/CLAUDE.md" '^## Code quality requirements') $(count "$GA/root/.claude/CLAUDE.md" '^## Answers read aloud')"
+SKILL=etc/claude-code/.claude/skills/speak/SKILL.md
+check "Gast frisch: der Befehl /speak, nur für dich, lesbar für alle" "1 644" "$(count "$GA/$SKILL" '^disable-model-invocation: true$') $(stat -c %a "$GA/$SKILL")"
 # reading aloud and dictation apart
 GS="$T/gs"; rm -rf "$GS"; mkdir -p "$GS"
 gi "$GS" --claude yes --codex no --voice no --speak yes
@@ -1036,6 +1139,7 @@ echo '{"language":"German"}' > "$GH/root/.claude/settings.json"
 gi "$GH" --claude yes --codex no
 check "Gast language=German: CLAUDE.md auf Deutsch"        "1 1 0 0" \
       "$(count "$GH/root/.claude/CLAUDE.md" '^## Anforderungen an die Codequalität') $(count "$GH/root/.claude/CLAUDE.md" '^## Antworten werden vorgelesen') $(count "$GH/root/.claude/CLAUDE.md" '^## Code quality requirements') $(count "$GH/root/.claude/CLAUDE.md" '^## Answers read aloud')"
+check "Gast language=German: die Versionsnummern auch"     "1 0" "$(count "$GH/root/.claude/CLAUDE.md" '^## Versionsnummern') $(count "$GH/root/.claude/CLAUDE.md" '^## Version Numbers')"
 # meta+k is taken by something else
 GD="$T/gd"; rm -rf "$GD"; mkdir -p "$GD/root/.claude"
 echo '{"bindings":[{"context":"Chat","bindings":{"meta+k":"chat:other"}}]}' > "$GD/root/.claude/keybindings.json"
@@ -1055,6 +1159,9 @@ check "Gast --voice no: keine Tastenbelegung, kein voice" "nein null" "$(has "$G
 check "Gast --voice no: kein Vorlesen (Programm, Hooks)"   "nein nein 0" "$(has "$GF/usr/local/lib/termux-rootbridge/speak.py") $(has "$GF/usr/local/bin/rootbridge-speak") $(count "$GF/etc/claude-code/managed-settings.json" 'speak.py')"
 gi "$GA" --claude yes --codex no --voice no
 check "Gast erst mit, dann --voice no: Vorlesen wieder weg" "nein nein 0" "$(has "$GA/usr/local/lib/termux-rootbridge/speak.py") $(has "$GA/usr/local/bin/rootbridge-speak") $(count "$MS" 'speak.py')"
+check "Gast erst mit, dann --voice no: /speak weg, ohne leere Ordner" nein "$(has "$GA/etc/claude-code/.claude")"
+mkdir -p "$GA/${SKILL%/*}"; echo mine > "$GA/$SKILL"; gi "$GA" --claude yes --codex no --voice no
+check "Gast --voice no: ein eigener Befehl /speak bleibt" mine "$(cat "$GA/$SKILL")"
 check "Gast --voice no: Text fürs Vorlesen weg, Code Quality bleibt" "0 1" "$(count "$GA/root/.claude/CLAUDE.md" '^## Answers read aloud') $(count "$GA/root/.claude/CLAUDE.md" '^## Code quality requirements')"
 gi "$GA" --claude yes --codex no --voice no --guidelines no
 check "Gast ohne Sprache und Richtlinien: CLAUDE.md (nur unser Block) weg" nein "$(has "$GA/root/.claude/CLAUDE.md")"

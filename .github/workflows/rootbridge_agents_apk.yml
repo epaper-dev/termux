@@ -1,0 +1,88 @@
+name: Rootbridge agent apps
+
+# The three apps that give Claude Code, Codex and OpenCode a user number with network (user separation, step 2).
+# rootbridge/agents-apk/build.sh makes, signs and checks them without Gradle.
+# By hand (Run workflow) with signing=release-key they are signed with the key of the release set (the same four
+# repository secrets as release_set.yml); with a release tag they are attached to that existing release as well.
+on:
+  push:
+    paths: ['rootbridge/agents-apk/**', 'rootbridge/guest/**', 'rootbridge/termux/lib/guest-sync.list', 'rootbridge/termux/lib/rootbridge_exchange.py', '.github/workflows/rootbridge_agents_apk.yml']
+  pull_request:
+    paths: ['rootbridge/agents-apk/**', 'rootbridge/guest/**', 'rootbridge/termux/lib/guest-sync.list', 'rootbridge/termux/lib/rootbridge_exchange.py', '.github/workflows/rootbridge_agents_apk.yml']
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: 'ephemeral-key: a throwaway key (test) / release-key: the key of the release set'
+        type: choice
+        options: [ephemeral-key, release-key]
+        default: ephemeral-key
+      tag:
+        description: 'Existing release tag to attach the APKs to (only with release-key; empty: no attaching)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SIGNING: ${{ inputs.signing || 'ephemeral-key' }}
+      SIGNING_KEYSTORE_BASE64: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEYSTORE_BASE64 || '' }}
+      SIGNING_KEYSTORE_PASSWORD: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEYSTORE_PASSWORD || '' }}
+      SIGNING_KEY_ALIAS: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEY_ALIAS || '' }}
+      SIGNING_KEY_PASSWORD: ${{ inputs.signing == 'release-key' && secrets.SIGNING_KEY_PASSWORD || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Termux deletes a package version from its archive as soon as the next one is there: build.sh keeps the ones it
+      # checked (proot and its two libraries) in this folder, and checks them again each time. A cache that is not used
+      # for 7 days goes; a pull request reads the one of its base branch, and what it saves stays its own.
+      - name: Keep the packages of Termux
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/termux-debs
+          key: rootbridge-termux-debs-${{ hashFiles('rootbridge/agents-apk/build.sh') }}
+          restore-keys: rootbridge-termux-debs-
+      - name: Build, sign and check the three apps
+        run: RB_DEB_CACHE="$RUNNER_TEMP/termux-debs" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/apks"
+      - name: "Checksums of the apps (log and run summary; rootbridge agents-install shows the ones to compare)"
+        run: |
+          { echo '### SHA-256 of the agent apps'; echo '```'; (cd "$RUNNER_TEMP/apks" && sha256sum rootbridge-agent-*.apk); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      # the same apps under another name, to try them out on a phone beside the real ones
+      - name: Build the test apps
+        if: inputs.signing != 'release-key'
+        run: PACKAGE=dev.epaper.rootbridge.agenttest LABEL="Rootbridge Test" RB_DEB_CACHE="$RUNNER_TEMP/termux-debs" bash rootbridge/agents-apk/build.sh "$RUNNER_TEMP/test-apks"
+      - uses: actions/upload-artifact@v6
+        if: inputs.signing != 'release-key'
+        with:
+          name: rootbridge-agent-test-apps
+          path: ${{ runner.temp }}/test-apks/*.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rootbridge-agent-apps
+          path: ${{ runner.temp }}/apks/*.apk
+          retention-days: 14
+
+  # A separate job: only this one may write to the repository, and only when started by hand. The build job above also
+  # runs for pull requests and could be changed by them.
+  attach:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.signing == 'release-key' && inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: rootbridge-agent-apps
+          path: apks
+      - name: Attach the apps to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        # no --clobber: it deletes the published APK before the new one is up, and a failed upload would leave the release without it
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" apks/*.apk

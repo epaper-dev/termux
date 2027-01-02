@@ -1,0 +1,35 @@
+#!/usr/bin/python3 -I
+"""rec: the recorder of SoX with the microphone of the agent's app (rbsound.py) in place of PulseAudio. It lies before the
+one of SoX in the PATH of Claude Code (rootbridge-claude), which records with it for /voice; rootbridge-speak --record calls it by itself.
+
+SoX itself does the rest (formats, effects) and reads the sound of the app from its standard input. Its name still ends in rec, by which
+rootbridge-ptt-watch and speak.py know a recorder; as "rec" it would open PulseAudio."""
+import os
+import runpy
+import sys
+
+# not with import: in the app the folder does not name its files (Guest.java)
+RBSOUND = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rbsound.py"))
+PULSE = ["-t", "pulseaudio", "default"]
+
+
+def rate_of(args):
+    return int(args[args.index("-r") + 1]) if "-r" in args[:-1] else 16000
+
+
+def main(args):
+    for i in range(len(args)):
+        if args[i:i + 3] == PULSE:
+            del args[i:i + 3]
+            break
+    rate = rate_of(args)
+    try:
+        microphone = RBSOUND["connect"]("record %d" % rate)
+    except (KeyError, OSError) as e:
+        sys.exit("rec: no microphone in the app of the agent: %s" % e)
+    os.dup2(microphone.fileno(), 0)
+    os.execvp("sox", ["sox-rec", "-t", "raw", "-r", str(rate), "-e", "signed", "-b", "16", "-c", "1", "-", *args])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

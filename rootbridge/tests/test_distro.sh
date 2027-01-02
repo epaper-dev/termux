@@ -63,7 +63,7 @@ check "Neu, d: Installer läuft"                     0 "$IRC"
 check "Neu, d: gefragt"                             1 "$(grep -c 'Gastsystem: Ubuntu oder Debian' "$T/install.log")"
 check "Neu, d: Debian installiert und gespeichert"  "1 debian" "$(calls '^proot-distro install debian$') $(cget DISTRO)"
 check "Neu, d: Widget Debian, kein Ubuntu"          "ja nein" "$(has "$H/.shortcuts/Debian") $(has "$H/.shortcuts/Ubuntu")"
-check "Neu, d: Alias debian"                        1 "$(grep -c "^alias debian='rootbridge shell'$" "$H/.bashrc")"
+check "Neu, d: Alias debian"                        1 "$(grep -c "^alias debian='rootbridge shell debian'$" "$H/.bashrc")"
 dinst ''
 check "Zweiter Lauf: keine Frage, keine Installation" "0 0" "$(grep -c 'Gastsystem:' "$T/install.log") $(calls 'proot-distro install')"
 rm -rf "$ROOTFS"
@@ -124,15 +124,27 @@ check "Wechsel: ein Link aus /.l2s hinaus wird nicht kopiert" ja "$(islink "$NW/
 check "Wechsel: anderer Arbeitsordner, Unterhaltungen bleiben" "nein 1" \
       "$(has "$ROOTFS/debian/rootfs/root/.claude/projects/-root-src/s1.jsonl") $(grep -c 'Unterhaltungen: der Arbeitsordner ist im debian-Gast /root/work statt /root/src' "$T/install.log")"
 check "Wechsel: alter Gast bleibt"                  ja "$(has "$ROOTFS/ubuntu/rootfs/root/src/proj/a.txt")"
-check "Wechsel: Widget Debian mit dem Icon, Ubuntu weg" "ja nein mine" \
-      "$(has "$H/.shortcuts/Debian") $(has "$H/.shortcuts/Ubuntu") $(cat "$H/.shortcuts/icons/Debian.png" 2>/dev/null)"
+check "Wechsel: beide Gäste haben ein Widget" "rootbridge shell debian, rootbridge shell ubuntu, mine" \
+      "$(sed -n 's/^exec //p' "$H/.shortcuts/Debian"), $(sed -n 's/^exec //p' "$H/.shortcuts/Ubuntu"), $(cat "$H/.shortcuts/icons/Ubuntu.png")"
 check "Wechsel: Hinweis zum alten Gast"             1 "$(grep -c 'proot-distro remove ubuntu' "$T/install.log")"
+
+# --- while the agents are separated (rootbridge separation setup) the installer leaves the guest alone: the agents run in a copy of it
+mkdir -p "$H/.config/termux-rootbridge"; echo claude > "$H/.config/termux-rootbridge/separation"
+dinst $'n\nn\n' --distro ubuntu
+check "Getrennte Agenten: kein Wechsel, Hinweis" "1 debian 1" "$IRC $(cget DISTRO) $(grep -c 'Die Agenten laufen getrennt' "$T/install.log")"
+dinst '' --no-guest
+check "Getrennte Agenten: ohne Gast (nur Termux) läuft der Installer" 0 "$IRC"
+n_before="$(calls 'install-guest.sh')"
+dinst ''
+check "Getrennte Agenten: derselbe Gast wird aufgefrischt, mit dem Hinweis auf rootbridge update" "0 1 debian 1" \
+      "$IRC $(( $(calls 'install-guest.sh') - n_before )) $(cget DISTRO) $(grep -c 'danach rootbridge update' "$T/install.log")"
+rm -f "$H/.config/termux-rootbridge/separation"
 
 # --- back to Ubuntu, nothing along: no installation, nothing copied over the work folder
 echo anders > "$ROOTFS/debian/rootfs/root/work/proj/a.txt"
 dinst $'n\nn\n' --distro ubuntu
 check "Zurück: keine Installation, keine Sicherung" "0 0 0" "$(calls 'proot-distro install') $(calls 'rootbridge backup') $(calls 'rootbridge restore')"
-check "Zurück: DISTRO=ubuntu, Widget Ubuntu"        "ubuntu ja nein" "$(cget DISTRO) $(has "$H/.shortcuts/Ubuntu") $(has "$H/.shortcuts/Debian")"
+check "Zurück: DISTRO=ubuntu, beide Widgets"        "ubuntu ja ja" "$(cget DISTRO) $(has "$H/.shortcuts/Ubuntu") $(has "$H/.shortcuts/Debian")"
 check "Zurück: Arbeitsordner unberührt"             hallo "$(cat "$ROOTFS/ubuntu/rootfs/root/src/proj/a.txt")"
 
 # --- into a guest whose work folder is not empty: nothing is overwritten
@@ -150,7 +162,7 @@ dinst $'n\nn\n' --distro debian
 
 # --- a failed backup: nothing is switched
 STUB_BACKUP_FAIL=1 dinst $'\nn\n' --distro ubuntu
-check "Sicherung scheitert: Abbruch, Gast und Widget bleiben Debian" "1 debian 0 ja nein" \
+check "Sicherung scheitert: Abbruch, der Gast bleibt Debian" "1 debian 0 ja ja" \
       "$IRC $(cget DISTRO) $(calls 'rootbridge restore') $(has "$H/.shortcuts/Debian") $(has "$H/.shortcuts/Ubuntu")"
 
 # --- a failed restore (a wrong password): nothing is switched
@@ -162,6 +174,14 @@ check "Wiederherstellung scheitert: Abbruch, Gast bleibt Debian" "1 debian 1" \
 TTY="" dinst '' --distro ubuntu
 check "Ohne Terminal: Wechsel ohne Sicherung"       "0 ubuntu 0" "$IRC $(cget DISTRO) $(calls 'rootbridge backup')"
 check "Ohne Terminal: Hinweis"                      1 "$(grep -c 'ohne Terminal: nichts mitgenommen' "$T/install.log")"
+
+# --- a guest that is removed takes its widget along; its icon goes to the other one, unless that has one
+rm -rf "${ROOTFS:?}/debian"
+dinst '' --no-guest
+check "Debian entfernt: nur noch das Widget Ubuntu"  "ja nein" "$(has "$H/.shortcuts/Ubuntu") $(has "$H/.shortcuts/Debian")"
+mkdir -p "$ROOTFS/debian/rootfs"; echo 'echo eigenes' > "$H/.shortcuts/Debian"
+dinst '' --no-guest
+check "Ein eigenes Widget Debian bleibt"             "echo eigenes" "$(cat "$H/.shortcuts/Debian")"
 
 # --- --no-guest: the option changes nothing
 dinst '' --no-guest --distro debian

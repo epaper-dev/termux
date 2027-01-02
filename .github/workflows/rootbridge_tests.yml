@@ -6,6 +6,7 @@ on:
     paths: ['rootbridge/**', '.github/workflows/rootbridge_tests.yml']
   pull_request:
     paths: ['rootbridge/**', '.github/workflows/rootbridge_tests.yml']
+  workflow_dispatch:    # the commit with a new version number starts no tests by itself
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Unit tests (guard + login hook + Codex pre-commit review hook with a stub node)
-        run: python3 -I -m unittest discover -s tests -p 'test_*.py'
+        run: python3 -I -u -m unittest discover -v -s tests -p 'test_*.py'
       - name: Integration test (daemon, client, installers' helpers)
         run: bash tests/test_daemon.sh
       - name: claude() wrapper in the generated .bashrc (stubbed claude)
@@ -52,6 +53,34 @@ jobs:
         run: bash tests/test_opencode.sh
       - name: The plugins AutoMode and Brewmod (managed settings; install-guest / install.sh / status)
         run: bash tests/test_mods.sh
+      - name: The update of the plugins of Claude Code (rootbridge-update / install-guest; stub claude, git repositories)
+        run: bash tests/test_plugin_update.sh
+      - name: rootbridge agents-install (asks first, installs the agent apps as root, battery exception; stubbed su / pm / cmd)
+        run: bash tests/test_agents_install.sh
+      - name: rootbridge agents-renew (new app, new user number, cut off at every step; stubbed su / pm / cmd / chown)
+        run: bash tests/test_agent_renew.sh
+      - name: install.sh and uninstall.sh with the separation in one go (question, --separation, --no-separation, checksums; stubbed rootbridge)
+        run: bash tests/test_install_separation.sh
+      - name: Guest move for the user separation (stub su / pm / chown)
+        run: bash tests/test_separation.sh
+      - name: Sessions under the user number of an agent (home, exchange folder, cookie; stub su / chown / chcon / stat / tmux)
+        run: bash tests/test_agent_run.sh
+      - name: Protected files of the separated guest (owner root, immutable flag, the check as each agent; stub su / chattr / lsattr / stat)
+        run: bash tests/test_protect.sh
+      - name: rootbridge update for the separated guest (programs from the old guest, apt as root; stub su / proot / chown / stat)
+        run: bash tests/test_update.sh
+      - name: The way back from the separation (off, work, remove; stub su / chown / chattr / stat)
+        run: bash tests/test_separation_end.sh
+      - name: Separation without root, each agent in its app (setup, sessions, the way back; stub apps / proot-distro)
+        run: bash tests/test_separation_apps.sh
+      - name: Installing, renewing, updating and checking the apps of the agents without root (stub Android)
+        run: bash tests/test_apps_noroot.sh
+      - name: Hooks, settings and programs in the apps of the agents (what install-guest.sh installs, every combination of the switches)
+        run: bash tests/test_agent_app_files.sh
+      - name: Daemon and the exchange folders of the agents of the separation (links, folders, answers; fake su / dialog)
+        run: bash tests/test_daemon_exchange.sh
+      - name: A phone without root (the su script of Termux does not count; installer, commands, microphone, root request; stubs)
+        run: bash tests/test_noroot.sh
       - name: Messages of your other sessions (--cross-session, settings.json; install-guest / install.sh)
         run: bash tests/test_cross_session.sh
       - name: ptt, push to talk through a tmux key (hold and tap mode, settings; stub tmux)
@@ -72,7 +101,7 @@ jobs:
         run: |
           sudo apt-get install -y shellcheck
           shellcheck -x -S warning \
-            install.sh uninstall.sh \
-            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh \
+            install.sh uninstall.sh agents-apk/make-guest-files.sh \
+            termux/bin/rootbridge termux/bin/rootbridge-daemon termux/bin/ptt termux/lib/rootbridge-lib.sh termux/lib/rootbridge-rootbackup.sh termux/lib/rootbridge-separation.sh termux/lib/rootbridge-agent-home.sh termux/lib/rootbridge-app-export.sh termux/lib/rootbridge-apps.sh termux/lib/rootbridge-agent-start.sh termux/lib/rootbridge-protect.sh termux/lib/rootbridge-protect-check.sh termux/lib/rootbridge-guest-update.sh termux/lib/rootbridge-theme-edit.sh termux/lib/rootbridge-separation-end.sh \
             guest/bin/androidsu guest/bin/rootbridge-open guest/bin/rootbridge-claude guest/bin/rootbridge-codex guest/bin/rootbridge-update guest/bin/rootbridge-apt guest/bin/rootbridge-speak \
             guest/install-guest.sh guest/setup-guest.sh tests/*.sh

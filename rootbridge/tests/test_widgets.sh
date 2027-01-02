@@ -28,7 +28,7 @@ files() { ( cd "$1" && find .shortcuts .termux .rootbridge -type f 2>/dev/null |
 
 W1="Claude"; W2="Ubuntu"; W3="Codex"
 P="$T/prefix"; mkdir -p "$P/bin" "$T/stubs"
-# uninstall.sh runs `rootbridge stop` if it finds one: never the real one (it would end the user's session)
+# uninstall.sh runs `rootbridge stop` of the checkout if one is installed: with these stubs, never on the user's session
 for s in rootbridge tmux pkill pgrep; do
     printf '#!/bin/bash\necho "%s $*" >> "$STUB_LOG"\nexit 1\n' "$s" > "$T/stubs/$s"
 done
@@ -53,8 +53,9 @@ check "frisch: Widget '$W1' angelegt"                  ja "$(has "$SC/$W1")"
 check "frisch: Widget '$W2' angelegt"                  ja "$(has "$SC/$W2")"
 check "frisch: '$W1' ist ausführbar"                   ja "$([ -x "$SC/$W1" ] && echo ja || echo nein)"
 check "frisch: '$W1' ruft rootbridge attach"           1 "$(grep -c '^exec rootbridge attach$' "$SC/$W1")"
-check "frisch: '$W2' ruft rootbridge shell"            1 "$(grep -c '^exec rootbridge shell$' "$SC/$W2")"
-check "frisch: es gibt kein Widget Claude Neu mehr" nein "$(has "$SC/Claude Neu")"
+check "frisch: '$W2' ruft rootbridge shell ubuntu"     1 "$(grep -c '^exec rootbridge shell ubuntu$' "$SC/$W2")"
+check "frisch: Widget 'Claude neu', ausführbar, ruft rootbridge new, mit Icon" "ja 1 0" "$([ -x "$SC/Claude neu" ] && echo ja) $(grep -c '^exec rootbridge new$' "$SC/Claude neu") $(cmp -s "$ICONS/widget.png" "$SC/icons/Claude neu.png"; echo $?)"
+check "frisch: das frühere Widget Claude Neu gibt es nicht" nein "$(has "$SC/Claude Neu")"
 check "frisch: ptt in \$PREFIX/bin, ausführbar, Termux-Shebang" "ja #!$P/bin/bash" "$([ -x "$P/bin/ptt" ] && echo ja || echo nein) $(head -n 1 "$P/bin/ptt" 2>/dev/null)"
 check "frisch: Termux-Shebang"                         "#!$P/bin/bash" "$(head -n 1 "$SC/$W1")"
 check "frisch: Icon '$W1.png' angelegt"                0 "$(cmp -s "$ICONS/widget.png" "$SC/icons/$W1.png"; echo $?)"
@@ -122,7 +123,7 @@ check ">_-Umstieg: Kopie in backups"                   1 "$(find "$BR/backups" -
 check ">_-Umstieg: Icon des Users (Claude)"            USERICON-CLAUDE "$(cat "$SC/icons/$W1.png" 2>/dev/null)"
 check ">_-Umstieg: Icon des Users (Ubuntu)"            USERICON-UBUNTU "$(cat "$SC/icons/$W2.png" 2>/dev/null)"
 check ">_-Umstieg: alte Icon-Namen sind weg"           nein "$(has "$SC/icons/Claude >_.png")"
-check ">_-Umstieg: genau drei Widgets in der Liste"    3 "$(find "$SC" -maxdepth 1 -type f | wc -l | tr -d ' ')"
+check ">_-Umstieg: genau vier Widgets in der Liste"    4 "$(find "$SC" -maxdepth 1 -type f | wc -l | tr -d ' ')"
 before="$(files "$H6")"
 rinstall "$H6"
 check ">_-Umstieg, zweiter Lauf: nichts ändert sich"   "$before" "$(files "$H6")"
@@ -161,7 +162,7 @@ rinstall "$H9"
 check "frühere Standard-Icons: '$W1.png' ersetzt"       0 "$(cmp -s "$ICONS/widget.png" "$H9/.shortcuts/icons/$W1.png"; echo $?)"
 check "frühere Standard-Icons: '>_' wandert und wird ersetzt" 0 "$(cmp -s "$ICONS/widget.png" "$H9/.shortcuts/icons/$W2.png"; echo $?)"
 check "frühere Standard-Icons: alter Name ist weg"       nein "$(has "$H9/.shortcuts/icons/Ubuntu >_.png")"
-check "frühere Standard-Icons: Meldung (Claude, Ubuntu, Codex)" 3 "$(grep -c '^  Icon: ' "$T/install.log")"
+check "frühere Standard-Icons: Meldung (Claude, Claude neu, Ubuntu, Codex)" 4 "$(grep -c '^  Icon: ' "$T/install.log")"
 before="$(cksum < "$H9/.shortcuts/icons/$W1.png")"
 rinstall "$H9"
 check "zweiter Lauf: Icon unverändert"                   "$before" "$(cksum < "$H9/.shortcuts/icons/$W1.png")"
@@ -196,12 +197,13 @@ check "--no-widgets: kein ~/.shortcuts"                nein "$(has "$H5/.shortcu
 runinstall_uninstall "$H4"
 check "uninstall: Widget '$W1' weg"                    nein "$(has "$H4/.shortcuts/$W1")"
 check "uninstall: Widget '$W2' weg"                    nein "$(has "$H4/.shortcuts/$W2")"
-check "uninstall: Claude Neu entfernt" nein "$(has "$H4/.shortcuts/Claude Neu")"
-check "uninstall: Claude Neu Standard-Icon entfernt" nein "$(has "$H4/.shortcuts/icons/Claude Neu.png")"
+check "uninstall: Claude neu entfernt" nein "$(has "$H4/.shortcuts/Claude neu")"
+check "uninstall: Claude neu Standard-Icon entfernt" nein "$(has "$H4/.shortcuts/icons/Claude neu.png")"
 check "uninstall: ptt weg"                             nein "$(has "$P/bin/ptt")"
 check "uninstall: eigenes Icon des Users bleibt"       MY-ICON "$(cat "$H4/.shortcuts/icons/$W1.png" 2>/dev/null)"
 check "uninstall: Standard-Icon wird entfernt"         nein "$(has "$H4/.shortcuts/icons/$W2.png")"
-check "uninstall: das echte rootbridge wurde nie benutzt (nur der Stub)" 1 "$(grep -c '^rootbridge stop' "$STUB_LOG")"
+check "uninstall: rootbridge stop aus dem Checkout, nicht das installierte" "0 1" \
+      "$(grep -c '^rootbridge stop' "$STUB_LOG") $(grep -c '^tmux has-session -t =ubuntu-apt' "$STUB_LOG")"
 
 # uninstall removes our scripts under every name, but not a script of the user that happens to be called "Claude"
 H8="$T/h8"; mkdir -p "$H8/.shortcuts/icons"
@@ -235,7 +237,7 @@ check "Das neue Icon unterscheidet sich vom bunten Vorgänger" 0 "$(cmp -s "$ICO
 info="$(png_info "$ICONS/logo.png")"
 check "Logo logo.png: gültiges PNG, 1024x1024, 8 Bit RGBA" "True 1024 1024 8 6 True" "$info"
 
-check "install.sh/uninstall.sh haben weder tmux noch pkill aufgerufen (Stub-Log)" 0 "$(grep -c '^tmux\|^pkill' "$STUB_LOG")"
+check "install.sh/uninstall.sh haben mit tmux nur nachgesehen und pkill nie aufgerufen (Stub-Log)" 0 "$(grep '^tmux\|^pkill' "$STUB_LOG" | grep -vc '^tmux has-session\|^tmux list-windows')"
 
 echo
 finish

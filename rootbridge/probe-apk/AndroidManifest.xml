@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The probe app: does the user separation work without root? It starts a small guest of its own under its own user number. README.md -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.epaper.rootbridge.probe"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- extractNativeLibs: proot and the hook have to lie as files in the folder of the app that belongs to Android -->
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:label="Rootbridge Probe"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
+        <!-- exported: Termux asks for a window with it (window.py); the app asks the user before it opens one -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".ProbeService"
+            android:exported="false" />
+    </application>
+</manifest>

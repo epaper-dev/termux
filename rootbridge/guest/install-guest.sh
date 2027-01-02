@@ -6,7 +6,7 @@
 #                    [--theme NAME] [--model NAME|none] [--apt-upgrade 6h|<N>h|daily|always|off]
 #                    [--claude yes|no] [--codex yes|no] [--codex-bypass yes|no] [--guidelines yes|no] [--voice yes|no]
 #                    [--opencode yes|no] [--reviewers codex|opencode|codex,opencode] [--mods yes|no]
-#                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--uninstall]
+#                    [--cross-session yes|no] [--claude-update M] [--codex-update M] [--opencode-update M] [--plugin-update M] [--uninstall]
 #
 #   --claude yes|no   Claude Code is part of the installation (default yes). no = Codex only: no Claude Code
 #                     settings, hooks, managed settings or claude() wrapper (an existing value in the config stays
@@ -41,6 +41,7 @@
 #   --codex-update M  CODEX_UPDATE in /etc/termux-rootbridge.conf: `codex update` at the
 #                     start of a session (rootbridge-update). Same values and rules as --claude-update.
 #   --opencode-update M  OPENCODE_UPDATE: the update of OpenCode 2 at the start of a session, the same way.
+#   --plugin-update M    PLUGIN_UPDATE: the update of the plugins of Claude Code, the same way.
 #   --src DIR         directory that contains bin/, lib/ and claude/ (default: next to this script)
 #   --root DIR        install below DIR instead of / (staging, tests)
 #   --voice yes|no    voice dictation for Claude Code (default yes; needs Claude Code): ~/.claude/keybindings.json gets
@@ -94,6 +95,7 @@ APT_MODE=""; APT_MODE_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
+PLUGIN_UPD_MODE=""; PLUGIN_UPD_SET=0
 OPENCODE_ON=""; REVIEWERS=""; MODS_ON=""; CROSS_ON=""
 CLAUDE_ON=""; CODEX_ON=""; VOICE_ON=yes; SPEAK_ON=""; BYPASS_ON=""; GUIDE_ON=""
 LANGUAGE=""; LANGUAGE_SET=0   # de | en: Claude Code's "language", the texts in CLAUDE.md, the voice that reads aloud
@@ -124,6 +126,9 @@ while [ $# -gt 0 ]; do
         --opencode-update)
             [ $# -ge 2 ] || { echo "--opencode-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
             OPENCODE_UPD_MODE="$2"; OPENCODE_UPD_SET=1; shift 2 ;;
+        --plugin-update)
+            [ $# -ge 2 ] || { echo "--plugin-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
+            PLUGIN_UPD_MODE="$2"; PLUGIN_UPD_SET=1; shift 2 ;;
         --opencode)
             [ $# -ge 2 ] || { echo "--opencode braucht yes oder no" >&2; exit 2; }
             OPENCODE_ON="$2"; shift 2 ;;
@@ -194,6 +199,7 @@ check_mode apt-upgrade "$APT_MODE" "$APT_MODE_SET"
 check_mode claude-update "$CLAUDE_UPD_MODE" "$CLAUDE_UPD_SET"
 check_mode codex-update "$CODEX_UPD_MODE" "$CODEX_UPD_SET"
 check_mode opencode-update "$OPENCODE_UPD_MODE" "$OPENCODE_UPD_SET"
+check_mode plugin-update "$PLUGIN_UPD_MODE" "$PLUGIN_UPD_SET"
 case "$REVIEWERS" in
     ""|codex|opencode|codex,opencode) ;;
     opencode,codex) REVIEWERS=codex,opencode ;;
@@ -220,6 +226,7 @@ BINDIR=/usr/local/bin
 CONF=/etc/termux-rootbridge.conf
 MANAGED_DIR=/etc/claude-code
 MANAGED="$MANAGED_DIR/managed-settings.json"
+SPEAK_SKILL="$MANAGED_DIR/.claude/skills/speak/SKILL.md"
 BRIDGE_DIR=/data/data/com.termux/files/home/.rootbridge
 HOME_DIR="${ROOTBRIDGE_GUEST_HOME:-/root}"
 BEGIN='# >>> termux-rootbridge >>>'
@@ -262,7 +269,8 @@ BYPASS_CHOICE="$(tool_on CODEX_BYPASS "$BYPASS_ON")"   # the choice that is stor
 BYPASS_ON="$BYPASS_CHOICE"
 if [ "$CODEX_ON" = no ]; then BYPASS_ON=no; fi
 
-backup() { [ -e "$1" ] && cp -p "$1" "$1.bak-$STAMP" && say "  Sicherung: $1.bak-$STAMP" || true; }
+# a second change in the same run: the first backup holds the state before the run
+backup() { [ -e "$1" ] && [ ! -e "$1.bak-$STAMP" ] && cp -p "$1" "$1.bak-$STAMP" && say "  Sicherung: $1.bak-$STAMP" || true; }
 
 # put <src> <dest> [mode] - copy with guest shebang, back up differing files
 put() {
@@ -308,12 +316,14 @@ target, out, python, libdir = sys.argv[1:5]
 MARK = "termux-rootbridge"
 new, asks = {}, []
 plugins = {"enabledPlugins": {}, "extraKnownMarketplaces": {}}
+last = []
 for template_path in sys.argv[5:]:
     raw = open(template_path, encoding="utf-8").read()
     raw = raw.replace("@PYTHON@", python).replace("@LIBDIR@", libdir)
     tpl = json.loads(raw)
     for key in plugins:
         plugins[key].update(tpl.get(key, {}))
+    last += tpl.get("appendPlugins", [])
     for event, entries in tpl.get("hooks", {}).items():
         new.setdefault(event, []).extend(entries)
     for rule in tpl.get("permissions", {}).get("ask", []):
@@ -345,6 +355,12 @@ for key, owned in OWNED.items():
         cur[key] = values
     else:
         cur.pop(key, None)
+# Brewmod runs last: AutoMode has to see a request before Brewmod raises its effort (it takes a raised one for a choice of yours).
+last = [p for p in cur.get("appendPlugins", []) if p not in OWNED["enabledPlugins"]] + last
+if last:
+    cur["appendPlugins"] = last
+else:
+    cur.pop("appendPlugins", None)
 perms = cur.setdefault("permissions", {})
 # the rules of earlier versions (the guard asked in Claude Code; the Termux daemon asks now) go
 ask = [r for r in perms.get("ask", [])
@@ -456,6 +472,13 @@ PY
     rm -f "$msgs"
 }
 
+# drop_speak_skill: the command /speak goes (a managed skill of your own with that name stays)
+drop_speak_skill() {
+    grep -qs termux-rootbridge "$ROOT$SPEAK_SKILL" || return 0
+    rm -f "$ROOT$SPEAK_SKILL"
+    ( cd "$ROOT$MANAGED_DIR" && rmdir -p .claude/skills/speak ) 2>/dev/null || true
+}
+
 unmerge_managed() {
     [ -f "$ROOT$MANAGED" ] || return 0
     python3 -I - "$ROOT$MANAGED" <<'PY'
@@ -478,6 +501,10 @@ for key, owned in {"enabledPlugins": ("codex@openai-codex", "automode@automode",
         cur[key] = {k: v for k, v in cur[key].items() if k not in owned}
         if not cur[key]:
             del cur[key]
+if "appendPlugins" in cur:
+    cur["appendPlugins"] = [p for p in cur["appendPlugins"] if p != "brewmod-plan-effort@claude-brewcode"]
+    if not cur["appendPlugins"]:
+        del cur["appendPlugins"]
 ask = [r for r in cur.get("permissions", {}).get("ask", [])
        if "androidsu" not in r and "/etc/claude-code" not in r and "rootbridge" not in r
        and "/usr/local/bin/xdg-open" not in r]
@@ -498,7 +525,8 @@ PY
 if [ "$UNINSTALL" = 1 ]; then
     say "== Gast: Deinstallation"
     unmerge_managed
-    for f in androidsu rootbridge-open rootbridge-claude rootbridge-codex rootbridge-opencode rootbridge-update rootbridge-apt rootbridge-speak; do rm -f "$ROOT$BINDIR/$f"; done
+    drop_speak_skill
+    for f in androidsu rootbridge-open rootbridge-claude rootbridge-codex rootbridge-opencode rootbridge-update rootbridge-apt rootbridge-speak rootbridge-speak-play rootbridge-ptt-watch; do rm -f "$ROOT$BINDIR/$f"; done
     [ -L "$ROOT$BINDIR/xdg-open" ] && rm -f "$ROOT$BINDIR/xdg-open"
     rm -rf "$ROOT$LIBDIR" "$ROOT/var/lib/termux-rootbridge"
     # the managed Codex hook: only our block (a requirements.toml of your own stays)
@@ -553,6 +581,8 @@ PYTHON=/usr/bin/python3
 [ -x "$ROOT$PYTHON" ] || PYTHON="$(command -v python3)"
 
 put "$SRC/lib/rootbridge-guest-lib.sh" "$LIBDIR/rootbridge-guest-lib.sh" 644   # sourced by the scripts below
+put "$SRC/lib/rootbridge-agent-files.py" "$LIBDIR/rootbridge-agent-files.py"   # rootbridge backup / restore with separated agents
+put "$SRC/lib/rootbridge-big-files.py" "$LIBDIR/rootbridge-big-files.py"       # rootbridge backup --chats --work
 put "$SRC/bin/androidsu"         "$BINDIR/androidsu"
 put "$SRC/bin/rootbridge-open"   "$BINDIR/rootbridge-open"
 put "$SRC/bin/rootbridge-apt"    "$BINDIR/rootbridge-apt"
@@ -575,6 +605,15 @@ if [ "$OPENCODE_ON" = yes ]; then
 else
     rm -f "$ROOT$BINDIR/rootbridge-opencode"
 fi
+# the beeps of push to talk in a separated session (rootbridge-claude starts it with RB_PTT_BEEP=on; in the old guest ptt beeps from Termux)
+if [ "$VOICE_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
+    put "$SRC/bin/rootbridge-ptt-watch" "$BINDIR/rootbridge-ptt-watch"
+    put "$SRC/lib/rec" "$LIBDIR/rec"    # the microphone of the agent's app, only there (rootbridge-claude)
+else
+    rm -f "$ROOT$BINDIR/rootbridge-ptt-watch" "$ROOT$LIBDIR/rec"
+fi
+# the sound of the agent's app, for the programs that play and record
+if { [ "$VOICE_ON" = yes ] || [ "$SPEAK_ON" = yes ]; } && [ "$CLAUDE_ON" = yes ]; then put "$SRC/lib/rbsound.py" "$LIBDIR/rbsound.py"; else rm -f "$ROOT$LIBDIR/rbsound.py"; fi
 # speech output (--speak, Claude Code only): reads Claude's answers aloud (Piper or Articulino with speak-server.py, both
 # installed by setup-guest.sh)
 if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
@@ -582,6 +621,10 @@ if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
     put "$SRC/claude/speak-english.txt" "$LIBDIR/speak-english.txt"
     put "$SRC/claude/speak-server.py" "$LIBDIR/speak-server.py"
     put "$SRC/bin/rootbridge-speak"  "$BINDIR/rootbridge-speak"
+    # Claude Code refuses a command that it does not know before any hook sees it
+    put "$SRC/claude/speak-skill.md" "$SPEAK_SKILL" 644
+    # plays the sound of speak.py for the agents under their own user numbers (RB_SPEAK_PLAY; no PulseAudio cookie there)
+    put "$SRC/bin/rootbridge-speak-play" "$BINDIR/rootbridge-speak-play"
     # the language speak.py reads in (its Piper voice, Articulino's language): from the installer; without --language the
     # one installed before stays, and a fresh installation reads German
     lang="$LANGUAGE"
@@ -604,7 +647,8 @@ if [ "$SPEAK_ON" = yes ] && [ "$CLAUDE_ON" = yes ]; then
     fi
 else
     rm -f "$ROOT$LIBDIR/speak.py" "$ROOT$LIBDIR/speak-english.txt" "$ROOT$LIBDIR/speak-server.py" "$ROOT$BINDIR/rootbridge-speak" \
-          "$ROOT$LIBDIR/no-microphone" "$ROOT$LIBDIR/language"
+          "$ROOT$BINDIR/rootbridge-speak-play" "$ROOT$LIBDIR/no-microphone" "$ROOT$LIBDIR/language"
+    drop_speak_skill
 fi
 # rootbridge-hook.py hands the refusals of the Termux daemon to the agent that asked (Claude Code and Codex)
 put "$SRC/claude/rootbridge-hook.py" "$LIBDIR/rootbridge-hook.py"
@@ -648,7 +692,7 @@ for kv in "BRIDGE_DIR=$BRIDGE_DIR" "WORKDIR=/root/work" \
           "AUTH_OPEN=auto" "AUTH_REPLACE_OUTPUT=0" \
           "APT_UPGRADE=6h" "APT_TIMEOUT=600" "CLAUDE_UPDATE=6h" "CODEX_UPDATE=6h" "NOFILE_LIMIT=2048" \
           "TOOL_CLAUDE=$(onoff "$CLAUDE_ON")" \
-          "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")" "OPENCODE_UPDATE=6h"; do
+          "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")" "OPENCODE_UPDATE=6h" "PLUGIN_UPDATE=6h"; do
     key="${kv%%=*}"
     grep -q "^$key=" "$ROOT$CONF" || printf '%s\n' "$kv" >> "$ROOT$CONF"
 done
@@ -667,6 +711,9 @@ if [ "$APT_MODE_SET" = 1 ]; then conf_set APT_UPGRADE "$APT_MODE" "APT_UPGRADE=$
 if [ "$CLAUDE_UPD_SET" = 1 ]; then conf_set CLAUDE_UPDATE "$CLAUDE_UPD_MODE" "CLAUDE_UPDATE=$CLAUDE_UPD_MODE"; fi
 if [ "$CODEX_UPD_SET" = 1 ]; then conf_set CODEX_UPDATE "$CODEX_UPD_MODE" "CODEX_UPDATE=$CODEX_UPD_MODE"; fi
 if [ "$OPENCODE_UPD_SET" = 1 ]; then conf_set OPENCODE_UPDATE "$OPENCODE_UPD_MODE" "OPENCODE_UPDATE=$OPENCODE_UPD_MODE"; fi
+if [ "$PLUGIN_UPD_SET" = 1 ]; then conf_set PLUGIN_UPDATE "$PLUGIN_UPD_MODE" "PLUGIN_UPDATE=$PLUGIN_UPD_MODE"; fi
+# an update of Rootbridge: the next start looks for new plugins at once
+rm -f "$ROOT/var/lib/termux-rootbridge/plugin-update-last-success"
 # TOOL_CLAUDE / TOOL_CODEX / TOOL_OPENCODE (which tools this installation has; read by rootbridge-update and later installs) were
 # added above if missing; a changed choice (--claude no, --codex yes, ...) replaces the stored value
 for kv in "TOOL_CLAUDE=$(onoff "$CLAUDE_ON")" "TOOL_CODEX=$(onoff "$CODEX_ON")" "TOOL_OPENCODE=$(onoff "$OPENCODE_ON")"; do
@@ -752,26 +799,7 @@ if [ "$CODEX_ON" = yes ]; then
         content="$ROOT$REQ.content.$$"
         mkdir -p "$ROOT$REQ_DIR"
         req_src="$ROOT$REQ"; [ -e "$req_src" ] || req_src=/dev/null
-        cat > "$content" <<EOF
-# Hands the refusals of the Termux daemon (Android root) to Codex: install.sh of termux-rootbridge.
-[hooks]
-managed_dir = "$LIBDIR"
-
-[[hooks.PostToolUse]]
-matcher = "Bash"
-
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "$PYTHON -I $LIBDIR/rootbridge-hook.py"
-timeout = 15
-
-[[hooks.UserPromptSubmit]]
-
-[[hooks.UserPromptSubmit.hooks]]
-type = "command"
-command = "$PYTHON -I $LIBDIR/rootbridge-hook.py"
-timeout = 15
-EOF
+        sed "s|@PYTHON@|$PYTHON|g; s|@LIBDIR@|$LIBDIR|g" "$SRC/claude/codex-requirements.template.toml" > "$content"
         python3 -I "$SRC/lib/rbfile.py" set "$req_src" "$ROOT$REQ.new.$$" "$BEGIN" "$END" "$content"
         rm -f "$content"
         commit_file "$ROOT$REQ.new.$$" "$ROOT$REQ"
@@ -1126,20 +1154,20 @@ guidelines() {
         say "  ~/${file#"$ROOT$HOME_DIR/"}: Richtlinien-Block entfernt"
     fi
 }
-# Claude Code: code quality (--guidelines) and, with voice, the summary first and the question last, so the short version
+# Claude Code: code quality and version numbers (--guidelines) and, with voice, the summary first and the question last, so the short version
 # read aloud (speak-first) carries the answer; in German when Claude Code answers in German (its setting "language"), so
-# English rules do not pull the answers into English. Codex and OpenCode: code quality.
+# English rules do not pull the answers into English. Codex and OpenCode: code quality and version numbers.
 claude_texts=(); codex_texts=(); opencode_texts=()
 if [ "$CLAUDE_ON" = yes ]; then
     lang="$(python3 -I -c 'import json, sys; print(str(json.load(open(sys.argv[1], encoding="utf-8")).get("language", "")).lower())' \
         "$ROOT$HOME_DIR/.claude/settings.json" 2>/dev/null)" || lang=""
     de=""; case "$lang" in german|deutsch|de|de[-_]*) de=.de ;; esac
     case "$LANGUAGE" in de) de=.de ;; en) de="" ;; esac   # the language chosen in the installer counts
-    [ "$GUIDE_ON" = yes ] && claude_texts+=("code-quality$de.claude.md")
+    [ "$GUIDE_ON" = yes ] && claude_texts+=("code-quality$de.claude.md" "versions$de.md")
     [ "$SPEAK_ON" = yes ] && claude_texts+=("speech$de.claude.md")
 fi
-[ "$GUIDE_ON" = yes ] && [ "$CODEX_ON" = yes ] && codex_texts+=(code-quality.codex.md)
-[ "$GUIDE_ON" = yes ] && [ "$OPENCODE_ON" = yes ] && opencode_texts+=(code-quality.codex.md)   # the same text, for any agent
+[ "$GUIDE_ON" = yes ] && [ "$CODEX_ON" = yes ] && codex_texts+=(code-quality.codex.md versions.md)
+[ "$GUIDE_ON" = yes ] && [ "$OPENCODE_ON" = yes ] && opencode_texts+=(code-quality.codex.md versions.md)   # the same text, for any agent
 guidelines .claude/CLAUDE.md "${claude_texts[@]}"
 guidelines .codex/AGENTS.md "${codex_texts[@]}"
 guidelines .config/opencode/AGENTS.md "${opencode_texts[@]}"

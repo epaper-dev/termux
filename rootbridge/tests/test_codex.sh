@@ -215,6 +215,7 @@ check "Richtlinien Standard: Installer läuft"              0 "$?"
 check "Richtlinien Standard: beide Dateien mit Block"      "1 1" "$(count "$GLC" "$GLB") $(count "$GLA" "$GLB")"
 check "Richtlinien Standard: Claude-Text in CLAUDE.md, Codex-Text in AGENTS.md" "1 0 1 0" \
       "$(count "$GLC" '^## Code quality requirements') $(count "$GLC" '^## Code Quality') $(count "$GLA" '^## Code Quality') $(count "$GLA" '^## Code quality requirements')"
+check "Richtlinien Standard: die Versionsnummern auch, in beiden" "1 1" "$(count "$GLC" '^## Version Numbers') $(count "$GLA" '^## Version Numbers')"
 cp "$GLC" "$T/gl.before"
 ginstall "$GL" --voice no
 check "Richtlinien zweiter Lauf: Datei unverändert, keine Sicherung" "ja nein" "$(cmp -s "$GLC" "$T/gl.before" && echo ja || echo nein) $(has "$GLC.bak-"*)"
@@ -594,19 +595,22 @@ ln -s /nonexistent "$G/root/.local/bin/claude"
 printf '#!/bin/bash\n' > "$G/usr/local/bin/androidsu"; chmod +x "$G/usr/local/bin/androidsu"
 rb bash "$T/bin/rootbridge" status
 check "status: Codex ok (Link mit Ziel im Gast zählt)"     1 "$(grep -c '^  Codex: *ok' "$T/out.txt")"
-check "status: Codex-Login fehlt"                          1 "$(grep -c 'Codex-Login: *FEHLT' "$T/out.txt")"
+check "status: Claude-Login fehlt"                         1 "$(grep -c '^! Claude-Login: *FEHLT (in Claude: /login)' "$T/out.txt")"
+check "status: Codex-Login fehlt"                          1 "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt")"
+check "status: was fehlt, ist markiert und steht am Ende noch einmal" "1 1 0" \
+    "$(grep -c '^! Codex-Login: *FEHLT' "$T/out.txt") $(sed -n '/^Zu tun:/,$p' "$T/out.txt" | grep -c '[0-9]\. Codex-Login: FEHLT (rootbridge codex-login)$') $(grep -c '^Alles in Ordnung' "$T/out.txt")"
 check "status: Plugin ok"                                  1 "$(grep -c 'Codex-Plugin: *ok' "$T/out.txt")"
-check "status: Pre-Commit-Review fehlt ohne Hook"          1 "$(grep -c 'Pre-Commit-Review: *FEHLT' "$T/out.txt")"
+check "status: Pre-Commit-Review fehlt ohne Hook"          1 "$(grep -c '^! Pre-Commit-Review: *FEHLT' "$T/out.txt")"
 echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"x /usr/local/lib/termux-rootbridge/codex-precommit-review.py"}]}]}}' > "$G/etc/claude-code/managed-settings.json"
 echo '{}' > "$G/root/.codex/auth.json"
 rb bash "$T/bin/rootbridge" status
 check "status: Login ok mit auth.json"                     1 "$(grep -c 'Codex-Login: *ok' "$T/out.txt")"
 check "status: Pre-Commit-Review aktiv"                    1 "$(grep -c 'Pre-Commit-Review: *aktiv' "$T/out.txt")"
 rb bash "$T/bin/rootbridge" codex-off; rb bash "$T/bin/rootbridge" status
-check "status nach codex-off: AUSGESCHALTET"               1 "$(grep -c 'Pre-Commit-Review: *AUSGESCHALTET (review-off)' "$T/out.txt")"
+check "status nach codex-off: AUSGESCHALTET"               1 "$(grep -c '^! Pre-Commit-Review: *AUSGESCHALTET (review-off)' "$T/out.txt")"
 mv "$G/etc/claude-code/managed-settings.json" "$G/etc/claude-code/managed-settings.json.off"
 rb bash "$T/bin/rootbridge" status
-check "status nach guard-off: AUSGESCHALTET (guard-off)"   1 "$(grep -c 'Pre-Commit-Review: *AUSGESCHALTET (guard-off)' "$T/out.txt")"
+check "status nach guard-off: AUSGESCHALTET (guard-off)"   1 "$(grep -c '^! Pre-Commit-Review: *AUSGESCHALTET (guard-off)' "$T/out.txt")"
 printf 'TOOL_CODEX=off\n' > "$RBC"; rb bash "$T/bin/rootbridge" status
 check "status ohne Codex: nennt --no-codex"                1 "$(grep -c 'Codex: *nicht Teil der Installation (--no-codex)' "$T/out.txt")"
 printf 'TOOL_CLAUDE=off\n' > "$RBC"; rb bash "$T/bin/rootbridge" status
@@ -622,6 +626,7 @@ mkdir -p "$H" "$P/bin" "$GROOT/var/tmp" "$T/istubs"
 cp "$ROOT/tests/stubs/proot-distro-guest-scripts" "$T/istubs/proot-distro"
 printf '#!/bin/bash\nexit 0\n' > "$T/istubs/termux-reload-settings"
 printf '#!/bin/bash\necho "rootbridge $*" >> "$STUB_LOG"\nexit 1\n' > "$T/istubs/rootbridge"
+printf '#!/bin/bash\nexit 1\n' > "$T/istubs/tmux"   # no session: uninstall.sh must never end a real one
 # PulseAudio: the installer may end or start it (rootbridge voice stop|start); never the real one of the device
 printf '#!/bin/bash\n[ "$1" = --check ] && exit 1\nexit 0\n' > "$T/istubs/pulseaudio"
 printf '#!/bin/bash\nexit 1\n' > "$T/istubs/pactl"
@@ -683,7 +688,7 @@ check "install.sh --codex: Codex-Kurzbefehl nach source verfügbar" "alias codex
 
 irun --no-claude
 check "install.sh --no-claude: läuft"                      0 "$IRC"
-check "install.sh --no-claude: Claude-Widget entfernt"     nein "$(has "$H/.shortcuts/Claude")"
+check "install.sh --no-claude: Claude-Widgets entfernt"    "nein nein" "$(has "$H/.shortcuts/Claude") $(has "$H/.shortcuts/Claude neu")"
 check "install.sh --no-claude: Kopie des alten Widgets in backups" 1 "$(ls "$H/.rootbridge/backups"/Claude.old-* 2>/dev/null | wc -l | tr -d ' ')"
 check "install.sh --no-claude: Codex-Widget und Ubuntu bleiben" "ja ja" "$(has "$H/.shortcuts/Codex") $(has "$H/.shortcuts/Ubuntu")"
 check "install.sh --no-claude: Gast bekommt --claude no"   1 "$(guestargs | grep -c -- '--claude no --codex yes')"
@@ -778,7 +783,7 @@ ROOTBRIDGE_GUEST_HOME=/root irun --setup
 check "Gast mit nie zur Aufnahme, ohne Piper: setup-guest.sh läuft" 1 "$(grep -c 'setup-guest.sh' "$ILOG" | head -n 1)"
 rm -rf "${GROOT:?}/usr/bin" "${GROOT:?}/root"
 
-# The widget "Claude Neu" is gone: ours of an earlier install is removed (with a copy), a script of the user stays.
+# The widget "Claude Neu" gave way to "Claude neu": ours of an earlier install is removed (with a copy), a script of the user stays.
 irun --claude --codex
 printf '#!/usr/bin/env bash\nexec rootbridge attach claude --new\n' > "$H/.shortcuts/Claude Neu"
 irun --claude --codex
@@ -790,7 +795,7 @@ irun --claude --codex
 check "Claude Neu: ein eigenes Skript des Nutzers bleibt" ja "$(has "$H/.shortcuts/Claude Neu")"
 rm -f "$H/.shortcuts/Claude Neu"
 
-# uninstall: the Codex widget and its default icon go (a stub rootbridge: uninstall.sh calls `rootbridge stop`)
+# uninstall: the Codex widget and its default icon go (tmux is a stub: uninstall.sh calls `rootbridge stop`)
 irun --claude --codex
 check "uninstall: vorher Codex-Widget und Icon da"         "ja ja" "$(has "$H/.shortcuts/Codex") $(has "$H/.shortcuts/icons/Codex.png")"
 STUB_LOG="$ILOG" HOME="$H" PREFIX="$P" PATH="$T/istubs:$PATH" bash "$UNINSTALL" --no-guest > "$T/uninstall.log" 2>&1

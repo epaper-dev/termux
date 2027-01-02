@@ -9,13 +9,15 @@ the PreToolUse hook; a new text ends the one still being read.
 
   speak.py --hook     Stop hook: reads last_assistant_message from the hook JSON on stdin, unless the switch is off
   speak.py --progress PreToolUse hook: reads the newest text of Claude in this turn from transcript_path, once; before
-                      ExitPlanMode also the whole plan (tool_input.plan), also with speak-first
+                      ExitPlanMode also the whole plan (tool_input.plan) without its code, also with speak-first. Claude Code writes that
+                      text only when its hooks have ended, so this one ends at once and waits in the background
   speak.py --stop     end what is being read and what waits (rootbridge-speak --stop)
   speak.py --command  UserPromptSubmit hook: a prompt that is one of our sentences does not go to Claude: a stop
                       sentence ("Beende die Sprachausgabe", "Hör auf zu reden", "Stop reading aloud", ...; STOP_PHRASES)
                       ends what is read, "Schalte die Sprachausgabe aus|ein" (OFF_PHRASES, ON_PHRASES) switches reading
-                      off (and ends it) or on again. A stop ends what is being read and what waits, at once (never
-                      through the queue); the sentences work also when the switch is off. "Lies weiter vor",
+                      off (and ends it) or on again; typed, /speak on|off|stop|all|short|status does the same (speak-skill.md).
+                      A stop ends what is being read and what waits, at once (never through the queue);
+                      the sentences work also when the switch is off. "Lies weiter vor",
                       "Fahre mit dem Vorlesen fort" (RESUME_PHRASES) go on with the last text where it was stopped,
                       "Wiederhole den letzten Satz" (REPEAT_SENTENCE_PHRASES) reads that sentence again (and goes on
                       from there next time), "Wiederhole den Text nochmal" (REPEAT_TEXT_PHRASES) the whole text; in
@@ -54,13 +56,15 @@ also says when Piper or the voice is missing.
 
 Environment (tests, other voices): PIPER_VOICE (.onnx file), RB_SPEAK_PIPER_PYTHON (the Python of the venv of Piper), RB_SPEAK_PLAY (play of sox),
 RB_SPEAK_DIR (bridge directory), RB_SPEAK_LOG (log file), RB_SPEAK_ENGLISH (the list of English words),
-RB_SPEAK_ARTICULINO (its venv, the model in model/), RB_SPEAK_VOICE_SAMPLE (your voice), RB_SPEAK_SERVER (speak-server.py),
+RB_SPEAK_ARTICULINO (its venv, the model in model/), RB_SPEAK_VOICE_SAMPLE (your voice), RB_SPEAK_OWN_VOICE (where
+a new recording goes when that one cannot be written; both programs), RB_SPEAK_SERVER (speak-server.py),
 RB_SPEAK_SOCKET (its socket), RB_SPEAK_SERVER_START (how long to wait for it), RB_SPEAK_REC (rec of sox),
 RB_SPEAK_OFFER_SECONDS (how long --offer-record waits for an answer).
 Python >= 3.8, standard library only.
 """
 import base64
 import contextlib
+import datetime
 import fcntl
 import json
 import math
@@ -112,9 +116,12 @@ def said(text):
 STOP_SENTENCES = ("Beende die Sprachausgabe", "Stoppe die Sprachausgabe", "Stopp die Sprachausgabe",
                   "Beende die Sprachansage", "Stoppe die Sprachansage", "Stoppe jetzt die Sprachansage",
                   "Beende das Vorlesen", "Stoppe das Vorlesen", "Stopp das Vorlesen", "Hör auf zu reden",
-                  "Höre auf zu reden", "Stop reading aloud", "Stop the speech", "Stop talking now")
-OFF_SENTENCES = ("Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Sprachausgabe dauerhaft aus",
-                 "Turn speech off", "Turn reading off", "Switch speech off")
+                  "Höre auf zu reden", "Hör auf zu sprechen", "Höre auf zu sprechen", "Hör auf zu lesen",
+                  "Höre auf zu lesen", "Hör auf vorzulesen", "Höre auf vorzulesen", "Stop reading aloud",
+                  "Stop the speech", "Stop talking now")
+OFF_SENTENCES = ("Schalte die Sprachausgabe aus", "Schalte das Vorlesen aus", "Schalte die Sprachausgabe ab",
+                 "Schalte das Vorlesen ab", "Sprachausgabe dauerhaft aus", "Turn speech off", "Turn reading off",
+                 "Switch speech off")
 ON_SENTENCES = ("Schalte die Sprachausgabe ein", "Schalte die Sprachausgabe an", "Schalte das Vorlesen ein",
                 "Schalte das Vorlesen an", "Starte die Sprachausgabe", "Starte das Vorlesen", "Turn speech on",
                 "Turn reading on", "Switch speech on")
@@ -152,12 +159,19 @@ HELP_SENTENCES = ("Welche Sprachbefehle gibt es", "Zeige die Sprachbefehle", "Ze
     {said(sentence) for sentence in sentences}
     for sentences in (STOP_SENTENCES, OFF_SENTENCES, ON_SENTENCES, RESUME_SENTENCES, REPEAT_SENTENCE_SENTENCES,
                       REPEAT_TEXT_SENTENCES, WHOLE_SENTENCES, ALL_SENTENCES, SHORT_SENTENCES, HELP_SENTENCES))
+# /speak <word>, typed in Claude Code: the same as the first sentence of its group ("status" and a word not here are answered
+# by command() itself). Not a sentence, so not in RB_SPEAK_SENTENCES (rb_prompt_clear_file knows /speak).
+SPEAK_WORDS = {"on": ON_SENTENCES[0], "off": OFF_SENTENCES[0], "stop": STOP_SENTENCES[0], "all": ALL_SENTENCES[0],
+               "short": SHORT_SENTENCES[0], "help": HELP_SENTENCES[0], "": HELP_SENTENCES[0]}
 MAX_WAIT = float(os.environ.get("RB_SPEAK_MAX_WAIT", 120))   # seconds a text may wait for its turn; older is dropped unread
 CHUNK = 4096              # the audio goes to play in pieces of this size, through a pipe of this size: a pause is heard at once
 LOOKAHEAD = 4             # sentences computed ahead of the one that is heard: a busy phone (music, a test run) can fall behind for a while
 PULSE_LATENCY_MS = 200    # what PulseAudio buffers for play: it runs out while Claude Code starts its recorder after ptt's key
 TAIL_BYTES = 512 * 1024   # the newest note stands near the end of the transcript; the hook runs before every tool call
-WAIT_SECONDS = 2          # how long --progress waits for its tool call (and the note before it) to reach the transcript
+# How long --progress waits for its tool call (and the note before it) to reach the transcript. Claude Code writes them
+# only when all PreToolUse hooks of the call have ended, and the review before a commit takes minutes.
+WAIT_SECONDS = 1800
+PLAN_WAIT_SECONDS = 3     # a plan is read in any case, and the user is waiting for it
 PIPER_PYTHON = os.environ.get("RB_SPEAK_PIPER_PYTHON", "/opt/piper/bin/python3")   # the venv of Piper: --piper-worker
 PLAY = os.environ.get("RB_SPEAK_PLAY", "play")
 LANGUAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "language")   # install-guest.sh: de or en
@@ -191,13 +205,19 @@ PROC = os.environ.get("RB_SPEAK_PROC", "/proc")
 ENGLISH = os.environ.get("RB_SPEAK_ENGLISH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "speak-english.txt"))
 ARTICULINO = os.environ.get("RB_SPEAK_ARTICULINO", "/opt/articulino")   # venv of setup-guest.sh, the model in model/
 VOICE_SAMPLE = os.environ.get("RB_SPEAK_VOICE_SAMPLE", os.path.expanduser("~/.local/share/rootbridge/voice.wav"))
-NEVER_RECORD = os.path.join(os.path.dirname(VOICE_SAMPLE), "voice-never")   # "nie" to --offer-record
+# a separated agent (with root) gets a voice that only root can write: its own recording goes here, and once there it is used instead
+OWN_VOICE = os.environ.get("RB_SPEAK_OWN_VOICE", VOICE_SAMPLE)
+if os.path.exists(OWN_VOICE):
+    VOICE_SAMPLE = OWN_VOICE
+NEVER_RECORD = os.path.join(os.path.dirname(OWN_VOICE), "voice-never")   # "nie" to --offer-record
 OFFER_SECONDS = float(os.environ.get("RB_SPEAK_OFFER_SECONDS", 60))   # --offer-record: no answer, Claude Code starts
 SERVER = os.environ.get("RB_SPEAK_SERVER", os.path.join(os.path.dirname(os.path.abspath(__file__)), "speak-server.py"))
 # -2: the protocol with the language first (\x01<language>\n); a server of before still running (it ends after half an hour
 # idle) is not asked, it would read that line as text
 SOCKET = os.environ.get("RB_SPEAK_SOCKET", os.path.expanduser("~/.cache/rootbridge-speak-2.sock"))
 REC = os.environ.get("RB_SPEAK_REC", "rec")
+if os.environ.get("RB_SOUND_MIC") == "on":   # the microphone of the agent's app
+    REC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rec")
 SERVER_RATE = 24000         # what speak-server.py sends
 SERVER_START_SECONDS = float(os.environ.get("RB_SPEAK_SERVER_START", 30))   # loading takes about 5 s on the A9
 RECORD_SECONDS = 12         # Articulino uses the first 8 s after the silence
@@ -214,6 +234,11 @@ FENCE_RE = re.compile(r"^\s*(```|~~~).*?^\s*\1[^\n]*$", re.S | re.M)
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 URL_RE = re.compile(r"<?https?://\S+>?")
+# inline code; it may go on in the next line, but not in the next paragraph or list item
+CODE_RE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n\s*(?:\n|(?:[-*+>]|#+|\d+\.)\s)).)+?)(?<!`)\1(?!`)", re.S)
+WORD_RE = re.compile(r"[^\s\w]*\w\S*")   # between two blanks, with a letter or a digit in it
+EMPTY_BRACKETS_RE = re.compile(r"[ \t]*\([\s,;:|/+-]*\)")   # what is left of (`a`, `b`) without its code
+GAP_RE = re.compile(r"(?:[ \t]*[,;])*[ \t]*([,;:.!?])(?=\s|$)")   # and of "a, `b`, c": one mark, no blank before it
 MARKS_RE = re.compile(r"\*\*|__|`|~~")
 EMPH_RE = re.compile(r"(?<!\w)[*_](\S(?:.*?\S)?)[*_](?!\w)")
 PREFIX_RE = re.compile(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?)")
@@ -239,6 +264,19 @@ def speakable(text):
         if line:
             lines.append(line)
     return "\n".join(lines)
+
+
+def plan_text(plan):
+    """A plan as it should be read: speakable, and without its inline code (commands, paths, keys). A single plain word stays, the
+    sentence needs it (`backup`); a line that is mostly code goes whole."""
+    lines = []
+    text = LINK_RE.sub(r"\1", IMAGE_RE.sub("", FENCE_RE.sub("", plan)))
+    for line in CODE_RE.sub(lambda m: m.group().replace("\n", " "), text).splitlines():
+        prose = CODE_RE.sub(lambda m: m.group(2) if m.group(2).strip().isalpha() else "", line)
+        if len(WORD_RE.findall(prose)) * 2 >= len(WORD_RE.findall(line)):
+            lines.append(prose)
+    text = GAP_RE.sub(r"\1", EMPTY_BRACKETS_RE.sub("", speakable("\n".join(lines))))
+    return "\n".join(line.lstrip(" ,;:") for line in text.splitlines() if WORD_RE.search(line))
 
 
 def sentences(line):
@@ -482,6 +520,7 @@ def launch(parts, first=0, end=None, replace=None):
 def write_pidfile(pid):
     tmp = "%s.%d" % (PIDFILE, pid)
     with open(tmp, "w", encoding="ascii") as fh:
+        os.fchmod(fh.fileno(), 0o644)   # the daemon of Termux reads it (an agent under its own user number has umask 007)
         fh.write("%d\n" % pid)
     os.replace(tmp, PIDFILE)
 
@@ -489,6 +528,7 @@ def write_pidfile(pid):
 def write_ready(pid):
     tmp = "%s.%d" % (READY, pid)
     with open(tmp, "w", encoding="ascii") as fh:
+        os.fchmod(fh.fileno(), 0o644)
         fh.write("%d\n" % pid)
     os.replace(tmp, READY)
 
@@ -854,18 +894,54 @@ def wait_turn(ticket, mark, since, after=0):
     return False
 
 
+def touch_if_mine(path, me):
+    """Touch a file of the player (speak.pid, speak-ready) while it names this process: its time is the sign of life."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        if os.read(fd, 32).decode("ascii", "replace").strip() == me:
+            os.utime(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def keep_fresh(me, done, mark, every=2.0, poll=0.1):
+    """While the player lives, its speak.pid and speak-ready get a new time every 2 s. The daemon of a session under its own
+    user number cannot see the process, and takes the files for a player only while they are fresh (a session that was closed
+    in the middle of a text leaves them behind). It also ends the player when a stop comes (speak-stopped is no longer as it
+    was, mark): the daemon cannot signal the process either, and the reading would go on to the end."""
+    last = time.monotonic()
+    while not done.wait(poll):
+        if stop_mark() != mark:
+            try:
+                os.killpg(int(me), signal.SIGTERM)   # the player is the leader of its own group; its handler ends it
+            except OSError:
+                pass
+            return
+        if time.monotonic() - last >= every:
+            last = time.monotonic()
+            for path in (PIDFILE, READY):
+                touch_if_mine(path, me)
+
+
 def run(ticket, mark):
     """The player: waits for its turn, then reads sentence by sentence with speak-server.py or --piper-worker into play, in
     its own process group (the group id is in speak.pid while it reads)."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # a stop still removes speak.pid and the ticket (finally below)
     env = pulse_env()
     me = str(os.getpid())
+    done = threading.Event()   # set at the end: the sign of life stops
     try:
         job = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         parts, first, end, since, after = job["parts"], job["first"], job["end"], int(job["since"]), int(job["after"])
         TIMES.append(("hook", since / 1e9))
         if not wait_turn(ticket, mark, since, after):
             return
+        threading.Thread(target=keep_fresh, args=(me, done, mark), daemon=True).start()
         if stop_mark() != mark:   # a stop between the check and speak.pid missed this player
             return
         tick("turn")
@@ -904,6 +980,8 @@ def run(ticket, mark):
     except (OSError, ValueError, KeyError, TypeError) as e:
         log("Abspielen ging nicht: %s" % e)
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a stop can come twice (stop, keep_fresh): the second one must not cut this off
+        done.set()
         for path in (PIDFILE, READY):
             try:
                 with open(path, encoding="ascii") as fh:
@@ -927,8 +1005,8 @@ def record():
         return 1
     mark_stopped()   # the waiting texts too: none may play into the microphone
     stop()
-    os.makedirs(os.path.dirname(VOICE_SAMPLE), exist_ok=True)
-    tmp = VOICE_SAMPLE + ".new.wav"
+    os.makedirs(os.path.dirname(OWN_VOICE), exist_ok=True)
+    tmp = OWN_VOICE + ".new.wav"
     print("Aufnahme läuft %d Sekunden: sprich jetzt ruhig ein paar Sätze." % RECORD_SECONDS, flush=True)
     rc = subprocess.call([REC, "-q", "-t", "pulseaudio", "default", "-r", str(SERVER_RATE), "-c", "1", "-b", "16", tmp,
                           "trim", "0", str(RECORD_SECONDS), "silence", "1", "0.1", "1%", "reverse",
@@ -946,12 +1024,12 @@ def record():
         print("Zu wenig Sprache aufgenommen (%.1f s, rec Exit %d); die alte Aufnahme bleibt." % (seconds, rc),
               file=sys.stderr)
         return 1
-    os.replace(tmp, VOICE_SAMPLE)
+    os.replace(tmp, OWN_VOICE)
     try:   # an earlier "nie" no longer holds (setup-guest.sh keeps Piper for it)
         os.remove(NEVER_RECORD)
     except OSError:
         pass
-    print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (VOICE_SAMPLE, seconds))
+    print("Gespeichert: %s (%.1f s). Ab dem nächsten Vorlesen spricht Articulino mit dieser Stimme." % (OWN_VOICE, seconds))
     return 0
 
 
@@ -1108,6 +1186,7 @@ def clear_prompt(prompt):
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            os.fchmod(fd, 0o644)   # Termux reads it (an agent under its own user number has umask 007)
             fh.write(prompt.strip())
         os.replace(tmp, PROMPT_CLEAR)
     except OSError as e:
@@ -1126,6 +1205,10 @@ def command():
     if not isinstance(prompt, str):
         return
     sentence = said(prompt)
+    words = prompt.lower().split()
+    typed = words[:1] == ["/speak"]               # /speak <word>: Claude Code knows it from speak-skill.md
+    if typed:
+        sentence = said(SPEAK_WORDS.get(" ".join(words[1:]), "")) or " ".join(words)
     halt = False                                  # this sentence also ends what is being read
     replay = None                                 # what of the last text is read again: (parts, first, end, player)
     high = True                                   # the beep: high = on, done; low = stopped, off, nothing to do
@@ -1152,6 +1235,11 @@ def command():
             reason = "Ab jetzt lese ich nur noch die Kurzfassung vor."
         elif sentence in HELP_PHRASES:
             reason = help_text()
+        elif sentence == "/speak status":
+            reason = "Vorlesen ist %s, %s." % ("aus" if os.path.lexists(OFF) else "an", "nur die Kurzfassung"
+                                               if os.path.lexists(FIRST) else "ganze Antworten (ohne Code)")
+        elif typed:
+            high, reason = False, "Unbekannt: %s\n%s" % (prompt.strip(), help_text())
         elif sentence in RESUME_PHRASES | REPEAT_SENTENCE_PHRASES | REPEAT_TEXT_PHRASES:
             replay, reason = again(sentence)   # in place of what is read now: the texts that wait come afterwards
             high = replay is not None
@@ -1176,6 +1264,11 @@ def command():
 def switch(path, on):
     """A switch file in the bridge directory (speak-off, speak-first): there or not, not through a link."""
     if on:
+        try:
+            if stat.S_ISREG(os.lstat(path).st_mode):   # already there (Termux made it, the guest may not write to it)
+                return
+        except FileNotFoundError:
+            pass
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
     elif os.path.lexists(path):
         os.remove(path)
@@ -1213,7 +1306,8 @@ def help_text():
               ("Ab jetzt immer ganze Antworten (ohne Code)", ALL_SENTENCES), ("Ab jetzt nur die Kurzfassung", SHORT_SENTENCES),
               ("Diese Liste", HELP_SENTENCES))
     return "Sprachbefehle fürs Vorlesen:\n" + "\n".join(
-        "%s: %s" % (title, ", ".join("„%s“" % sentence for sentence in sentences)) for title, sentences in groups)
+        "%s: %s" % (title, ", ".join("„%s“" % sentence for sentence in sentences)) for title, sentences in groups) + \
+        "\nGetippt: /speak on, off, stop, all, short, status (wie die Sätze oben; status zeigt, was eingestellt ist)"
 
 
 def again(sentence):
@@ -1241,25 +1335,68 @@ def hook():
         speak_answer(message, data.get("session_id"))   # kept also when off: "Lies mir alles vor" reads the newest one
 
 
-def transcript_tail(path, tool_use_id):
-    """The end of the transcript once it holds the tool call tool_use_id (Claude Code may run the hook before it writes
-    the call and the note before it), at most WAIT_SECONDS; then as it is. None when it cannot be read."""
-    end = time.time() + WAIT_SECONDS
+def go_on_in_background():
+    """True in a process of its own that goes on with the work, False in the hook, which ends: Claude Code waits for the
+    hook, and for the end of its output."""
+    if os.fork():
+        return False
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    return True
+
+
+def is_prompt(entry):
+    """A user entry of the transcript that only carries tool results is not a prompt."""
+    content = (entry.get("message") or {}).get("content")
+    results = isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    return entry.get("type") == "user" and not results
+
+
+def up_to_call(tail, tool_use_id, since):
+    """The transcript tail up to the entry of Claude with the tool call (what comes after it is not the note before it);
+    b"" when it is not there but a prompt of the user after since is: the note is out of date then, or the call never comes
+    (Claude Code has calls of its own that it does not write down). None: not there yet. A line that only names the call
+    ("call-started") comes before the note and does not count."""
+    lines = tail.split(b"\n")
+    over = False
+    for i, line in enumerate(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") == "assistant" and tool_use_id.encode() in line:
+            return b"\n".join(lines[:i + 1])
+        over = over or is_prompt(entry) and str(entry.get("timestamp") or "")[:23] > since
+    return b"" if over else None
+
+
+def transcript_tail(path, tool_use_id, begun, seconds):
+    """The end of the transcript up to the tool call tool_use_id, once it is there. None when it does not come, or not
+    within the seconds after begun (the start of the hook), or when the transcript cannot be read."""
+    since = datetime.datetime.fromtimestamp(begun, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23]
+    size = None
     while True:
+        found = None
         try:
             with open(path, "rb") as fh:
-                fh.seek(0, os.SEEK_END)
-                fh.seek(max(0, fh.tell() - TAIL_BYTES))
-                tail = fh.read()
+                before, size = size, fh.seek(0, os.SEEK_END)
+                if size != before:
+                    fh.seek(max(0, size - TAIL_BYTES))
+                    found = up_to_call(fh.read(), tool_use_id, since)
         except OSError as e:
             log("Zwischenstand: Sitzungsprotokoll nicht lesbar, %s" % e)
             return None
-        if not tool_use_id or tool_use_id.encode() in tail:
-            return tail
-        if time.time() >= end:
-            log("Zwischenstand: der Aufruf %s stand nach %d s noch nicht im Sitzungsprotokoll" % (tool_use_id[-6:], WAIT_SECONDS))
-            return tail
-        time.sleep(0.1)
+        if found:
+            return found
+        waited = time.time() - begun
+        if found is not None or waited >= seconds:
+            log("Zwischenstand: der Aufruf %s steht nach %d s nicht im Sitzungsprotokoll" % (tool_use_id[-6:], waited))
+            return None
+        time.sleep(0.1 if waited < 10 else 1)
 
 
 def narration(block):
@@ -1286,9 +1423,7 @@ def newest_note(tail):
             continue
         blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
         blocks = [b for b in blocks if isinstance(b, dict)]
-        if entry.get("type") == "user":
-            if any(b.get("type") == "tool_result" for b in blocks):
-                continue
+        if is_prompt(entry):
             return None
         if entry.get("type") == "assistant":
             text = "\n".join(b["text"] if b.get("type") == "text" else b["thinking"] for b in blocks
@@ -1310,16 +1445,20 @@ def open_progress():
 def progress():
     begun = time.time()
     data = hook_input()
-    path = data and data.get("transcript_path")
-    tool_use_id = data and data.get("tool_use_id")
-    tail = isinstance(path, str) and transcript_tail(path, tool_use_id if isinstance(tool_use_id, str) else None)
+    # a subagent has a transcript of its own, its calls never reach the one of transcript_path
+    if not data or data.get("agent_id") or not go_on_in_background():
+        return
+    path, tool_use_id = data.get("transcript_path"), data.get("tool_use_id")
+    is_plan = data.get("tool_name") == "ExitPlanMode"
+    tail = isinstance(path, str) and isinstance(tool_use_id, str) and transcript_tail(
+        path, tool_use_id, begun, PLAN_WAIT_SECONDS if is_plan else WAIT_SECONDS)
     note = tail and newest_note(tail)
     if note:
         read_note(note, begun, data.get("session_id"))
     # a plan (ExitPlanMode) is read whole after the note, also with speak-first: the user decides on all of it
-    plan = data and data.get("tool_name") == "ExitPlanMode" and (data.get("tool_input") or {}).get("plan")
+    plan = is_plan and (data.get("tool_input") or {}).get("plan")
     if isinstance(plan, str) and not os.path.exists(OFF) and not stopped_since(begun):
-        start(speakable(plan))
+        start(plan_text(plan))
         if os.path.exists(OFF) or stopped_since(begun):
             mark_stopped()
             stop()

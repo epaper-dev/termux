@@ -42,6 +42,9 @@ for name in ("automode", "claude-brewcode"):
 print("%s | %s | %s" % (" ".join(sorted(d.get("enabledPlugins", {}))), " ".join(sorted(markets)), "; ".join(src) or "-"))
 PY
 }
+last() {   # last <stage>: the plugins that run after all others
+    python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("appendPlugins", "-"))' "$1/etc/claude-code/managed-settings.json"
+}
 S="$T/stage"
 ginstall "$S"
 check "Gast ohne Option: aus"                              "0 off" "$GRC $(gval "$S" MODS)"
@@ -50,6 +53,7 @@ ginstall "$S" --mods yes
 check "Gast --mods yes: gespeichert"                       on "$(gval "$S" MODS)"
 check "Gast --mods yes: beide Plugins, über https, ohne Auto-Update" \
       "$BOTH | $MARKETS | automode=git https://github.com/mralexivy/AutoMode.git autoUpdate=False; claude-brewcode=git https://github.com/kochetkov-ma/claude-brewcode.git autoUpdate=False" "$(plugins "$S")"
+check "Gast --mods yes: Brewmod läuft als letztes"         "['brewmod-plan-effort@claude-brewcode']" "$(last "$S")"
 check "Gast --mods yes: Meldung"                           1 "$(grep -c 'Plugins: Claude Code lädt AutoMode und Brewmod' "$T/guest.log")"
 ginstall "$S"
 check "Gast danach ohne Option: bleibt an"                 "on 2" "$(gval "$S" MODS) $(plugins "$S" | grep -o 'automode@automode\|brewmod-plan-effort@claude-brewcode' | wc -l | tr -d ' ')"
@@ -62,11 +66,27 @@ json.dump(d, open(sys.argv[1], "w"))
 PY
 ginstall "$S" --mods no
 check "Gast --mods no: nur unseres geht"                   "codex@openai-codex mine@elsewhere | openai-codex | -" "$(plugins "$S")"
+check "Gast --mods no: nichts läuft mehr als letztes"       - "$(last "$S")"
 check "Gast --mods no: gespeichert"                        off "$(gval "$S" MODS)"
 ginstall "$S" --mods yes --codex no
 check "Gast ohne Codex: die beiden Plugins bleiben"        "automode@automode brewmod-plan-effort@claude-brewcode mine@elsewhere | automode claude-brewcode | automode=git https://github.com/mralexivy/AutoMode.git autoUpdate=False; claude-brewcode=git https://github.com/kochetkov-ma/claude-brewcode.git autoUpdate=False" "$(plugins "$S")"
 ginstall "$S" --uninstall
 check "Gast --uninstall: unsere Plugins weg, deines bleibt" "mine@elsewhere |  | -" "$(plugins "$S")"
+check "Gast --uninstall: nichts läuft mehr als letztes"     - "$(last "$S")"
+# an entry of yours there: only ours comes and goes
+python3 -I - "$S/etc/claude-code/managed-settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["appendPlugins"] = ["last@elsewhere"]
+json.dump(d, open(sys.argv[1], "w"))
+PY
+ginstall "$S" --mods yes; ginstall "$S" --mods yes
+check "Gast --mods yes: dein Eintrag bleibt, unserer dahinter, nur einmal" \
+      "['last@elsewhere', 'brewmod-plan-effort@claude-brewcode']" "$(last "$S")"
+ginstall "$S" --mods no
+check "Gast --mods no: nur dein Eintrag"                   "['last@elsewhere']" "$(last "$S")"
+ginstall "$S" --mods yes; ginstall "$S" --uninstall
+check "Gast --uninstall: nur dein Eintrag"                 "['last@elsewhere']" "$(last "$S")"
 ginstall "$S" --mods immer
 check "Gast --mods immer: abgelehnt"                       2 "$GRC"
 # the settings of the plugins (pluginConfigs of settings.json): written with --mods yes where none are set, yours stay
@@ -155,8 +175,20 @@ G="$T/prefix/var/lib/proot-distro/containers/ubuntu/rootfs"
 mkdir -p "$G/etc"
 : > "$T/home/.config/termux-rootbridge/config"
 printf 'MODS=on\n' > "$G/etc/termux-rootbridge.conf"
-env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" BRIDGE_DIR="$T/bridge" RB_STORAGE_DIR="$T/no-storage" \
-    bash "$T/bin/rootbridge" status > "$T/out.txt" 2>&1
-check "status: nennt AutoMode und Brewmod"                 1 "$(grep -c 'Plugins: *AutoMode und Brewmod' "$T/out.txt")"
+status() {
+    env HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" BRIDGE_DIR="$T/bridge" RB_STORAGE_DIR="$T/no-storage" TZ=UTC \
+        bash "$T/bin/rootbridge" status > "$T/out.txt" 2>&1
+}
+status
+check "status: nennt AutoMode und Brewmod"                 1 "$(grep -c 'Plugins: *AutoMode, Brewmod' "$T/out.txt")"
+check "status: Plugins noch nie aktualisiert"              1 "$(grep -c 'Plugin-Update: *beim nächsten Start$' "$T/out.txt")"
+mkdir -p "$G/root/.claude/plugins" "$G/var/lib/termux-rootbridge"
+python3 -I -c 'import json; print(json.dumps({"version": 2, "plugins": {"one@m": [{"scope": "user", "version": "1.2"}], "two@m": [{"scope": "user", "version": "3.4"}]}}, indent=2))' \
+    > "$G/root/.claude/plugins/installed_plugins.json"
+echo 1767225600 > "$G/var/lib/termux-rootbridge/plugin-update-last-success"
+status
+check "status: Plugins mit Version und letztem Erfolg"     1 "$(grep -c 'Plugin-Update: *01\.01\. 00:00 (one 1\.2, two 3\.4)$' "$T/out.txt")"
+printf 'PLUGIN_UPDATE=off\n' >> "$G/etc/termux-rootbridge.conf"; status
+check "status: Plugin-Update abgeschaltet"                 1 "$(grep -c 'Plugin-Update: *aus (PLUGIN_UPDATE)$' "$T/out.txt")"
 
 finish

@@ -4,9 +4,11 @@
 #   rootbridge start [--no-attach] [claude|codex|opencode]   daemon + session of that tool (Termux:Boot: --no-attach;
 #                                    default: Claude Code, else Codex, else OpenCode, as far as installed)
 #   rootbridge attach [claude|codex|opencode]  attach to the session, in the window of that tool (create if missing)
-#   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
-#   rootbridge stop                  stop session and daemon
-#   rootbridge status                daemon, session, guest install, audit log
+#   rootbridge new                   a new conversation with Claude Code, under the name of the device in Remote Control: ends the running
+#                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
+#   rootbridge shell [ubuntu|debian] plain guest shell here (does not start Claude Code, Codex or OpenCode)
+#   rootbridge stop [--yes]          stop the sessions, open shells of the guest and the daemon (asks first when any of them runs)
+#   rootbridge status                all in one: sessions, protection (tried as each agent), guest, voice, audit log; what needs you stands at the end
 #   rootbridge login <server>        `claude mcp login <server>` with browser hand-off
 #   rootbridge codex-login [args]    `codex login` with browser hand-off (--device-auth for no browser)
 #   rootbridge review-off | review-on  emergency switch for the pre-commit review (Claude Code restart; also codex-off | codex-on)
@@ -14,10 +16,36 @@
 #   rootbridge theme light|dark      Claude Code theme "Auto epaper" follows (tmux hook)
 #   rootbridge voice start|stop|status|grant   microphone for /voice: PulseAudio, source, Android permission
 #   rootbridge voice assistant [on|off|status]   Termux push to talk as Android's digital assistant (long press on Home; root)
+#   rootbridge voice headset         without root: Android's question which app takes the headset key while the phone is locked
 #   rootbridge phantom-killer [off|on|status]   Android's phantom process killer (it ends tmux and the sessions; root)
+#   rootbridge root-restore [ID]     files saved before a root command changed them: list, or show one and bring it back
+#   rootbridge agents-install [--yes] [DIR]   the apps that give Claude Code, Codex and OpenCode a user number with network (as root, or in the
+#                                     window of Android; asks first; one that is there stays); rootbridge agents-uninstall NAME|--all takes them off again (root; asks first)
+#   rootbridge agents-renew NAME|--check|--update   the current app of a separated agent in the place of the installed one, its files go to the new user
+#                                     number (root; asks first; without root Android asks); --check only says which ones are out of date; --update
+#                                     renews those with the same signing key, whose number and files stay (the installer does it too)
+#   rootbridge separation setup [--yes]   moves the guest to where each agent runs under its own user number (asks first; without root: into its app)
+#   rootbridge separation off [--keep-work|--take-work] [--yes]   the agents run in the shared guest again, with what they made (conversations, memory,
+#                                     the work of Claude); if both changed the work: --keep-work leaves /root/work of the shared guest as it
+#                                     is (after merging it by hand), --take-work puts the folder of the agent in its place (the old one is kept)
+#   rootbridge separation on [--keep-work|--take-work] [--yes]   the agents run separated again (after off), with what was made in the shared guest since
+#                                     (conversations, memory, the work of Claude); if both changed the work: --keep-work leaves it as it is in the
+#                                     separated guest, --take-work puts the one of the shared guest in its place
+#   rootbridge separation work       the work of the agents in the copy (and the shared folder) into /root/work-from-<agent> etc. of the shared guest (root)
+#   rootbridge separation remove [--discard-work]   deletes the copy and everything of the separation (root; asks first; only when off)
+#   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
+#                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
+#                        as each agent, to change them
+#   rootbridge update    the newest Rootbridge from main, when there is one (stops the sessions, asks first), then guest and apt
+#   rootbridge update [guest|apt]   (without root: the apps, which hold the hooks, and the packages of each agent)
+#                        the separated guest: brings the new programs, hooks and settings from the shared guest (where
+#                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
+#                        session may run
 #   rootbridge perf                  the device's cores, memory and space, and what suits it (reading aloud, S1, Skejja)
-#   rootbridge backup|restore [DIR] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
-#                        and back (asks what of it comes back; --no-device: without the device configuration)
+#   rootbridge backup|restore [DIR] [--chats] [--work] [--no-device]   settings and secrets of Termux and the guest into /sdcard/backup/termux,
+#                        and back (asks what of it comes back; --no-device: without the device configuration). backup --chats --work also
+#                        saves the conversations of the agents and their work folders (no session may run); restore asks for them, or
+#                        brings only them back with these options
 #   rootbridge voice speak [on|off|toggle|stop|first|all|status]   reading Claude's answers aloud (off also ends what is being
 #                        read; first = a short version: the first paragraph, at most 3 sentences, and the last
 #                        question, all = the whole answer)
@@ -39,11 +67,19 @@ done
 . "$lib"
 rb_load_config
 
-VERSION="2.1.2-dev"
+# the file VERSION, which goes up with every merge into main (AGENTS.md): install.sh puts it next to the library, in a checkout it lies two folders above
+VERSION="$(cat "$RB_LIB_DIR/VERSION" "$RB_LIB_DIR/../../VERSION" 2>/dev/null | head -n 1)"
+VERSION="${VERSION:-unbekannt}"
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 GUEST_BIN="/usr/local/bin"
 
 die() { echo "rootbridge: $*" >&2; exit 1; }
+need_root() { rb_have_root || die "kein Root auf diesem Telefon - $1"; }   # need_root <what does not work without it>
+# open_settings <action> <hint>: the page of Android's settings where the user does by hand what root would do
+open_settings() {
+    echo "$2"
+    timeout 15 "${RB_AM_CMD:-am}" start -a "$1" >/dev/null 2>&1 || echo "Die Seite ließ sich nicht öffnen; bitte in den Einstellungen selbst dorthin gehen."
+}
 
 # --- daemon ------------------------------------------------------------------
 daemon_pid() {
@@ -75,16 +111,328 @@ daemon_stop() {
 }
 
 # --- guest -------------------------------------------------------------------
+# guest_root [distro]: the root directory of a guest (without an argument ours); fails if it is not installed
 guest_root() {
-    local c
-    for c in "$PREFIX/var/lib/proot-distro/containers/$DISTRO/rootfs" \
-             "$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"; do
+    local c d="${1:-$DISTRO}"
+    for c in "$PREFIX/var/lib/proot-distro/containers/$d/rootfs" \
+             "$PREFIX/var/lib/proot-distro/installed-rootfs/$d"; do
         [ -d "$c" ] && { printf '%s' "$c"; return 0; }
     done
     return 1
 }
 
-guest_login() {   # guest_login <command...>
+# guest_free: no session may start while rootbridge separation setup copies the guest (the lock holds its pid)
+guest_free() {
+    local pid
+    pid="$(cat "$RB_SEPARATION_LOCK" 2>/dev/null)" || return 0
+    [ "$pid" != "${RB_RESTORE_PID:-}" ] || return 0   # our own restore hands the agents their files (cmd_backup)
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
+    die "Der Gast wird gerade umgezogen (rootbridge separation setup läuft); danach geht es weiter"
+}
+
+# separated [<agent>]: the agents start under the user number of their app (rootbridge separation setup wrote their names in
+# the flag file); with a name: that agent is one of them
+separated() {
+    [ -s "$RB_SEPARATION_FLAG" ] || return 1
+    [ -z "${1:-}" ] || grep -qxF -- "$1" "$RB_SEPARATION_FLAG"
+}
+
+# need_agent <agent>: the agent has a user number (its app is installed and rootbridge separation setup knows it)
+need_agent() {
+    separated "$1" || die "Für $1 gibt es keine eigene Benutzernummer (rootbridge agents-install, dann rootbridge separation setup)"
+}
+
+# prepare_session <tool>: before a window is made for the tool, root gets its start ready, so that a failure is seen here and not
+# in a window that closes (the window runs the preparation once more, which changes nothing)
+prepare_session() {
+    separated || return 0
+    ( agent_prepare "$(agent_for "$1")" ) || exit 1
+}
+
+# app_way: the separation without root, each agent runs in its own app (rootbridge-apps.sh)
+app_way() { [ -e "$RB_SEPARATION_APPS" ]; }
+
+# apps_lib: what only some commands need for the apps without root
+apps_lib() {
+    # shellcheck source=../lib/rootbridge-apps.sh
+    . "$RB_LIB_DIR/rootbridge-apps.sh" || die "rootbridge-apps.sh fehlt (install.sh noch einmal ausführen)"
+}
+
+# app_ask <agent> <action> [arguments]: rootbridge-app-run.py with the app of the agent. info ends after APP_LIMIT seconds; the others may take
+# long, and a session keeps its terminal only without timeout
+app_ask() {
+    local agent="$1" action="$2" rc=0 limit=()
+    shift 2
+    [ "$action" != info ] || limit=(timeout "${APP_LIMIT:-45}")
+    "${limit[@]}" python3 "$RB_LIB_DIR/rootbridge-app-run.py" "$action" "$RB_AGENT_PACKAGE.$agent" "$RB_APP_SECRETS/$agent" "$@" || rc=$?
+    [ "$action:$rc" != info:124 ] || echo "rootbridge: Die App von $agent hat nicht geantwortet" >&2
+    return "$rc"
+}
+
+# app_idle <check|wait> <agent...>: agents_idle for that separation, the apps know their sessions
+app_idle() {
+    local mode="$1" agent info i=0
+    shift
+    for agent; do
+        while info="$(app_ask "$agent" info)" || return 1; [[ "$info" != *'"sessions":0'* ]]; do
+            [ "$mode" = wait ] && [ "$i" -lt 15 ] || { echo "Es läuft noch eine Sitzung von $agent: rootbridge stop, dann alle Fenster schließen"; return 1; }
+            sleep 1; i=$((i + 1))
+        done
+    done
+}
+
+# app_variants <config of the guest>: which of the files in the app belong to a start (agents-apk/make-guest-files.sh): the settings of Claude
+# Code for the tools and switches of the config, and the language of reading aloud. Whether the commits are reviewed goes by RB_REVIEWERS, the
+# reviewers in the app: without any there was no Codex at the setup either, so its plugin has no program there. A microphone there is only through the
+# app (RB_SOUND_MIC): without it nothing offers to record your voice
+app_variants() {
+    local conf="$1" settings=settings language
+    if [ -n "$RB_REVIEWERS" ]; then
+        if [ "$(app_conf TOOL_CODEX on)" = on ]; then settings+=-codex; fi
+        settings+=-review
+    fi
+    if [ "$(app_conf MODS off)" = on ]; then settings+=-mods; fi
+    if [ "${SPEAK:-$VOICE}" = on ]; then settings+=-speak; fi
+    language="$(head -c 2 "${conf%/etc/*}/usr/local/lib/termux-rootbridge/language" 2>/dev/null)"
+    [ "$language" = en ] || language=de
+    settings+=",language-$language"
+    [ "$RB_SOUND_MIC" = on ] || settings+=,no-microphone
+    echo "$settings"
+}
+# app_conf <key> <value when it says nothing>: from $conf
+app_conf() {
+    local value
+    value="$(sed -n "s/^$1=//p" "$conf" | tail -n 1 | tr -d '\042\047')"
+    echo "${value:-$2}"
+}
+
+# app_reviewers <the shared guest>: who reviews the commits there, separated by commas. install-guest.sh writes the ones that are installed into
+# REVIEWERS; nobody when there is no tool for it (then it leaves the line as it was)
+app_reviewers() {
+    local conf="$1/etc/termux-rootbridge.conf"
+    if [ "$(app_conf TOOL_CODEX on)" = on ] || [ "$(app_conf TOOL_OPENCODE off)" = on ]; then app_conf REVIEWERS codex; else echo; fi
+}
+
+# app_own_policy <the shared guest>: stops when it has managed settings of your own. The ones of the app would silently take their place, and a file with
+# both could not lie where the agent cannot write
+app_own_policy() {
+    local own
+    own="$(python3 -I "$RB_LIB_DIR/rootbridge-own-policy.py" "$1" "$RB_LIB_DIR/policy")" || die "Die verwalteten Einstellungen des gemeinsamen Gastes ließen sich nicht prüfen"
+    [ -z "$own" ] || die "Eigene verwaltete Einstellungen gelten in den Apps der Agenten nicht, dort stehen nur die von Rootbridge:
+$own
+Übertrage sie in deine Einstellungen (Claude: /root/.claude/settings.json, Codex: /root/.codex/config.toml) und nimm sie hier heraus."
+}
+
+# app_prepare <agent>: agent_prepare for that separation
+app_prepare() {
+    local info conf
+    info="$(app_ask "$1" info)" || exit 1
+    [[ "$info" == *'"guest":true'* ]] || die "In der App von $1 ist kein vollständiger Gast (rootbridge separation setup)"
+    ( umask 077; mkdir -p "$RB_SEPARATION_DIR/bridge/$1" "$RB_STAGE_DIR" ) || die "Der Austauschordner von $1 ließ sich nicht anlegen"
+    app_own_policy "$(guest_root)"
+    # who reviews the commits of Claude in its app: separation setup wrote it down
+    RB_REVIEWERS="$(cat "$RB_SEPARATION_DIR/reviewers" 2>/dev/null || app_reviewers "$(guest_root)")"
+    RB_REVIEWERS="${RB_REVIEWERS//,/ }"
+    # the configuration of the shared guest, where install.sh writes it, counts from the next start on; but for the reviewers: only the
+    # ones of that time have their program and their login in the app. The arguments of the other agents can hold their tokens: they stay here,
+    # and so does everything that is no setting
+    conf="$(guest_root)/etc/termux-rootbridge.conf"
+    RB_GUEST_CONF="$RB_SEPARATION_DIR/guest-$1.conf"
+    ( umask 077; sed -n "/^${1^^}_ARGS=/p; /^[A-Z_]*_ARGS=/d; /^REVIEWERS=/d; /^[A-Z_]*=/p" "$conf" > "$RB_GUEST_CONF.$$" && echo "REVIEWERS=${RB_REVIEWERS// /,}" >> "$RB_GUEST_CONF.$$" \
+        && mv -f "$RB_GUEST_CONF.$$" "$RB_GUEST_CONF" ) 2>/dev/null \
+        || { rm -f "$RB_GUEST_CONF.$$"; die "Die Konfiguration des gemeinsamen Gastes ($DISTRO) ließ sich nicht lesen: install.sh noch einmal ausführen"; }
+    # sound: through the app, reading aloud with an older one through the inputs of PulseAudio as with root (then without a microphone)
+    app_sound "$1"
+    RB_APP_VARIANTS="$(app_variants "$conf")"
+    RB_AUDIO=""
+    if [ "${SPEAK:-$VOICE}" = on ] && { [ -n "$RB_SOUND" ] || rb_play_inputs_ok; }; then RB_AUDIO=play; fi
+    speak_seed "$1"
+}
+
+# app_sound <agent>: the loudspeaker of the agent's app for this session, and for Claude with VOICE=on its microphone. RB_SOUND becomes the way
+# to it (rbsound.py), RB_SOUND_MIC on when it records. Both stay empty with an app that cannot do it: then PulseAudio does (with root). RB_NEW_SECRET: with
+# root an app that Termux has no secret of gets this one at this start (rootbridge-agent-start.sh), and gives its sound from the next one on
+app_sound() {
+    local mic=off state pid="$BASHPID" secret="$RB_APP_SECRETS/$1" status=1
+    RB_SOUND="" RB_SOUND_MIC="" RB_NEW_SECRET=""
+    case $1 in claude|codex) ;; *) return 0 ;; esac
+    [ "$VOICE" = on ] || [ "${SPEAK:-}" = on ] || return 0
+    if [ "$1" = claude ]; then mic="$VOICE"; fi
+    if [ -e "$secret" ]; then
+        state="$(python3 "$RB_LIB_DIR/rootbridge-app-run.py" sound "$RB_AGENT_PACKAGE.$1" "$secret" "$mic" "$pid" 2>/dev/null)"
+        status=$?
+    fi
+    if [ "$status" = 0 ]; then
+        RB_SOUND="${state% *}" RB_SOUND_MIC="${state##* }"
+    elif [ "$status" != 3 ] && ! app_way; then   # 3: rootbridge voice stop
+        RB_NEW_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    fi
+}
+
+# app_run <agent> <TERM> <command...>: agent_run for that separation
+app_run() {
+    local agent="$1" play=/bin/false
+    local -a env=(HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 "TERM=$2" TMPDIR=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin)
+    shift 2
+    [ "$RB_AUDIO" != play ] || play=/usr/local/bin/rootbridge-speak-play
+    case $agent in claude|codex) env+=("RB_SPEAK_PLAY=$play") ;; esac
+    [ -z "$RB_SOUND" ] || env+=("RB_SOUND=$RB_SOUND")
+    if [ "$RB_SOUND_MIC" = on ]; then
+        env+=(RB_SOUND_MIC=on RB_PTT_WATCH=on)
+        [ "$PTT_BEEP" != on ] || env+=(RB_PTT_BEEP=on)
+    fi
+    export RB_EXCHANGE="$RB_SEPARATION_DIR/bridge/$agent" RB_GUEST_CONF RB_APP_VARIANTS
+    app_ask "$agent" run "${env[@]}" -- "$@"
+    exit
+}
+
+# agent_for <tool>: the agent a tool starts as, the tool's own (claude, codex, opencode); a shell starts as the agent of the
+# default tool, or the first agent there is
+agent_for() {
+    local t="$1"
+    if [ "$t" = shell ]; then t="$(default_tool)"; separated "$t" || t="$(head -n 1 "$RB_SEPARATION_FLAG")"; fi
+    printf '%s' "$t"
+}
+
+# agent_run <agent> <command...>: <command> in the guest of the separation, as the user number of the agent's app (replaces
+# this process). Root gets everything ready first (the home, the exchange folder: rootbridge-agent-start.sh), then su starts
+# proot under that number and the group of the shared folder (3003: the internet). The guest sees the home of the agent as /root,
+# its own work folder as /root/work, the folder all agents share as /root/share and its exchange folder where the bridge
+# directory lies in Termux. The shared storage (/sdcard) is bound in when the app of the agent holds the permission for it; the
+# number needs the group 9997 (everybody) to get there. Sound goes through the agent's app (app_sound); with an app or a guest from before that:
+# for claude and codex
+# a copy of the recorded voice that root makes at each start (rootbridge-agent-start.sh) and binds in, and rootbridge-speak-play,
+# which sends the sound to the playback-only inputs of PulseAudio (no cookie goes into the guest); the switches of reading aloud are
+# put into each exchange folder (rb_exchange_each).
+agent_prepare() {
+    local agent="$1" top="$RB_SEPARATION_DIR" script out audio=0 mic=0
+    local -a su_args
+    guest_free
+    [[ "$agent" =~ ^[a-z]+$ ]] || die "unbekannter Agent: $agent"
+    need_agent "$agent"
+    [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
+    if app_way; then app_prepare "$agent"; return; fi
+    need_root "ohne Root lässt sich nichts unter der Nummer des Agenten starten"
+    script="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-agent-start.sh" 2>&1)" || die "$script"
+    read -r -a su_args <<< "$SU_ARGS"
+    app_sound "$agent"
+    # one start at a time per agent (the first one fills the home); the lock goes away with the process
+    mkdir -p "$HOME/.cache" && { exec 8>"$HOME/.cache/rootbridge-agent-$agent.lock"; } 2>/dev/null && flock 8 \
+        || die "Die Sperre für den Start von $agent ließ sich nicht nehmen"
+    # sound: the recorded voice (Articulino) whenever reading aloud is on (SPEAK, as VOICE when it says nothing)
+    if [ "${SPEAK:-$VOICE}" = on ]; then audio=1; fi
+    # the microphone (/voice) is Claude's alone, and only with VOICE=on
+    if [ "$VOICE" = on ] && [ "$agent" = claude ]; then mic=1; fi
+    if [ "$RB_SOUND_MIC" = on ]; then mic=app; fi
+    out="$(printf '%s\n' "$top" "$agent" "$RB_AGENT_GROUP" "$RB_AGENT_PACKAGE" "$HOME" "$audio" "$mic" "$RB_NEW_SECRET" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)" \
+        || die "Der Start von $agent ließ sich nicht vorbereiten: $out"
+    exec 8>&-
+    RB_UID="$(printf '%s\n' "$out" | sed -n 's/^uid=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
+    [ -n "$RB_UID" ] || die "Die Benutzernummer von $agent ließ sich nicht lesen: $out"
+    RB_STORAGE="$(printf '%s\n' "$out" | sed -n 's/^storage=//p' | tail -n 1)"
+    RB_REVIEWERS="$(printf '%s\n' "$out" | sed -n 's/^reviewers=//p' | tail -n 1)"
+    RB_AUDIO="$(printf '%s\n' "$out" | sed -n 's/^audio=//p' | tail -n 1)"
+    case " $RB_AUDIO " in *" app "*) ;; *) RB_SOUND="" ;; esac
+    case " $RB_AUDIO " in *" rec "*) ;; *) RB_SOUND_MIC="" ;; esac
+    if grep -qx 'paired=1' <<< "$out"; then
+        ( umask 077; mkdir -p "$RB_APP_SECRETS" && echo "$RB_NEW_SECRET" > "$RB_APP_SECRETS/$agent" ) 2>/dev/null \
+            || echo "rootbridge: Das Geheimnis der App von $agent ließ sich nicht speichern, der Ton läuft weiter über PulseAudio" >&2
+    fi
+    # without the app the program plays only while the inputs of PulseAudio (default.pa) are held by PulseAudio itself: another app that had
+    # taken a port first would get the sound
+    case " $RB_AUDIO " in *" play "*) [ -n "$RB_SOUND" ] || rb_play_inputs_ok || { RB_AUDIO=" $RB_AUDIO "; RB_AUDIO="${RB_AUDIO// play / }"; } ;; esac
+    case " $RB_AUDIO " in *" play "*) ;; *)
+        # no sound for this session: agent_run sets RB_SPEAK_PLAY to false, so speak.py does not fall back to play and the
+        # native port of PulseAudio
+        case $agent in claude|codex) [ "${SPEAK:-$VOICE}" != on ] || echo "rootbridge: Vorlesen für $agent ohne Ton: rootbridge-speak-play fehlt im Gast, oder PulseAudio hält die vier Eingänge nicht (bash install.sh; rootbridge separation setup)" >&2 ;; esac ;;
+    esac
+    # the tones of push to talk (rootbridge-ptt-watch) go through the same inputs, whether or not anything is read aloud
+    RB_BEEP=0
+    if [ "$PTT_BEEP" = on ] && { [ -n "$RB_SOUND" ] || rb_play_inputs_ok; }; then RB_BEEP=1; fi
+    speak_seed "$agent"
+}
+
+# app_sound_set <on|play|off>: what the apps give all sessions, also the ones that run: all, no microphone, nothing (rootbridge-app-run.py sound
+# looks at it every second). off returns when the last recording has ended
+app_sound_set() {
+    local file="$HOME/.cache/rootbridge-sound"
+    mkdir -p "${file%/*}" && echo "$1" > "$file.new" && mv -f "$file.new" "$file" || return 1
+    [ "$1" != off ] || flock -w 15 "$file.lock" true
+}
+
+# rb_play_inputs_ok: the server runs and holds the four inputs for rootbridge-speak-play (the ports of termux/pulse/default.pa)
+rb_play_inputs_ok() {
+    local modules port
+    voice_running && modules="$(pa_ask list short modules)" || return 1
+    for port in 47080 47160 47220 47240; do
+        grep -q "module-simple-protocol-tcp.*port=$port" <<< "$modules" || return 1
+    done
+}
+
+# speak_seed <agent>: the switches of reading aloud that were set in Termux before the folder of the agent existed (rootbridge
+# voice speak off|first) reach it with its first start; afterwards they are put into the folders when they are set
+speak_seed() {
+    local marker="$HOME/.cache/rootbridge-speak-seeded-$1" xdir="$RB_SEPARATION_DIR/bridge/$1" f
+    [ ! -e "$marker" ] && rb_exchange_ready && [ -d "$xdir" ] && [ ! -L "$xdir" ] || return 0
+    for f in speak-off speak-first; do
+        if [ -e "$BRIDGE_DIR/$f" ]; then rb_exchange_flag_set "$f" "$xdir"; else rb_exchange_flag_clear "$f" "$xdir"; fi
+    done
+    : > "$marker"
+}
+
+RB_PROBE=""   # 1: only a check runs in the guest (protect check, status), who holds the microphone stays as it is
+agent_run() {
+    local agent="$1" top="$RB_SEPARATION_DIR" term="${TERM:-}" cmd arg
+    local -a groups=(-G 3003 -G "$RB_AGENT_GROUP")
+    shift
+    agent_prepare "$agent"
+    if [ "$agent" = claude ] && [ -z "$RB_PROBE" ]; then voice_leave_source; fi
+    [[ "$term" =~ ^[A-Za-z0-9._-]+$ ]] || term=xterm-256color
+    if app_way; then app_run "$agent" "$term" "$@"; fi
+    # umask 007: what an agent leaves in /root/share is writable for the others (the group), and for nobody else
+    # -L corrects the size that lstat returns for links; it is not the emulation of hard links (that one writes into /.l2s of the
+    # guest, where an agent cannot write: a new hard link may fail, to be seen on the device)
+    cmd="umask 007 && LD_LIBRARY_PATH=$top/bin PROOT_LOADER=$top/bin/loader PROOT_TMP_DIR=$top/tmp/$agent/proot $top/bin/proot -0 -L --kill-on-exit"
+    # /proc comes before the bindings of /proc/self/fd: the other way round proot shows /proc/self as a folder with only fd in it,
+    # and Claude Code and Codex find neither their folder nor their program (/proc/self/cwd, /proc/self/exe)
+    cmd="$cmd -r $top/guest -b /dev -b /proc -b /proc/self/fd:/dev/fd -b /proc/self/fd/0:/dev/stdin -b /proc/self/fd/1:/dev/stdout -b /proc/self/fd/2:/dev/stderr -b /sys -b $top/home/$agent:/root -b $top/workdirs/$agent:/root/work -b $top/share:/root/share -b $top/bridge/$agent:$BRIDGE_DIR -b $top/state/$agent:/var/lib/termux-rootbridge -b $top/tmp/$agent/guest:/tmp"
+    if [ "$RB_STORAGE" = 1 ]; then
+        groups+=(-G 9997)
+        cmd="$cmd -b /storage/emulated/0:/sdcard -b /storage/emulated/0"
+    fi
+    # sound (claude, codex): the recorded voice for Articulino, and rootbridge-speak-play instead of play: it sends the sound to the
+    # playback-only inputs of PulseAudio (127.0.0.1, no cookie, nothing to record or control), see termux/pulse/default.pa
+    case " $RB_AUDIO " in *" voice "*) cmd="$cmd -b $top/audio/voice-$agent.wav:$RB_GUEST_VOICE" ;; esac
+    case " $RB_AUDIO " in *" mic "*) cmd="$cmd -b $top/audio/cookie-$agent:$RB_GUEST_COOKIE" ;; esac
+    cmd="$cmd -w /root /usr/bin/env -i HOME=/root USER=root LOGNAME=root LANG=C.UTF-8 TERM=$term TMPDIR=/tmp"
+    case " $RB_AUDIO " in *" voice "*) cmd="$cmd RB_SPEAK_VOICE_SAMPLE=$RB_GUEST_VOICE RB_SPEAK_OWN_VOICE=$RB_GUEST_OWN_VOICE" ;; esac
+    case " $RB_AUDIO " in *" mic "*) cmd="$cmd PULSE_SERVER=127.0.0.1 PULSE_COOKIE=$RB_GUEST_COOKIE" ;; esac
+    [ -z "$RB_SOUND" ] || cmd="$cmd RB_SOUND=$RB_SOUND"
+    [ "$RB_SOUND_MIC" != on ] || cmd="$cmd RB_SOUND_MIC=on"
+    # push to talk: Termux does not see the recorder of this session, rootbridge-ptt-watch in the guest tells the daemon (music down)
+    # and beeps (PTT_BEEP, while PulseAudio holds the inputs; independent of reading aloud)
+    case " $RB_AUDIO $RB_SOUND_MIC " in *" mic "*|*" on "*)
+        cmd="$cmd RB_PTT_WATCH=on"
+        [ "${RB_BEEP:-0}" != 1 ] || cmd="$cmd RB_PTT_BEEP=on" ;; esac
+    case " $RB_AUDIO " in
+        *" play "*) cmd="$cmd RB_SPEAK_PLAY=/usr/local/bin/rootbridge-speak-play" ;;
+        *) case $agent in claude|codex) cmd="$cmd RB_SPEAK_PLAY=/bin/false" ;; esac ;;   # never the play of the guest (native PulseAudio port)
+    esac
+    cmd="$cmd PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for arg in "$@"; do cmd="$cmd $(printf '%q' "$arg")"; done
+    # from /: the number of the agent may not enter the folder this runs in (the home of Termux), and proot would stop at it
+    cd / || die "In den Ordner / ließ sich nicht wechseln"
+    # the su of Magisk (27.0) loses the output of a pipe when the errors go to a terminal (rootbridge backup): then they take a pipe too
+    if [ ! -t 1 ] && [ -t 2 ]; then exec 2> >(cat >&2); fi
+    exec "$RB_SU" -g "$RB_UID" "${groups[@]}" "$RB_UID" -c "$cmd"
+}
+
+# guest_login <agent> <command...>: <command> in the guest on this terminal (as <agent> when the agents are separated)
+guest_login() {
+    local agent="$1"
+    shift
+    guest_free
+    if separated; then ( agent_run "$(agent_for "$agent")" "$@" ); return; fi
     # shellcheck disable=SC2046  # the options are a list of words on purpose
     proot-distro login "$DISTRO" $(rb_login_opts) -- "$@"
 }
@@ -120,11 +468,19 @@ pick_tool() {
         opencode) [ "$TOOL_OPENCODE" = on ] || die "OpenCode ist nicht Teil dieser Installation (install.sh --opencode)" ;;
         *) die "unbekanntes Programm: $t (claude, codex oder opencode)" ;;
     esac
+    ! separated || need_agent "$t"
     printf '%s' "$t"
 }
 
+CLAUDE_START=""     # cmd_new: " --new", the next start of Claude Code goes on with no saved conversation
 tool_cmd() {
-    printf 'proot-distro login %s %s -- %s/rootbridge-%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1"
+    local start=""
+    [ "$1" != claude ] || start="$CLAUDE_START"
+    if separated && [ "$1" != apt ]; then
+        printf '%q agent-run %q %s/rootbridge-%s%s' "$self" "$(agent_for "$1")" "$GUEST_BIN" "$1" "$start"
+        return
+    fi
+    printf 'proot-distro login %s %s -- %s/rootbridge-%s%s' "$DISTRO" "$(rb_login_opts)" "$GUEST_BIN" "$1" "$start"
 }
 
 # apt_start: the package upgrade of the guest (rootbridge-apt decides whether it is due), in a tmux session of its own: it
@@ -132,6 +488,8 @@ tool_cmd() {
 # (a stopped dpkg leaves packages half installed). No wake lock of its own: Termux has only one, shared with whatever
 # else holds it (Termux:Boot takes it).
 apt_start() {
+    guest_free
+    separated && return 0     # the system of the guest is root's: its updates are not started by an agent
     tmux has-session -t "=$SESSION-apt" 2>/dev/null && return 0
     tmux new-session -d -s "$SESSION-apt" "$(tool_cmd apt) --background" \
         || echo "Warnung: das Paket-Update konnte nicht gestartet werden" >&2
@@ -143,13 +501,37 @@ session_create() {
     [ -n "$tool" ] || tool="$(default_tool)"
     command -v tmux >/dev/null 2>&1 || die "tmux fehlt (pkg install tmux)"
     session_exists "$tool" && return 0
-    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" && apt_start
+    guest_free
+    prepare_session "$tool"
+    tmux new-session -d -s "$(session_of "$tool")" -n "$tool" "$(tool_cmd "$tool")" || return 1
+    if separated; then      # su or proot that fails at once ends the window with the session: say so
+        sleep 1
+        tmux has-session -t "=$(session_of "$tool")" 2>/dev/null \
+            || die "Die Sitzung von $tool endete sofort (rootbridge shell zeigt den Grund)"
+    fi
+    apt_start
 }
+
+window_exists() { tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1"; }
 
 # window_ensure <tool>: the window of that tool in its running session (a window that ended cleanly is gone)
 window_ensure() {
-    tmux list-windows -t "=$(session_of "$1")" -F '#W' 2>/dev/null | grep -qx "$1" && return 0
+    window_exists "$1" && return 0
+    guest_free
+    prepare_session "$1"
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
+}
+
+# The name of a tool as its widget has it
+tool_label() { case "$1" in claude) echo "Claude" ;; codex) echo "Codex" ;; *) echo "OpenCode" ;; esac; }
+
+# list_entry <name> <folder>: what the session list of Termux shows for this terminal: the name, and the folder below it. A session of a
+# widget (or one named by hand) has its name from Termux, which puts it into the environment; one in which the command was typed has none.
+# The name comes last: a Termux app that does not know names (OSC 1) takes it for the title and shows it in place of the folder.
+list_entry() {
+    [ -t 1 ] || return 0
+    printf '\033]2;%s\007' "$2"
+    [ -n "${SHELL_CMD__SHELL_NAME:-}" ] || printf '\033]1;%s\007' "$1"
 }
 
 cmd_attach() {
@@ -161,6 +543,7 @@ cmd_attach() {
         esac
     done
     tool="$(pick_tool "$tool")" || exit 1
+    guest_free
     daemon_start
     extras_start
     local session
@@ -185,8 +568,32 @@ cmd_attach() {
         else
             echo "Warnung: die Clients der Sitzung sind nicht lesbar, ältere Termux-Fenster bleiben ($clients)" >&2
         fi
-        tmux attach -t "=$session" ${detach[@]+"${detach[@]}"}
+        local rc=0 folder="$WORKDIR"
+        case "$folder" in /root|/root/*) folder="~${folder#/root}" ;; esac
+        list_entry "$(tool_label "$tool")" "$folder"
+        tmux attach -t "=$session" ${detach[@]+"${detach[@]}"} || rc=$?
+        list_entry "" ""    # a typed command leads back to the shell
+        return "$rc"
     fi
+}
+
+# A new conversation in place of the running one, in the same window: there is never a second Claude Code. After /clear Claude Code keeps
+# its Remote Control session with the old title; a new start makes a new one, with the name of the device from CLAUDE_ARGS.
+cmd_new() {
+    local answer
+    [ $# = 0 ] || die "rootbridge new nimmt keine Angaben"
+    pick_tool claude >/dev/null || exit 1
+    guest_free
+    CLAUDE_START=" --new"
+    if window_exists claude; then
+        echo "Claude läuft gerade. Das Gespräch wird beendet, eine laufende Antwort bricht ab. In Claude holt /resume es zurück."
+        read -r -p "Jetzt neu anfangen? [j/N] " answer || echo
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+        daemon_start                # when this or the next one fails the old conversation goes on
+        prepare_session claude
+        tmux respawn-window -k -t "=$SESSION:claude" "$(tool_cmd claude)" || die "Claude ließ sich nicht neu starten"
+    fi
+    cmd_attach claude
 }
 
 cmd_start() {
@@ -198,13 +605,12 @@ cmd_start() {
         esac
     done
     tool="$(pick_tool "$tool")" || exit 1
+    guest_free
     daemon_start
     extras_start
-    [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return 0; }
+    [ "$attach" = 1 ] && [ -t 0 ] && [ -t 1 ] || { session_create "$tool"; return; }
     if ! session_exists "$tool"; then
-        local label="Claude Code"
-        case "$tool" in codex) label="Codex" ;; opencode) label="OpenCode" ;; esac
-        printf '%s startet in %ss - beliebige Taste für die Termux-Shell ' "$label" "$AUTOSTART_DELAY"
+        printf '%s startet in %ss - beliebige Taste für die Termux-Shell ' "$(tool_label "$tool")" "$AUTOSTART_DELAY"
         if read -r -s -n 1 -t "$AUTOSTART_DELAY" _; then
             echo; return 0
         fi
@@ -213,69 +619,240 @@ cmd_start() {
     cmd_attach "$tool"
 }
 
+# The shells that are open: a file for each, named after its process, with the start time of that process (another one may get the number
+# later). su or proot-distro runs below it.
+RB_SHELLS="$HOME/.cache/rootbridge-shells"
+open_shells() {
+    local file pid start
+    for file in "$RB_SHELLS"/*; do
+        [ -f "$file" ] || continue
+        pid="${file##*/}"; start="$(rb_proc_start "$pid")"
+        if [ -n "$start" ] && [ "$start" = "$(cat "$file")" ]; then echo "$pid"; else rm -f "$file"; fi
+    done
+}
+# process_tree <pid>: it and what it started, one pid per line
+process_tree() {
+    local child
+    echo "$1"
+    for child in $(pgrep -P "$1"); do process_tree "$child"; done
+}
+# end_shells <pid...>: as if their windows were closed. TERM is for what is on the side of Termux (it gives the terminal its settings back) and
+# for the programs in the shell; a shell itself ends with HUP. The user number of a separated agent is out of reach here, but its shell ends with its su
+end_shells() {
+    local pid
+    local -a pids
+    mapfile -t pids < <(for pid; do process_tree "$pid"; done)
+    kill -TERM "${pids[@]}" 2>/dev/null
+    sleep 1
+    kill -HUP "${pids[@]}" 2>/dev/null
+}
+
 # A plain guest shell in THIS terminal: no tmux, and no Claude Code session in the background
 # (session_create would start rootbridge-claude: `claude update`, Claude Code, and apt). Only the
-# daemon is started, so that `androidsu` works in the shell.
+# daemon is started, so that `androidsu` works in the shell. ubuntu or debian names the guest, when both are installed; the agents
+# run in DISTRO only, so the other one is never a separated guest.
 cmd_shell() {
-    command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
+    local distro="${1:-$DISTRO}" rc=0
+    [ $# -le 1 ] || die "Aufruf: rootbridge shell [ubuntu|debian]"
+    case "$distro" in "$DISTRO"|ubuntu|debian) ;; *) die "unbekannter Gast: $distro (ubuntu oder debian)" ;; esac
+    if [ "$distro" != "$DISTRO" ] && ! guest_root "$distro" >/dev/null; then
+        echo "${distro^} ist nicht installiert, das ist ${DISTRO^}."
+        distro="$DISTRO"
+    fi
+    guest_free
+    separated || command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
     daemon_start
-    # shellcheck disable=SC2046  # the options are a list of words on purpose
-    exec proot-distro login "$DISTRO" $(rb_login_opts)
+    mkdir -p "$RB_SHELLS" && rb_proc_start "$$" > "$RB_SHELLS/$$"
+    list_entry "${distro^}" ""      # the shell of the guest shows its folder itself
+    trap : HUP TERM                 # the guest ends first and gives the terminal its settings back
+    (
+        if [ "$distro" = "$DISTRO" ] && separated; then agent_run "$(agent_for shell)" /bin/bash -l; fi
+        # shellcheck disable=SC2046  # the options are a list of words on purpose
+        exec proot-distro login "$distro" $(rb_login_opts)
+    ) || rc=$?
+    list_entry "" ""
+    return "$rc"
 }
 
+# agents_idle <check|wait>: no session of the separated agents runs (root sees them, Termux does not); else prints why, exit 1.
+# wait: gives sessions that are just ending some seconds
+agents_idle() {
+    local script out
+    local -a su_args
+    # shellcheck disable=SC2046  # names of agents
+    if app_way; then app_idle "$1" $(rb_separated_agents); return; fi
+    script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || { echo "$script"; return 1; }
+    read -r -a su_args <<< "$SU_ARGS"
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" "$1" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+    # what it says counts, not the exit status: su may report an error after a success
+    [[ "$out" == *"check: keine Sitzung läuft"* ]] || { echo "$out"; return 1; }
+}
+
+# cmd_stop [--yes]: on a terminal it asks first when an agent or a shell is running, with --yes it does not. Without a terminal it ends the agents,
+# and a shell stays open. Exit 3: the answer was no (uninstall.sh stops then)
 cmd_stop() {
-    local t
-    for t in claude codex opencode; do session_exists "$t" && tmux kill-session -t "=$(session_of "$t")"; done
+    local t out i=0 yes=0 answer=""
+    local -a agents=() shells running
+    case "${1:-}" in '') ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge stop [--yes]" ;; esac
+    for t in claude codex opencode; do ! session_exists "$t" || agents+=("$t"); done
+    mapfile -t shells < <(open_shells)   # those of codex-login and the like are not in it: they end by themselves
+    running=("${agents[@]}")
+    [ "${#shells[@]}" = 0 ] || running+=("Shell des Gastes (${#shells[@]} Fenster)")
+    if [ "$yes" = 0 ] && [ "${#running[@]}" -gt 0 ] && [ -t 0 ] && [ -t 1 ]; then
+        echo "Es laufen noch:"
+        printf '  %s\n' "${running[@]}"
+        printf 'Alles beenden? Was darin läuft, endet mit. [j/N] '
+        read -r answer || answer=""
+        case "$answer" in j|J|y|Y) yes=1 ;; *) echo "Nichts beendet, alles läuft weiter" >&2; return 3 ;; esac
+    fi
+    for t in "${agents[@]}"; do tmux kill-session -t "=$(session_of "$t")" 2>/dev/null; done
     daemon_stop
     echo "Session und Daemon gestoppt."
+    if [ "${#shells[@]}" -gt 0 ]; then
+        if [ "$yes" = 1 ]; then end_shells "${shells[@]}"
+        else
+            echo "Noch offen: ${#shells[@]} Fenster mit der Shell des Gastes ($DISTRO). Sicherung, Update und Umschalten gehen erst, wenn es zu ist (dort: exit)."
+            running=()   # no wait for a guest without sessions
+        fi
+    fi
     if tmux has-session -t "=$SESSION-apt" 2>/dev/null; then
         echo "Das Paket-Update läuft noch zu Ende (ansehen: tmux attach -t $SESSION-apt)."
+        return 0
     fi
+    # a tool needs some seconds to end after its window is gone; until then a backup or an update would refuse
+    [ "${#running[@]}" -gt 0 ] || return 0
+    if separated; then
+        out="$(agents_idle wait)" || echo "$out"
+        return 0
+    fi
+    while grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null; do
+        [ "$i" -lt 15 ] || { echo "Es läuft noch eine Sitzung im Gast: alle Fenster schließen."; break; }
+        sleep 1; i=$((i + 1))
+    done
+    return 0
 }
 
-# guest_has <path as seen from Termux>: a file of the guest. The tools in ~/.local/bin are links with an
-# absolute target INSIDE the guest, which does not resolve out here: the link itself counts.
-guest_has() { [ -x "$1" ] || [ -L "$1" ]; }
-
-# status_codex <guest root>: what the Codex part of the guest looks like, read from the files (nothing is started)
-status_codex() {
-    local root="$1" conf="$1/etc/termux-rootbridge.conf"
-    guest_has "$root/root/.local/bin/codex" && echo "  Codex:               ok" || echo "  Codex:               FEHLT"
-    [ -s "$root/root/.codex/auth.json" ] && echo "  Codex-Login:         ok" \
-        || echo "  Codex-Login:         FEHLT (rootbridge codex-login)"
-    if [ "$TOOL_CLAUDE" = on ]; then
-        [ -n "$(ls -d "$root"/root/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ] \
-            && echo "  Codex-Plugin:        ok" || echo "  Codex-Plugin:        FEHLT"
-    fi
+# agent_state <claude|codex|opencode> <guest root, empty inside the guest>: the program of the agent, its login and, for Claude, its hooks,
+# read from the files (nothing is started, no login is shown). It runs here for the shared guest, and as text in the guest of each separated agent
+# (protect_text): so this one and the four below keep to what sh knows, and to TOOL_CODEX and TOOL_OPENCODE
+agent_state() {
+    local home="$2/root" login="FEHLT (in Claude: /login)"
+    [ -n "$2" ] || [ -x /usr/local/bin/androidsu ] || echo "androidsu für $1: FEHLT"
+    case $1 in
+        claude)
+            state_program "Claude Code" "$home/.local/bin/claude"
+            # a key or a cloud service takes the place of the login: only whether its name stands there counts
+            if [ -s "$home/.claude/.credentials.json" ]; then login=ok
+            elif grep -qsE 'apiKeyHelper|primaryApiKey|ANTHROPIC_(API_KEY|AUTH_TOKEN)|CLAUDE_CODE_(OAUTH_TOKEN|USE_)' "$home/.claude.json" \
+                "$home/.claude/settings.json" "$home/.claude/settings.local.json" "$2/etc/termux-rootbridge.conf"; then login="ok, über einen eigenen Schlüssel"; fi
+            echo "Claude-Login: $login"
+            if [ -f "$2/etc/claude-code/managed-settings.json" ]; then echo "Managed Settings: aktiv"
+            elif [ -f "$2/etc/claude-code/managed-settings.json.off" ]; then echo "Managed Settings: AUSGESCHALTET (guard-off)"
+            else echo "Managed Settings: FEHLT"; fi
+            state_review "$2"
+            ! grep -qsx 'MODS=on' "$2/etc/termux-rootbridge.conf" || echo "Plugins: AutoMode, Brewmod"
+            state_plugins "$2"
+            if [ "$TOOL_CODEX" = on ]; then
+                if [ -n "$(ls -d "$home"/.claude/plugins/cache/openai-codex/codex/*/ 2>/dev/null)" ]; then echo "Codex-Plugin: ok"
+                else echo "Codex-Plugin: FEHLT"; fi
+            fi ;;
+        codex)
+            state_program Codex "$home/.local/bin/codex"
+            if [ -s "$home/.codex/auth.json" ]; then echo "Codex-Login: ok"; else echo "Codex-Login: FEHLT (rootbridge codex-login)"; fi ;;
+        opencode)
+            state_program OpenCode "$home/.opencode/bin/opencode"
+            if [ -s "$home/.local/share/opencode/auth.json" ]; then echo "OpenCode-Login: ok"
+            else echo "OpenCode-Login: FEHLT (im OpenCode-Fenster: /connect)"; fi ;;
+    esac
 }
 
-# status_review <guest root>: the pre-commit review of Claude Code's commits (who reviews, switched off or missing)
-status_review() {
-    local root="$1" conf="$1/etc/termux-rootbridge.conf" who
+# state_plugins <guest root>: the installed plugins of Claude Code with their versions, and when they were last brought up to date
+state_plugins() {
+    local when versions
+    if grep -qsx 'PLUGIN_UPDATE=off' "$1/etc/termux-rootbridge.conf"; then echo "Plugin-Update: aus (PLUGIN_UPDATE)"; return; fi
+    when="$(head -n 1 "$1/var/lib/termux-rootbridge/plugin-update-last-success" 2>/dev/null)"
+    when="$([ -z "$when" ] || date -d "@$when" '+%d.%m. %H:%M' 2>/dev/null)"
+    versions="$(sed -n 's/^ *"\([^"@]*\)@[^"]*": \[.*/\1/p; s/^ *"version": "\([^"]*\)".*/\1,/p' "$1/root/.claude/plugins/installed_plugins.json" 2>/dev/null | tr '\n' ' ')"
+    echo "Plugin-Update: ${when:-beim nächsten Start}${versions:+ (${versions%, })}"
+}
+
+# state_program <name> <path>: the tools in ~/.local/bin are links with an absolute target INSIDE the guest, which does not resolve out
+# here: the link itself counts
+state_program() { if [ -x "$2" ] || [ -L "$2" ]; then echo "$1: ok"; else echo "$1: FEHLT"; fi; }
+
+# state_review <guest root>: the pre-commit review of Claude Code's commits (who reviews, switched off or missing)
+state_review() {
+    local conf="$1/etc/termux-rootbridge.conf" who
     who="$(sed -n 's/^REVIEWERS=//p' "$conf" 2>/dev/null | tail -n 1)"
-    if grep -qs 'codex-precommit-review' "$root/etc/claude-code/managed-settings.json"; then
+    who="${who:-codex}"
+    if grep -qs 'codex-precommit-review' "$1/etc/claude-code/managed-settings.json"; then
         if grep -qsx 'CODEX_PRECOMMIT=off' "$conf"; then
-            echo "  Pre-Commit-Review:   AUSGESCHALTET (review-off)"
+            echo "Pre-Commit-Review: AUSGESCHALTET (review-off)"
         else
-            echo "  Pre-Commit-Review:   aktiv: ${who:-codex} (Commits werden ohne Login des Prüfers blockiert)"
+            echo "Pre-Commit-Review: aktiv: $who (Commits werden ohne Login des Prüfers blockiert)"
+            [ -n "$1" ] || state_reviewers "$who"
         fi
-    elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then
-        echo "  Pre-Commit-Review:   AUSGESCHALTET (guard-off)"
+    elif [ -f "$1/etc/claude-code/managed-settings.json.off" ]; then
+        echo "Pre-Commit-Review: AUSGESCHALTET (guard-off)"
     elif [ "$TOOL_CODEX" = on ] || [ "$TOOL_OPENCODE" = on ]; then
-        echo "  Pre-Commit-Review:   FEHLT"
+        echo "Pre-Commit-Review: FEHLT"
     fi
+}
+
+# state_reviewers <codex|opencode|codex,opencode>: a separated Claude calls them with logins of its own home. OpenCode beside Codex only
+# reviews when Codex has no quota left
+state_reviewers() {
+    case ",$1," in *,codex,*)
+        if [ -s /root/.codex/auth.json ]; then echo "Prüfer Codex: Login ok"
+        else echo "Prüfer Codex: Login FEHLT bei Claude (rootbridge codex-login)"; fi ;;
+    esac
+    case ",$1," in *,opencode,*)
+        if [ -s /root/.local/share/claude-reviewer/opencode/auth.json ] || [ -s /root/.local/share/opencode/auth.json ]; then echo "Prüfer OpenCode: Login ok"
+        elif [ "$1" = opencode ]; then echo "Prüfer OpenCode: Login FEHLT bei Claude"
+        else echo "Prüfer OpenCode: kein Login bei Claude, er springt nur ohne Codex-Kontingent ein"; fi ;;
+    esac
 }
 
 # --- voice: PulseAudio with the microphone for the guest (sox in the guest records from it) ---------------------
 VOICE_SOURCE="OpenSL_ES_source"
 voice_running() { pulseaudio --check >/dev/null 2>&1; }
-voice_source() { pactl list short sources 2>/dev/null | grep -q "$VOICE_SOURCE"; }
+# pa_ask <arguments>: pactl waits without end for a PulseAudio that hangs, and with it every start and the installer. Long enough for a slow
+# phone: a server that is taken for one that hangs is started anew
+pa_ask() { timeout -k 5 "${PA_LIMIT:-20}" pactl "$@" 2>/dev/null; }
+# pa_hangs: PulseAudio runs, but does not answer (124: the time was up, 137: and pactl did not end by itself)
+pa_hangs() { local rc=0; voice_running || return 1; pa_ask info >/dev/null || rc=$?; [ "$rc" = 124 ] || [ "$rc" = 137 ]; }
+voice_source() { pa_ask list short sources | grep -q "$VOICE_SOURCE"; }
 voice_load_source() {
-    pactl load-module module-sles-source >/dev/null 2>&1 && pactl set-source-volume "$VOICE_SOURCE" 131072 >/dev/null 2>&1
+    pa_ask load-module module-sles-source >/dev/null && pa_ask set-source-volume "$VOICE_SOURCE" 131072 >/dev/null
+}
+# Up to Android 9 only one app can record, and the source of PulseAudio holds the microphone all the time. So it goes while Claude records through
+# its own app (RB_SOUND_MIC). The file says so to voice_start, which another session may call meanwhile.
+VOICE_APP_MIC="$HOME/.cache/rootbridge-app-microphone"
+voice_in_app() { [ -e "$VOICE_APP_MIC" ] && separated claude; }
+voice_unload_source() { pa_ask unload-module module-sles-source >/dev/null; }
+# voice_leave_source: at each start of Claude, when it is known who records
+voice_leave_source() {
+    if [ "$RB_SOUND_MIC" = on ]; then
+        mkdir -p "${VOICE_APP_MIC%/*}" && : > "$VOICE_APP_MIC"
+        voice_unload_source || true
+    elif [ -e "$VOICE_APP_MIC" ]; then
+        rm -f "$VOICE_APP_MIC"
+        if [ "$VOICE" = on ] && voice_running && ! voice_source; then voice_load_source || true; fi
+    fi
+}
+# voice_take_back: the app of Claude does not record any more (separation off), so PulseAudio gets the microphone back. Termux needs the
+# permission for it itself. A PulseAudio that does not run gets it with the next session
+voice_take_back() {
+    [ "$VOICE" = on ] && voice_running || return 0
+    if ! pa_hangs; then
+        RB_SOUND_MIC="" voice_leave_source
+        ! voice_source || return 0
+    fi
+    echo "Das Mikrofon fehlt Termux noch: rootbridge voice grant, dann rootbridge voice start"
 }
 # mic_state: 0 a source for recording is loaded (any source but the monitors of the outputs), 1 none, 2 PulseAudio could
 # not be asked
-mic_state() { local l; l="$(pactl list short sources 2>/dev/null)" || return 2; cut -f2 <<< "$l" | grep -qv '\.monitor$'; }
+mic_state() { local l; l="$(pa_ask list short sources)" || return 2; cut -f2 <<< "$l" | grep -qv '\.monitor$'; }
 # voice_pids: the PulseAudio servers of Termux itself, one pid per line. A process of that name in the guest runs under proot,
 # which traces it (TracerPid in /proc/<pid>/status): that one is not ours and stays. Fails when pgrep fails (1 is "none") or
 # the status of a process that still exists cannot be read (a pid that is gone meanwhile is skipped).
@@ -321,6 +898,7 @@ voice_end_all() {
 # --check does not know, means: end them all, then start one.
 voice_start() {
     local pids n=0 restart=no st=0 playback="$HOME/.cache/rootbridge-pulse-playback-only"
+    if [ "$VOICE" = on ]; then app_sound_set on; else app_sound_set play; fi
     command -v pulseaudio >/dev/null 2>&1 || return 0
     # when the servers cannot be listed, nothing is ended (as before: --check decides)
     if pids="$(voice_pids)"; then n="$(printf '%s' "$pids" | grep -c .)"; fi
@@ -330,6 +908,7 @@ voice_start() {
     if [ "$n" -gt 0 ]; then
         if [ "$VOICE" != on ] && [ "$pids" != "$(cat "$playback" 2>/dev/null)" ]; then restart=yes; fi
         if [ "$VOICE" = on ] && [ -s "$playback" ]; then restart=yes; fi
+        if pa_hangs; then restart=yes; fi
     fi
     if [ "$n" -gt 1 ] || { [ "$n" -gt 0 ] && ! voice_running; } || [ "$restart" = yes ]; then
         if ! voice_end_all; then   # no further server next to it: the session starts without the microphone
@@ -340,16 +919,17 @@ voice_start() {
     fi
     if [ "$VOICE" != on ]; then
         if ! voice_running; then
-            pulseaudio --start --exit-idle-time=-1 --disallow-module-loading >/dev/null 2>&1 \
+            timeout -k 5 30 pulseaudio --start --exit-idle-time=-1 --disallow-module-loading >/dev/null 2>&1 \
                 || { echo "rootbridge: PulseAudio startet nicht (nur Vorlesen; siehe pulseaudio -v)" >&2; return 1; }
             mkdir -p "$(dirname "$playback")" && voice_pids > "$playback"
         fi
     else
         rm -f "$playback"
-        voice_running || pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 \
+        voice_running || timeout -k 5 30 pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 \
             || { echo "rootbridge: PulseAudio startet nicht (siehe pulseaudio -v)" >&2; return 1; }
     fi
     command -v pactl >/dev/null 2>&1 || return 0
+    if pa_hangs; then echo "rootbridge: PulseAudio läuft, antwortet aber nicht" >&2; return 1; fi
     if [ "$VOICE" != on ]; then
         # the microphone source comes only from a default.pa: ours has none for reading aloud only; one of your own may
         mic_state || st=$?
@@ -367,6 +947,8 @@ voice_start() {
             fi
             return 1
         fi
+    elif voice_in_app; then
+        voice_unload_source || true   # a server that has just started loaded it (default.pa)
     elif ! voice_source; then
         # the source is missing when Android's microphone permission was not there at the first start (a server that cannot
         # load modules, from reading aloud only, the installer restarts when it switches dictation on)
@@ -378,11 +960,36 @@ voice_start() {
 
 # Android's microphone permission for Termux: a runtime permission, so it is gone with every new installation of the app.
 # All Termux apps share one user id, and only the Termux:API app declares RECORD_AUDIO (the app itself does not): the grant goes
-# to it first, then to the app as a fallback (a build that declares it too). Needs root (the root manager asks); that is why
-# this is a command of its own and not hidden in a start.
+# to it first, then to the app as a fallback (a build that declares it too). First the normal way, Android's own question, which
+# Termux:API opens by itself; root only when that does not work (the root manager asks, so this is a command of its own and not
+# hidden in a start).
+# voice_grant_dialog: 0 when the permission is there, after Android asked for it if need be; 1 when Android could not ask (no
+# Termux:API), 2 when it asked and the permission is still missing
+voice_grant_dialog() {
+    command -v termux-microphone-record >/dev/null 2>&1 || return 1
+    local answer
+    answer="$(timeout 15 termux-microphone-record -i 2>/dev/null </dev/null)" && [ -n "$answer" ] || return 1
+    [[ "$answer" == *"grant the following permission"* ]] || return 0
+    [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ] || return 2
+    read -r -p "Android fragt jetzt nach dem Mikrofon: bitte erlauben, dann hier Enter drücken. " answer || return 2
+    answer="$(timeout 15 termux-microphone-record -i 2>/dev/null </dev/null)" && [ -n "$answer" ] \
+        && [[ "$answer" != *"grant the following permission"* ]] || return 2
+}
+# voice_grant [--root]: a "no" in Android's question stands; only --root sets the permission without asking there
 voice_grant() {
-    local pkg granted=""
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - die Mikrofon-Berechtigung braucht Root: ${RB_SU}"
+    local pkg granted="" asked=0 settings="in den Einstellungen, Apps, Termux:API, Berechtigungen, Mikrofon"
+    case "${1:-}" in
+        --root) ;;
+        "") voice_grant_dialog || asked=$?
+            case "$asked" in
+                0) echo "Mikrofon-Berechtigung für Termux ist da."
+                   voice_start   # a server that runs already gets the source loaded (voice_load_source)
+                   return ;;
+                2) die "das Mikrofon ist nicht erlaubt. Ändern: $settings; mit Root auch  rootbridge voice grant --root" ;;
+            esac ;;
+        *) die "voice grant [--root]" ;;
+    esac
+    need_root "das Mikrofon erlauben: App Termux:API installieren, dann rootbridge voice grant; oder $settings"
     for pkg in com.termux.api com.termux; do
         # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
         if timeout 60 "$RB_SU" $SU_ARGS "pm grant $pkg android.permission.RECORD_AUDIO" </dev/null; then granted=1; break; fi
@@ -397,7 +1004,15 @@ voice_grant() {
 # force-stopped (Settings, App info), and the long press then does nothing. Setting and reading the role need root.
 voice_assistant() {
     local role=android.app.role.ASSISTANT holders
-    command -v "$RB_SU" >/dev/null 2>&1 || die "kein su gefunden - die Assistenten-Rolle braucht Root: ${RB_SU}"
+    if ! rb_have_root; then
+        case "${1:-status}" in
+            on) open_settings android.settings.VOICE_INPUT_SETTINGS "Bitte als digitalen Assistenten Termux wählen (Einstellungen, Apps, Standard-Apps, App für digitalen Assistenten)." ;;
+            off) open_settings android.settings.VOICE_INPUT_SETTINGS "Bitte einen anderen digitalen Assistenten wählen, oder keinen (Einstellungen, Apps, Standard-Apps)." ;;
+            status) die "kein Root auf diesem Telefon - der Assistent steht in den Einstellungen, Apps, Standard-Apps" ;;
+            *) die "voice assistant: on | off | status" ;;
+        esac
+        return
+    fi
     # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
     case "${1:-status}" in
         on)
@@ -422,8 +1037,8 @@ voice_assistant() {
 }
 
 voice_status() {
-    command -v pulseaudio >/dev/null 2>&1 || { echo "PulseAudio:    nicht installiert (pkg install pulseaudio)"; return 0; }
-    local pids n=0
+    command -v pulseaudio >/dev/null 2>&1 || { echo "PulseAudio:    FEHLT, nicht installiert (pkg install pulseaudio)"; return 0; }
+    local pids n=0 trouble
     if pids="$(voice_pids)"; then n="$(printf '%s' "$pids" | grep -c .)"; else echo "  WARNUNG:     pgrep -x pulseaudio schlug fehl"; fi
     if voice_running; then
         echo "PulseAudio:    läuft"
@@ -434,7 +1049,16 @@ voice_status() {
     fi
     if [ "$n" -gt 1 ]; then echo "  WARNUNG:     $n PulseAudio-Server laufen, das hält das Mikrofon an (rootbridge voice start räumt auf)"; fi
     voice_running || return 0
-    if voice_source; then echo "Mikrofon:      ok ($VOICE_SOURCE)"; else echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"; fi
+    if pa_hangs; then echo "  WARNUNG:     PulseAudio antwortet nicht (rootbridge voice start startet ihn neu)"; return 0; fi
+    if voice_source; then echo "Mikrofon:      ok ($VOICE_SOURCE)"
+    elif voice_in_app; then
+        echo "Mikrofon:      über die App von Claude"
+        # when and why it failed the last time (version 5 of the app)
+        trouble="$(APP_LIMIT="${APP_LIMIT:-20}" app_ask claude info 2>/dev/null)" || echo "  WARNUNG:     die App von Claude gibt keine Auskunft"
+        trouble="$(sed -n 's/.*"microphoneTrouble":"\([^"]*\)".*/\1/p' <<< "$trouble")"
+        [ -z "$trouble" ] || echo "  letzter Ausfall: $trouble"
+    elif [ "$VOICE" = on ]; then echo "Mikrofon:      FEHLT (rootbridge voice grant, dann voice start)"
+    else echo "Mikrofon:      aus, nur Vorlesen (--no-voice)"; fi
 }
 
 # voice_speak <on|off|toggle|stop|status>: the switch for reading aloud is the file speak-off in the bridge directory
@@ -450,30 +1074,52 @@ speak_flag() {
 # voice_speak: the switches of reading aloud in the bridge directory: speak-off (nothing is read) and speak-first (the hook
 # reads only a short version of an answer: first paragraph and the paragraph of the last question)
 voice_speak() {
-    local off="$BRIDGE_DIR/speak-off" first="$BRIDGE_DIR/speak-first"
+    local off="$BRIDGE_DIR/speak-off" first="$BRIDGE_DIR/speak-first" now_off now_first xdir="$RB_SEPARATION_DIR/bridge/claude"
+    # what is on: the state in the exchange folder of claude when there is one (the guest can switch there too), else here
+    now_off="$off"; now_first="$first"
+    if separated claude && [ -d "$xdir" ] && [ ! -L "$xdir" ]; then now_off="$xdir/speak-off"; now_first="$xdir/speak-first"; fi
     case "$1" in
-        on)     rm -f "$off" || die "voice speak on: $off ließ sich nicht entfernen"; echo "Vorlesen: an" ;;
-        off)    speak_flag "$off"; rb_speak_stop; echo "Vorlesen: aus" ;;
-        toggle) if [ -e "$off" ]; then voice_speak on; else voice_speak off; fi ;;
+        on)     rm -f "$off" || die "voice speak on: $off ließ sich nicht entfernen"
+                rb_exchange_each rb_exchange_flag_clear speak-off; echo "Vorlesen: an" ;;
+        off)    speak_flag "$off"; rb_exchange_each rb_exchange_flag_set speak-off; rb_speak_stop; echo "Vorlesen: aus" ;;
+        toggle) if [ -e "$now_off" ]; then voice_speak on; else voice_speak off; fi ;;
         stop)   rb_speak_stop ;;
-        first)  speak_flag "$first"; echo "Vorlesen: nur die Kurzfassung" ;;
-        all)    rm -f "$first" || die "voice speak all: $first ließ sich nicht entfernen"; echo "Vorlesen: die ganze Antwort" ;;
-        status) if [ -e "$off" ]; then echo "Vorlesen: aus"
-                elif [ -e "$first" ]; then echo "Vorlesen: an, nur die Kurzfassung"
+        first)  speak_flag "$first"; rb_exchange_each rb_exchange_flag_set speak-first; echo "Vorlesen: nur die Kurzfassung" ;;
+        all)    rm -f "$first" || die "voice speak all: $first ließ sich nicht entfernen"
+                rb_exchange_each rb_exchange_flag_clear speak-first; echo "Vorlesen: die ganze Antwort" ;;
+        status) if [ -e "$now_off" ]; then echo "Vorlesen: aus"
+                elif [ -e "$now_first" ]; then echo "Vorlesen: an, nur die Kurzfassung"
                 else echo "Vorlesen: an"; fi ;;
         *) die "voice speak: on | off | toggle | stop | first | all | status" ;;
     esac
 }
 
+# headset: on a locked phone Android starts a voice search of its own on a long press of the headset key, and its question for the app does
+# not show there. So it comes up here. The app chosen starts at once: only without a session of Claude, or it would record and send that.
+# Android does not tell Termux beforehand whether it asks or which app is chosen already (pm query-activities fails there): so this says it and asks first.
+voice_headset() {
+    local answer
+    ! rb_have_root || die "Mit Root liest Rootbridge die Headset-Taste selbst: bash install.sh --headset"
+    ! session_exists claude || die "Claude würde dabei zuhören: erst rootbridge stop, dann rootbridge voice headset"
+    echo "Headset-Taste bei gesperrtem Handy: Android startet jetzt seine Sprachsuche und fragt nach der App. 'Termux push to talk' und 'Immer' wählen."
+    echo "Ist schon eine andere App gewählt, fragt Android nicht: Sie öffnet sich und hört zu. Dann in den Einstellungen unter Apps, diese App,"
+    echo "'Standardmäßig öffnen' die Standardeinstellungen löschen und noch einmal: rootbridge voice headset"
+    read -r -p "Jetzt starten? [j/N] " answer || echo
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert. Später: rootbridge voice headset"; return 0 ;; esac
+    open_settings android.speech.action.VOICE_SEARCH_HANDS_FREE "Androids Sprachsuche ist gestartet."
+}
+
 cmd_voice() {
     case "${1:-}" in
         start)  local rc=0; voice_start || rc=$?; voice_status; return "$rc" ;;
-        stop)   voice_end_all || die "PulseAudio läuft noch oder pgrep schlug fehl: $(voice_pids | tr '\n' ' ')"; echo "PulseAudio gestoppt." ;;
+        stop)   app_sound_set off || die "Die App eines Agenten gibt den Ton nicht frei. In den Android-Einstellungen beenden (Apps, Rootbridge claude)"
+                voice_end_all || die "PulseAudio läuft noch oder pgrep schlug fehl: $(voice_pids | tr '\n' ' ')"; echo "PulseAudio gestoppt." ;;
         status) voice_status ;;
-        grant)  voice_grant ;;
+        grant)  voice_grant "${@:2}" ;;
         assistant) voice_assistant "${2:-status}" ;;
+        headset) voice_headset ;;
         speak)  voice_speak "${2:-status}" ;;
-        *) die "voice: start | stop | status | grant | assistant | speak" ;;
+        *) die "voice: start | stop | status | grant | assistant | headset | speak" ;;
     esac
 }
 
@@ -481,6 +1127,7 @@ cmd_voice() {
 # of a wired headset: HEADSET=on); empty when none is
 key_readers() {
     local readers=""
+    rb_have_root || return 0   # they read the keys as root
     [ "$SIDEKEY" = on ] && readers="sidekey-ptt"
     # HEADSET not decided yet: it follows SIDEKEY, like install.sh
     if [ "$HEADSET" = on ] || { [ -z "$HEADSET" ] && [ "$SIDEKEY" = on ]; }; then readers="${readers:+$readers }headset-ptt"; fi
@@ -498,92 +1145,220 @@ keys_start() {
     return 0
 }
 
-# what runs next to a session: PulseAudio (VOICE=on or SPEAK=on) and the key readers (SIDEKEY=on, HEADSET=on)
+# what runs next to a session: PulseAudio (VOICE=on or SPEAK=on) and the key readers (SIDEKEY=on, HEADSET=on). VOICE=on also takes the wake
+# lock of Termux: while the phone sleeps, a long press on the headset key would not get through. `stop` leaves it, others may need it (apt_start)
 extras_start() {
+    [ "$VOICE" != on ] || termux-wake-lock 2>/dev/null
     if rb_audio; then voice_start || true; fi   # the session starts anyway (voice_start said why)
     keys_start
 }
 
-cmd_status() {
-    local pid root reader
-    echo "rootbridge $VERSION"
-    if pid="$(daemon_pid)"; then
-        echo "Daemon:       läuft (PID $pid)"
-    else
-        echo "Daemon:       gestoppt"
-    fi
-    local t shown=""
-    for t in claude codex opencode; do session_exists "$t" && shown="$shown '$(session_of "$t")'"; done
-    if [ -n "$shown" ]; then echo "Session:     $shown läuft"; else echo "Session:      keine"; fi
-    if [ "$GUEST_ISOLATE" = on ]; then echo "Gast:         abgeschottet (nur ~/.rootbridge sichtbar)"; else echo "Gast:         NICHT abgeschottet (GUEST_ISOLATE=off): Root-Dialog umgehbar"; fi
-    if root="$(guest_root)"; then
-        echo "Gast ($DISTRO):"
-        [ -x "$root$GUEST_BIN/androidsu" ] && echo "  androidsu:           ok" || echo "  androidsu:           FEHLT"
-        if [ "$TOOL_CLAUDE" = on ]; then
-            guest_has "$root/root/.local/bin/claude" && echo "  Claude Code:         ok" || echo "  Claude Code:         FEHLT"
-            if [ -f "$root/etc/claude-code/managed-settings.json" ]; then
-                echo "  Managed Settings:    aktiv"
-            elif [ -f "$root/etc/claude-code/managed-settings.json.off" ]; then
-                echo "  Managed Settings:    AUSGESCHALTET (guard-off)"
-            else
-                echo "  Managed Settings:    FEHLT"
-            fi
-        else
-            echo "  Claude Code:         nicht Teil der Installation (--no-claude)"
-        fi
-        if [ "$TOOL_CODEX" = on ]; then
-            status_codex "$root"
-        else
-            echo "  Codex:               nicht Teil der Installation (--no-codex)"
-        fi
-        if [ "$TOOL_CLAUDE" = on ]; then
-            status_review "$root"
-            grep -qsx 'MODS=on' "$root/etc/termux-rootbridge.conf" \
-                && echo "  Plugins:             AutoMode und Brewmod (Claude Code lädt sie beim Start)"
-        fi
-        if [ "$TOOL_OPENCODE" = on ]; then
-            guest_has "$root/root/.opencode/bin/opencode" && echo "  OpenCode:            ok" || echo "  OpenCode:            FEHLT"
-            [ -s "$root/root/.local/share/opencode/auth.json" ] && echo "  OpenCode-Login:      ok" \
-                || echo "  OpenCode-Login:      FEHLT (im OpenCode-Fenster: /connect)"
-        fi
-    else
-        echo "Gast ($DISTRO):    nicht gefunden"
-    fi
-    if rb_audio; then
-        echo "Sprache (/voice, Vorlesen):"
-        voice_status | sed 's/^/  /'
-        command -v ptt >/dev/null 2>&1 && echo "  ptt:           ok" || echo "  ptt:           FEHLT"
-        voice_speak status | sed 's/^Vorlesen: /  Vorlesen:      /'
-    else
-        echo "Sprache:      nicht Teil der Installation (--no-voice, --no-speak)"
-    fi
-    for reader in $(key_readers); do
-        if pgrep -f "$reader" >/dev/null 2>&1; then echo "Tasten:       $reader läuft"; else echo "Tasten:       $reader gestoppt (rootbridge start)"; fi
+# status_rows: "Name: value" lines on the input, aligned. A value with a word in capitals (FEHLT, NICHT ...) is a problem: the line gets a "!", and
+# status names it once more at the end (STATUS_TODO)
+status_rows() {
+    local line name value mark pad
+    while IFS= read -r line; do
+        read -r name <<< "${line%%:*}"; read -r value <<< "${line#*:}"
+        case "$value " in
+            *FEHLT*|*FEHLER*|*NICHT*|*AUSGESCHALTET*) mark="!"; STATUS_TODO+=("$name: $value") ;;
+            *) mark=" " ;;
+        esac
+        case $name in WARNUNG) mark="!"; STATUS_TODO+=("$value") ;; esac
+        pad=$((18 - ${#name}))   # %-19s would count the bytes, and an umlaut has two
+        printf '%s %s:%*s %s\n' "$mark" "$name" "$((pad > 0 ? pad : 0))" "" "$value"
     done
-    if [ -f "$BRIDGE_DIR/audit.log" ]; then
-        echo "Letzte Audit-Einträge:"
-        tail -n 5 "$BRIDGE_DIR/audit.log" | sed 's/^/  /'
+}
+
+# status_running: the daemon, the sessions and the key readers. Without a session nothing of it has to run
+status_running() {
+    local t reader shown="" later="startet mit der nächsten Sitzung"
+    for t in claude codex opencode; do ! session_exists "$t" || shown+="${shown:+, }$t"; done
+    echo "Sitzungen: ${shown:-keine}"
+    [ -z "$shown" ] || later="läuft NICHT (rootbridge start)"
+    if daemon_pid > /dev/null; then echo "Daemon: läuft"; else echo "Daemon: $later"; fi
+    for reader in $(key_readers); do
+        if pgrep -f "$reader" >/dev/null 2>&1; then echo "$reader: läuft"; else echo "$reader: $later"; fi
+    done
+}
+
+# status_guard: what keeps the agents away from Android and from their own rules
+status_guard() {
+    if rb_have_root; then echo "Root: verfügbar, jede Anfrage fragt dich"
+    else echo "Root: keins gefunden, alles andere läuft (Telefon doch gerootet: bash install.sh --root)"; fi
+    if [ "$GUEST_ISOLATE" = on ]; then echo "Gast: abgeschottet"; else echo "Gast: NICHT abgeschottet (GUEST_ISOLATE=off), der Root-Dialog lässt sich umgehen"; fi
+    if separated; then
+        echo "Trennung: an ($(rb_separated_agents | tr '\n' ' ' | sed 's/ $//'))"
+        status_protected
+    else
+        echo "Trennung: aus, alle Agenten teilen sich den Gast"
     fi
+}
+
+# status_check: protect check for the status, once for all sections: STATUS_CHECK is what it says, STATUS_CHECK_RC how it ended. In a process of
+# its own: an error there does not end the status, and neither does an agent that does not answer
+status_check() {
+    STATUS_CHECK_RC=0
+    STATUS_CHECK="$(RB_AGENT_STATE=1 timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect check < /dev/null 2>&1)" || STATUS_CHECK_RC=$?
+}
+
+# status_protected: the protected files, tried as each agent (status_check), and with root whether they are immutable
+status_protected() {
+    local out line agent=""
+    case $STATUS_CHECK_RC in   # a check that failed always counts, whatever its lines below say
+        0) ;;
+        124) echo "Schutz: NICHT fertig geprüft, keine Antwort in ${RB_STATUS_LIMIT:-90} Sekunden (rootbridge protect check)" ;;
+        *) echo "Schutz: NICHT für alle Agenten bestätigt (rootbridge protect check)" ;;
+    esac
+    while IFS= read -r line; do
+        # "<agent>: <what>", more lines of the same agent, or before the first agent why nothing was checked
+        if [[ "$line" =~ ^(claude|codex|opencode):\ (.*)$ ]]; then agent="${BASH_REMATCH[1]}"; line="${BASH_REMATCH[2]:-nicht geprüft: keine Antwort}"; fi
+        case $line in ""|"@ "*) continue ;; esac   # @: status_agents
+        if [ -z "$agent" ]; then echo "Schutz: NICHT geprüft: $line"; else echo "Schutz $agent: ${line/#nicht geprüft/NICHT geprüft}"; fi
+    done <<< "$STATUS_CHECK"
+    ! app_way || return 0   # there the files lie in the app
+    out="$(timeout "${RB_STATUS_LIMIT:-90}" bash "$self" protect status < /dev/null 2>&1)" || { echo "Unveränderbar: NICHT geprüft: $(head -n 1 <<< "$out")"; return 0; }
+    line="$(sed -n 's/^protected=\([0-9]*\) immutable=\([0-9]*\)$/\1 \2/p' <<< "$out")"
+    case "$line" in   # none is no problem by itself: not every file system knows the mark, and the check above says whether the files hold
+        *" 0") echo "Unveränderbar: nein, Besitzer und Rechte schützen (einschalten: rootbridge protect on)" ;;
+        "${line% *} ${line% *}") echo "Unveränderbar: ja" ;;
+        *) echo "Unveränderbar: NICHT alle Dateien, ${line#* } von ${line% *} (rootbridge protect on)" ;;
+    esac
+}
+
+# status_agents: programs and logins of the separated agents, each read in its own home (status_check). One that said nothing is not fine
+status_agents() {
+    local agent lines
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        lines="$(sed -n "/^$agent: /,/^\(claude\|codex\|opencode\): /{ s/^$agent: @ /@ /; s/^@ //p; }" <<< "$STATUS_CHECK")"
+        printf '%s\n' "${lines:-Home von $agent: NICHT geprüft}"
+    done < "$RB_SEPARATION_FLAG"
+}
+
+# status_apps: the app of each separated agent with its number (versionCode), and whether it is the one of this Rootbridge
+status_apps() {
+    local agent file shown="" old="" note="aktuell"
+    apps_lib
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        file="$(app_file "$RB_AGENT_PACKAGE.$agent")"
+        if [ -z "$file" ]; then shown+="${shown:+, }$agent FEHLT"; continue; fi
+        shown+="${shown:+, }$agent $(app_version "$file" || echo "?")"
+        case "$(app_state "$agent" "$(current_app_sum "$agent" 2>/dev/null)")" in
+            aktuell) ;;
+            neuer) note="neuer als die dieser Rootbridge" ;;
+            *) old+=" $agent" ;;
+        esac
+    done < "$RB_SEPARATION_FLAG"
+    [ -z "$old" ] || note="NICHT aktuell:$old. Erneuern: rootbridge agents-renew --update"
+    echo "Agenten-Apps: $shown ($note)"
+}
+
+# status_guest <guest root>: the programs and logins in the shared guest
+status_guest() {
+    if [ -x "$1$GUEST_BIN/androidsu" ]; then echo "androidsu: ok"; else echo "androidsu: FEHLT"; fi
+    if [ "$TOOL_CLAUDE" = on ]; then agent_state claude "$1"; else echo "Claude Code: nicht Teil der Installation (--no-claude)"; fi
+    if [ "$TOOL_CODEX" = on ]; then agent_state codex "$1"; else echo "Codex: nicht Teil der Installation (--no-codex)"; fi
+    [ "$TOOL_OPENCODE" != on ] || agent_state opencode "$1"
+}
+
+# status_last: the last lines of the audit log, each cut to one line of the screen
+status_last() {
+    local when what code detail
+    tail -n 3 "$BRIDGE_DIR/audit.log" | while IFS=$'\t' read -r when what code detail; do
+        [ "$code" = 0 ] || what+=" ($code)"
+        echo "  ${when:8:2}.${when:5:2}. ${when:11:5}  $what  ${detail:0:40}"
+    done
+}
+
+# cmd_status: all that there is to ask for, in one command. What needs the user is marked with "!" and stands once more at the end
+cmd_status() {
+    local root i STATUS_CHECK="" STATUS_CHECK_RC=0
+    local -a STATUS_TODO=()
+    echo "rootbridge $VERSION"
+    echo; echo "Läuft gerade"
+    status_rows < <(status_running)
+    echo; echo "Schutz"
+    ! separated || status_check
+    status_rows < <(status_guard)
+    if separated; then echo; echo "Agenten, jeder im eigenen Home"; status_rows < <(status_apps; status_agents); fi
+    echo; echo "$(! separated || echo "Gemeinsamer ")Gast ($DISTRO)"
+    if ! root="$(guest_root)"; then status_rows <<< "Gast: FEHLT ($DISTRO nicht gefunden)"
+    elif separated; then status_rows <<< "Vorlage für Updates: vorhanden (rootbridge update guest)"
+    else status_rows < <(status_guest "$root"); fi
+    echo; echo "Sprache (/voice, Vorlesen)"
+    if rb_audio; then
+        status_rows < <(voice_status; command -v ptt >/dev/null 2>&1 && echo "ptt: ok" || echo "ptt: FEHLT"; voice_speak status)
+    else
+        status_rows <<< "Sprache: nicht Teil der Installation (--no-voice, --no-speak)"
+    fi
+    if [ -f "$BRIDGE_DIR/audit.log" ]; then echo; echo "Zuletzt (alles: $BRIDGE_DIR/audit.log)"; status_last; fi
+    echo
+    if [ "${#STATUS_TODO[@]}" = 0 ]; then echo "Alles in Ordnung."; return 0; fi
+    echo "Zu tun:"
+    for i in "${!STATUS_TODO[@]}"; do echo "  $((i + 1)). ${STATUS_TODO[i]}"; done
 }
 
 cmd_login() {
     local server="${1:-}"
     [[ "$server" =~ ^[A-Za-z0-9._:-]+$ ]] || die "Aufruf: rootbridge login <mcp-server>"
     daemon_start
-    guest_login bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; claude mcp login "$1"' _ "$server"
+    guest_login claude bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; claude mcp login "$1"' _ "$server"
 }
 
 # codex-login [args]: `codex login` with the browser hand-off (the link opens in Android's browser; the
 # redirect to localhost reaches the guest because proot shares the phone's network). On a device without
 # a usable browser: rootbridge codex-login --device-auth
+# With the separation each home that needs a login gets its own; where one is stored already, you are asked
 cmd_codex_login() {
     [ "$TOOL_CODEX" = on ] || die "Codex ist in dieser Installation abgeschaltet (install.sh --no-codex)"
-    local a
+    local a withkey=0 key="" ask=0 n=0
+    local -a homes=()
     for a in "$@"; do
         [[ "$a" =~ ^--?[A-Za-z0-9-]+$ ]] || die "Aufruf: rootbridge codex-login [--device-auth] [--with-api-key]"
+        [ "$a" != --with-api-key ] || withkey=1
     done
     daemon_start
-    guest_login bash -lc 'export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; codex login "$@"' _ "$@"
+    if [ "$withkey" = 1 ]; then      # read once: every login below gets the key on its standard input
+        [ ! -t 0 ] || die "--with-api-key liest den Schlüssel von der Standardeingabe, zum Beispiel: printenv OPENAI_API_KEY | rootbridge codex-login --with-api-key"
+        key="$(cat)"
+    fi
+    if ! separated; then codex_login_as codex "$@"; return; fi
+    # each home has a login of its own: Codex's, and Claude's (its review hook calls Codex from there)
+    if separated codex; then homes+=(codex); fi
+    if separated claude && [ "$TOOL_CLAUDE" = on ]; then
+        # REVIEWERS of the guest, as root reads it: the key goes to Claude's home only when Codex reviews the commits
+        agent_prepare claude
+        case " $RB_REVIEWERS " in
+            *" codex "*) homes+=(claude) ;;
+            *) echo "Codex prüft die Commits in Claude Code nicht (REVIEWERS): dort ist kein Login nötig." ;;
+        esac
+    fi
+    [ "${#homes[@]}" -gt 0 ] || die "Kein Home braucht ein Codex-Login: es gibt keine App für Codex, und Claude ruft Codex nicht auf (rootbridge agents-install; REVIEWERS)"
+    if [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; then ask=1; fi    # not when a key comes on the standard input
+    for a in "${homes[@]}"; do
+        n=$((n + 1))
+        if [ "$a" = codex ]; then echo "Codex-Anmeldung $n von ${#homes[@]}: für Codex selbst"
+        else echo "Codex-Anmeldung $n von ${#homes[@]}: für die Prüfung der Commits in Claude Code (sein Home hat ein eigenes Login)"; fi
+        codex_login_as "$a" "$@" || return
+    done
+}
+
+# codex_login_as <agent> [args]: `codex login` as that agent (withkey, key and ask are those of cmd_codex_login). Codex only knows
+# that a login is stored, not whether OpenAI still takes it: so it is you who decides
+codex_login_as() {
+    local agent="$1" script='export PATH="$HOME/.local/bin:$PATH" BROWSER=/usr/local/bin/rootbridge-open; '
+    shift
+    [ "$ask" = 0 ] || script+='if codex login status >/dev/null 2>&1; then
+        read -r -p "Hier ist schon eine Anmeldung gespeichert. Neu anmelden, zum Beispiel weil sie nicht mehr gilt? [j/N] " answer
+        case $answer in [jJyY]*) ;; *) echo "Die Anmeldung bleibt."; exit 0 ;; esac
+    fi; '
+    script+='codex login "$@"'
+    if [ "$withkey" = 1 ]; then
+        printf '%s\n' "$key" | guest_login "$agent" bash -lc "$script" _ "$@"
+    else
+        guest_login "$agent" bash -lc "$script" _ "$@"
+    fi
 }
 
 # review-off | review-on (also codex-off | codex-on): switch the pre-commit review off / on again. Only you can do this: the
@@ -622,6 +1397,23 @@ cmd_guard() {   # guard-off | guard-on
     rb_audit "GUARD-$1" 0 "$f"
 }
 
+# emergency_switch <cmd_codex_precommit|cmd_guard> <off|on>: both change the shared guest, which is the source for the separated agents
+# too. With root the change then goes into their copy as with rootbridge update guest; without root their apps get the configuration
+# of the shared guest at each start, but the hooks lie in the apps, where only another app changes them.
+emergency_switch() {
+    local out
+    if separated && ! app_way; then
+        need_root "ohne Root lässt sich der Gast der Agenten nicht ändern"
+        guest_free
+        out="$(agents_idle check)" || die "$out"     # before anything is changed
+    elif separated && [ "$1" = cmd_guard ]; then
+        die "Ohne Root liegen die Hooks fest in den Apps der Agenten und lassen sich nicht abschalten. Nur die Prüfung vor dem Commit: rootbridge review-off. Ganz ohne die Apps: rootbridge separation off"
+    fi
+    "$1" "$2"
+    separated && ! app_way || return 0
+    ( cmd_update guest ) || die "Bei den Agenten ist die Änderung noch nicht angekommen: rootbridge update guest"
+}
+
 # Claude Code theme "Auto epaper" (custom:epaper, ~/.claude/themes/epaper.json in the guest).
 # Claude Code's own "auto" only picks "light" or "dark", so the tmux hooks client-light-theme /
 # client-dark-theme call this when Termux reports a change between light and dark (DECSET 2031).
@@ -630,26 +1422,20 @@ cmd_guard() {   # guard-off | guard-on
 # and switches live; THEME_RESTART=on (fallback) restarts it with claude --continue.
 # THEME_FOLLOW=off switches this off. Prints nothing and changes nothing without the file.
 cmd_theme() {
-    local want="${1:-}" root f cur variant new tmp
+    local want="${1:-}" root rc
     case "$want" in light|dark) ;; *) die "rootbridge theme light|dark" ;; esac
     [ "$THEME_FOLLOW" = on ] || return 0
-    root="$(guest_root)" || return 0
-    f="$root/root/.claude/themes/epaper.json"
-    [ -f "$f" ] || return 0
-    cur="$(grep -o '"base"[[:space:]]*:[[:space:]]*"[a-z-]*"' "$f" | head -n 1 | sed 's/.*"\([a-z-]*\)"$/\1/')"
-    case "$cur" in
-        light|dark|light-daltonized|dark-daltonized|light-ansi|dark-ansi) ;;
-        *) return 0 ;;
-    esac
-    variant="${cur#light}"; variant="${variant#dark}"   # "", -daltonized or -ansi
-    new="$want$variant"
-    [ "$new" != "$cur" ] || return 0
-    tmp="$f.tmp.$$"
-    sed 's/\("base"[[:space:]]*:[[:space:]]*"\)'"$cur"'"/\1'"$new"'"/' "$f" > "$tmp" && mv -f "$tmp" "$f" \
-        || { rm -f "$tmp"; return 1; }
+    if separated claude; then
+        # the file is in the home of Claude (its own, mode 700): the change is made in the guest, under its number
+        rc=0; ( agent_script claude "$RB_LIB_DIR/rootbridge-theme-edit.sh" "$want" /root/.claude/themes/epaper.json ) >/dev/null 2>&1 || rc=$?
+    else
+        root="$(guest_root)" || return 0
+        rc=0; sh "$RB_LIB_DIR/rootbridge-theme-edit.sh" "$want" "$root/root/.claude/themes/epaper.json" || rc=$?
+    fi
+    case $rc in 0) ;; 3) return 0 ;; *) return 1 ;; esac
     if [ "$THEME_RESTART" = on ] && session_exists; then
         tmux respawn-pane -k -t "=$SESSION:claude" \
-            "proot-distro login $DISTRO $(rb_login_opts) -- $GUEST_BIN/rootbridge-claude --continue" 2>/dev/null || true
+            "$(tool_cmd claude) --continue" 2>/dev/null || true
     fi
 }
 
@@ -687,11 +1473,27 @@ phantom_choice() {
     rm -f "$tmp"
     echo "Hinweis: PHANTOM_KILLER=$1 ließ sich nicht in $RB_CONFIG schreiben; bash install.sh --phantom-killer-$1" >&2
 }
+# separation_choice <on|off>: the same for the separation (SEPARATION): after `separation off` a plain installer run must not set it up again,
+# after `separation on` it carries it on
+separation_choice() {
+    local tmp="$RB_CONFIG.new.$$" rc=0
+    [ -f "$RB_CONFIG" ] || return 0
+    grep -v '^SEPARATION=' "$RB_CONFIG" > "$tmp" || rc=$?
+    if [ "$rc" -le 1 ] && echo "SEPARATION=$1" >> "$tmp" && mv -f "$tmp" "$RB_CONFIG"; then return 0; fi
+    rm -f "$tmp"
+    echo "Hinweis: SEPARATION=$1 ließ sich nicht in $RB_CONFIG schreiben; bash install.sh --$([ "$1" = on ] || echo no-)separation" >&2
+}
 cmd_phantom_killer() {
     local out marker
     marker="$(dirname "$RB_CONFIG")/phantom-killer-off"
-    command -v "$RB_SU" >/dev/null 2>&1 \
-        || die "kein su gefunden - ohne Root: Entwickleroptionen, Beschränkungen für untergeordnete Prozesse deaktivieren"
+    if ! rb_have_root; then
+        case "${1:-status}" in
+            off|on) open_settings android.settings.APPLICATION_DEVELOPMENT_SETTINGS "Bitte in den Entwickleroptionen den Schalter Beschränkungen für untergeordnete Prozesse deaktivieren $([ "$1" = off ] && echo einschalten || echo ausschalten) (ab Android 12L; die Entwickleroptionen erscheinen, wenn man siebenmal auf die Build-Nummer tippt)." ;;
+            status) die "kein Root auf diesem Telefon - der Schalter steht in den Entwickleroptionen: Beschränkungen für untergeordnete Prozesse deaktivieren" ;;
+            *) die "phantom-killer: off | on | status" ;;
+        esac
+        return
+    fi
     # shellcheck disable=SC2086   # SU_ARGS is "-c" or "-mm -c" on purpose
     case "${1:-status}" in
         off)   # the marker first: also a change that failed half way is given back by on and by uninstall.sh
@@ -737,6 +1539,803 @@ cmd_phantom_killer() {
     esac
 }
 
+# root-restore [ID]: what rootbridge-daemon saved before root commands changed it (30 days); with an ID: shown, asked,
+# brought back (what is there now is saved first)
+cmd_root_restore() {
+    local out answer
+    need_root "ohne Root gibt es keine Sicherungen"
+    if [ -z "${1:-}" ]; then
+        out="$(rb_root_backup list)" || die "$out"
+        if [ -z "$out" ]; then echo "Keine Sicherungen."; return 0; fi
+        printf '%s\n' "$out" "Ansehen und zurückholen: rootbridge root-restore <Kennung>"
+        return 0
+    fi
+    out="$(rb_root_backup show "$1")" || die "$out"
+    printf '%s\n' "$out"
+    read -r -p "Diese Dateien zurückholen? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    out="$(rb_root_backup restore "$1")" || { rb_audit ROOT-RESTORE 1 "$1"; die "$out"; }
+    printf '%s\n' "$out"
+    rb_audit ROOT-RESTORE 0 "$1"
+}
+
+# apk_sum <app.apk>: the SHA-256 of an app file that carries the certificate of the release set (RB_AGENT_CERT); any other one is an
+# error. The sum and the certificate come from one reading of the file; root compares the sum once more.
+apk_sum() {
+    local out sum cert
+    out="$(python3 -I "$RB_LIB_DIR/rootbridge-apkcert.py" "$1" 2>&1)" || die "Die Signatur ließ sich nicht lesen: $out"
+    read -r sum cert <<< "$out"
+    [ "$cert" = "$RB_AGENT_CERT" ] || die "${1##*/} ist nicht mit dem Schlüssel der Rootbridge signiert (Zertifikat $cert): nichts installiert"
+    printf '%s' "$sum"
+}
+
+# current_app_sum <agent>: the SHA-256 of the app of this version (install.sh puts the list there)
+current_app_sum() {
+    local sum
+    sum="$(sed -n "s/  rootbridge-agent-$1\.apk$//p" "$RB_LIB_DIR/agents-apk/SHA256SUMS" 2>/dev/null)"
+    [ -n "$sum" ] || die "Welche Apps zu dieser Rootbridge gehören, steht nirgends: bash install.sh"
+    echo "$sum"
+}
+
+# load_agent_app <agent>: the app of this version into RB_LIB_DIR/agents-apk, from the release that RELEASE there names. Only a file with its checksum and
+# our certificate is good; one that is there already is not loaded again
+load_agent_app() {
+    local dir="$RB_LIB_DIR/agents-apk" name="rootbridge-agent-$1.apk" sum url
+    sum="$(current_app_sum "$1")" || exit 1
+    if ! echo "$sum  $dir/$name" | sha256sum -c >/dev/null 2>&1; then
+        url="https://github.com/epaper-dev/termux/releases/download/$(cat "$dir/RELEASE")/$name"
+        echo "Lade $name ..."
+        if ! { curl -fsSL --retry 3 --max-time 300 -o "$dir/$name.new" "$url" \
+                && echo "$sum  $dir/$name.new" | sha256sum -c >/dev/null 2>&1 && mv -f "$dir/$name.new" "$dir/$name"; }; then
+            rm -f "$dir/$name.new"
+            die "$name ließ sich nicht laden, oder die Prüfsumme stimmt nicht ($url): nichts geändert"
+        fi
+    fi
+    apk_sum "$dir/$name" > /dev/null
+}
+
+# agents-install [DIR]: installs the rootbridge-agent-<name>.apk files of DIR (without it the ones of this version, load_agent_app) as Android root. On Android only an installed app
+# gives a user number network, so each agent gets an app (rootbridge/agents-apk). It holds the permissions for the network
+# and the shared storage, the one of Claude also the microphone (rootbridge-agent-start.sh grants it). Only apps with the
+# certificate of the release set are installed (RB_AGENT_CERT). The same key signs the apps of Termux: --pkg makes Android refuse a file
+# that holds another app than its name says (since Android 9; an older one knows no --pkg and installs nothing).
+# An app that was never opened is blocked by app standby: it gets the battery exception (deviceidle whitelist) as well.
+# An app that is installed already is left as it is (an update with another signing key would fail anyway). --yes: no question
+# (the installer asked before, naming this); the checksums are shown and checked all the same.
+# Without root Android asks in its own window for each app, and you allow the permissions in the app (rootbridge-apps.sh).
+cmd_agents_install() {
+    local yes=0 dir apk name tool pkg out answer script
+    local -a apks=() su_args
+    local -A sums=()
+    [ "${1:-}" != --yes ] || { yes=1; shift; }
+    dir="${1:-}"
+    # the APK is copied once into a folder that only root reaches (not /data/local/tmp: the shell user writes there), checked
+    # against the checksum of the question and handed to pm through a pipe (system_server reads no file of the shared storage)
+    local template='if pm path @PKG@ </dev/null >/dev/null 2>&1; then
+echo "bereits installiert"; cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1; echo RB-FERTIG; exit 0
+fi
+mkdir -p @STAGE@ && d=$(mktemp -d @STAGE@/stage.XXXXXX) || { echo "Zwischenordner nicht angelegt"; exit 1; }
+trap '"'"'rm -rf "$d"'"'"' EXIT
+cp "@APK@" "$d/app.apk" || { echo "Kopieren fehlgeschlagen"; exit 1; }
+echo "@SHA@  $d/app.apk" | sha256sum -c - >/dev/null 2>&1 || { echo "Die Datei hat sich seit der Rückfrage geändert"; exit 1; }
+out=$(cat "$d/app.apk" | pm install -r --pkg @PKG@ -S "$(stat -c %s "$d/app.apk")" 2>&1)
+case $out in *Success*) ;; *) echo "$out"; exit 1 ;; esac
+cmd deviceidle whitelist +@PKG@ </dev/null 2>&1 | head -n 1
+pm grant @PKG@ android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1 \
+    && pm grant @PKG@ android.permission.WRITE_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1 && echo "Speicher erlaubt"
+uid=$(pm list packages -U @PKG@ </dev/null 2>&1); echo "$uid"
+case $uid in *uid:*) echo RB-FERTIG ;; *) exit 1 ;; esac'
+    if [ -z "$dir" ]; then
+        apps_lib
+        dir="$RB_LIB_DIR/agents-apk"
+        for name in claude codex opencode; do
+            # without root Android asks for each app, and separation setup only takes the ones of the installed tools
+            tool="TOOL_${name^^}"
+            rb_have_root || [ "${!tool}" = on ] || continue
+            # an app that is installed stays and only gets the battery exception: its file is not needed
+            [ -n "$(app_file "$RB_AGENT_PACKAGE.$name")" ] || load_agent_app "$name"
+            apks+=("$dir/rootbridge-agent-$name.apk")
+        done
+    else
+        [ -d "$dir" ] || die "Aufruf: rootbridge agents-install [--yes] [Ordner mit rootbridge-agent-<name>.apk]"
+        dir="$(cd "$dir" && pwd)"
+        for apk in "$dir"/rootbridge-agent-*.apk; do [ ! -f "$apk" ] || apks+=("$apk"); done
+    fi
+    for apk in "${apks[@]}"; do
+        name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
+        # both end up in a script for su: only plain characters
+        [[ "$name" =~ ^[a-z]+$ && "$apk" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "unerwarteter Name: $apk"
+        if [ -n "${1:-}" ]; then sums[$apk]="$(apk_sum "$apk")"; else sums[$apk]="$(current_app_sum "$name")"; fi || exit 1
+    done
+    [ "${#apks[@]}" -gt 0 ] || die "keine rootbridge-agent-<name>.apk in $dir"
+    if ! rb_have_root; then
+        apps_lib
+        for apk in "${apks[@]}"; do
+            name="${apk##*/rootbridge-agent-}"
+            app_install "${name%.apk}" "$apk" "${sums[$apk]}" || exit 1
+        done
+        return 0
+    fi
+    echo "Diese Apps werden als Android-Root installiert. Sie sind mit dem Schlüssel der Rootbridge signiert. Sie geben den Agenten Netz,"
+    echo "Ton und den gemeinsamen Speicher (/sdcard), der App von Claude mit VOICE=on auch das Mikrofon. Prüfsummen:"
+    for apk in "${apks[@]}"; do echo "  ${sums[$apk]}  ${apk##*/}"; done
+    case "$dir" in
+        /sdcard*|/storage/*|/mnt/*) echo "Der Ordner liegt auf dem gemeinsamen Speicher: jede App dort kann die Dateien austauschen. Nimm besser einen Ordner in Termux." ;;
+    esac
+    if [ "$yes" = 0 ]; then
+        read -r -p "Jetzt installieren? [j/N] " answer
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
+    read -r -a su_args <<< "$SU_ARGS"
+    for apk in "${apks[@]}"; do
+        name="${apk##*/rootbridge-agent-}"; name="${name%.apk}"
+        pkg="$RB_AGENT_PACKAGE.$name"
+        script="${template//@STAGE@/$RB_AGENT_STAGE}"
+        script="${script//@APK@/$apk}"; script="${script//@PKG@/$pkg}"
+        script="${script//@SHA@/${sums[$apk]}}"
+        # done is what the script says (its last line), not the exit status: on the A9 su gave an error status after a script that
+        # had printed everything and ended with exit 0
+        out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+        if [[ "$out" == *RB-FERTIG ]]; then
+            out="${out%RB-FERTIG}"
+            rb_audit AGENTS-INSTALL 0 "$name"
+            if [[ "$out" == "bereits installiert"* ]]; then
+                echo "$name: bereits installiert (die App bleibt, wie sie ist und wird nur am Namen erkannt, ihre Signatur wird nicht geprüft; die Akku-Ausnahme wird sichergestellt)"
+            else
+                echo "$name: installiert, $(sed -n 's/.*uid:\([0-9]*\).*/Benutzernummer \1/p' <<< "$out" | head -n 1)"
+            fi
+            [[ "$out" == "bereits installiert"* ]] || grep -q '^Speicher erlaubt$' <<< "$out" \
+                || echo "  ACHTUNG: der Zugriff auf den gemeinsamen Speicher ließ sich nicht erlauben (Android-Einstellungen, App Rootbridge $name)"
+            grep -q '^Added:' <<< "$out" || echo "  ACHTUNG: die Akku-Ausnahme ist nicht bestätigt, ohne sie bleibt das Netz der App gesperrt"
+            # the note that apps are there: the uninstaller asks about them only then (Termux cannot list the apps)
+            mkdir -p "${RB_AGENT_APPS_NOTE%/*}" && { grep -qxF "$name" "$RB_AGENT_APPS_NOTE" 2>/dev/null || echo "$name" >> "$RB_AGENT_APPS_NOTE"; }
+        else
+            rb_audit AGENTS-INSTALL 1 "$name"
+            die "$name: Installation fehlgeschlagen: $out"
+        fi
+    done
+}
+
+# agents-renew NAME: the app of this version (load_agent_app) takes the place of the installed one of a
+# separated agent, and the files of the agent go to its new user number (rootbridge-agent-renew.sh, as Android root). One agent at a
+# time: the number that gets free may be the one of the next app. --check: says which apps are out of date, changes nothing.
+# --update: the ones with the same signing key are updated in place (number and files stay, so no question), the others are only named.
+cmd_agents_renew() {
+    local name="${1:-}" top="$RB_SEPARATION_DIR" apk script out answer n wanted="" failed=""
+    local -a su_args
+    [ $# -eq 1 ] || name=""
+    case $name in claude|codex|opencode|--check|--update) ;; *) die "Aufruf: rootbridge agents-renew claude|codex|opencode|--check|--update" ;; esac
+    separated || die "Die Agenten laufen nicht getrennt: hier gibt es nichts zu erneuern"
+    case $name in --*) ;; *) need_agent "$name" ;; esac
+    if app_way; then apps_lib; app_renew "$name"; return; fi
+    need_root "ohne Root laufen die Agenten nicht unter eigenen Nummern"
+    apps_lib
+    script="$(cat "$RB_LIB_DIR/rootbridge-agent-renew.sh" 2>&1)" || die "$script"
+    case $name in
+        --check) ;;
+        --update) for n in $(cmd_agents_renew --check | sed -n 's/: veraltet$//p'); do ( load_agent_app "$n" ) || failed="$failed $n"; done ;;
+        *) [ "$(app_state "$name" "$(current_app_sum "$name")")" != neuer ] || die "$name: $RB_APP_NEWER"
+            load_agent_app "$name" ;;
+    esac
+    # the checksums of the apps that the updater may install: a file that was not loaded or has another certificate is none of them. The word
+    # neuer stands for the one of an app that is newer than ours
+    for n in claude codex opencode; do
+        [[ " $failed " != *" $n "* ]] || continue
+        case $name in --*|"$n") out="$(current_app_sum "$n")" || exit 1 ;; *) continue ;; esac
+        [ "$(app_state "$n" "$out")" != neuer ] || out=neuer
+        wanted="$wanted $n:$out"
+    done
+    [ -n "$wanted" ] || return 1
+    read -r -a su_args <<< "$SU_ARGS"
+    case $name in --*)
+        apk="$(realpath "$RB_LIB_DIR/agents-apk")" || exit 1
+        out="$(printf '%s\n' "$top" "${name#--}" "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" "$apk" "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+        [[ "$out" == *RB-FERTIG ]] || die "$out"
+        out="${out%$'\n'RB-FERTIG}"
+        printf '%s\n' "${out//: neuer/: $RB_APP_NEWER}"
+        [[ "$out" != *": erneuert"* ]] || rb_audit AGENTS-RENEW 0 update
+        [ -z "$failed" ]; return ;;
+    esac
+    apk="$(realpath "$RB_LIB_DIR/agents-apk/rootbridge-agent-$name.apk")" || exit 1
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    echo "Die App von $name wird erneuert. Trägt die installierte einen anderen Schlüssel, wird sie entfernt und neu installiert. Android gibt"
+    echo "ihr dann eine andere Benutzernummer, und alle Dateien von $name (Home, Arbeitsordner) werden auf sie umgeschrieben."
+    echo "Vorher sichern: rootbridge backup --chats --work, und eine Kopie davon auf ein anderes Gerät."
+    echo "$name bekommt danach den gemeinsamen Speicher (/sdcard) zum Lesen und Schreiben."
+    read -r -p "Ist die Sicherung gemacht und soll es losgehen? [j/N] " answer || answer=""
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    # no session may start meanwhile (guest_free): the lock holds our pid
+    guest_free
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    # shellcheck disable=SC2064  # the path is fixed now on purpose
+    trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+    echo "Läuft, das kann einige Minuten dauern. Bitte nicht abbrechen ..."
+    # how it ended is what the last line says, not the exit status of su (see cmd_agents_install)
+    out="$(printf '%s\n' "$top" "$name" "$RB_AGENT_PACKAGE" "$RB_PROC_DIR" "$apk" "${wanted# }" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"
+    case "$out" in
+        *RB-FERTIG)
+            rb_audit AGENTS-RENEW 0 "$name"
+            printf '%s\n' "${out%$'\n'RB-FERTIG}"
+            echo "$name: die aktuelle App ist da." ;;
+        *RB-ALT)
+            rb_audit AGENTS-RENEW 1 "$name"
+            printf '%s\n' "${out%$'\n'RB-ALT}"
+            die "$name: die alte App ist wieder da, $name startet wie vorher." ;;
+        *)
+            rb_audit AGENTS-RENEW 1 "$name"
+            die "$name: $out"$'\n'"Noch einmal: rootbridge agents-renew $name (es geht dort weiter, wo es stehen blieb)" ;;
+    esac
+}
+
+# agents-uninstall NAME|--all: takes the agent apps off the phone (as Android root, after asking). An app of an agent that still runs
+# separated stays: its files in the copy belong to its user number, and a new app would get another one (rootbridge separation off first).
+cmd_agents_uninstall() {
+    local which="${1:-}" name pkg out answer script
+    local -a names=() su_args
+    case $which in
+        --all) names=(claude codex opencode) ;;
+        claude|codex|opencode) names=("$which") ;;
+        *) die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all" ;;
+    esac
+    [ $# -eq 1 ] || die "Aufruf: rootbridge agents-uninstall claude|codex|opencode|--all"
+    for name in "${names[@]}"; do
+        ! separated "$name" || die "$name läuft noch getrennt: erst rootbridge separation off (das bringt auch die Gespräche und die Arbeit zurück)"
+    done
+    # the guests go with the apps
+    ! app_way || die "In den Apps liegen noch die Gäste der Agenten: erst rootbridge separation remove (es fragt, wenn dort noch Arbeit ist)"
+    need_root "Android entfernt die Apps in seinen Einstellungen (Apps, Rootbridge ${names[*]})"
+    echo "Diese Apps werden als Android-Root entfernt: ${names[*]} (Pakete $RB_AGENT_PACKAGE.<Name>). Programme und Dateien in den Gästen bleiben."
+    read -r -p "Jetzt entfernen? [j/N] " answer
+    case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    read -r -a su_args <<< "$SU_ARGS"
+    for name in "${names[@]}"; do
+        pkg="$RB_AGENT_PACKAGE.$name"
+        script="if pm path $pkg </dev/null >/dev/null 2>&1; then cmd deviceidle whitelist -$pkg </dev/null >/dev/null 2>&1; pm uninstall $pkg </dev/null 2>&1; else echo 'nicht installiert'; fi"
+        if out="$(timeout 120 "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+            rb_audit AGENTS-UNINSTALL 0 "$name"
+            echo "$name: $(case $out in *Success*) echo entfernt ;; *) echo "$out" ;; esac)"
+            if [ -f "$RB_AGENT_APPS_NOTE" ]; then
+                grep -vxF "$name" "$RB_AGENT_APPS_NOTE" > "$RB_AGENT_APPS_NOTE.new"
+                mv -f "$RB_AGENT_APPS_NOTE.new" "$RB_AGENT_APPS_NOTE"
+                [ -s "$RB_AGENT_APPS_NOTE" ] || rm -f "$RB_AGENT_APPS_NOTE"
+            fi
+        else
+            rb_audit AGENTS-UNINSTALL 1 "$name"
+            die "$name: Entfernen fehlgeschlagen: $out"
+        fi
+    done
+}
+
+# separation_end off|on|work|remove [--discard-work]: the way back (rootbridge-separation-end.sh, as Android root: off checks that no session runs)
+# separation_lock: from here on no session may start (guest_free), until this command ends
+separation_lock() {
+    guest_free
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    # shellcheck disable=SC2064  # the path is fixed now on purpose
+    trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+}
+
+# separation_script <text>: rootbridge-separation-end.sh as Android root; without root as Termux itself, on what app_fetch brought from the apps
+separation_script() {
+    local -a su_args
+    if app_way; then sh -c "$1"; return; fi
+    read -r -a su_args <<< "$SU_ARGS"
+    "$RB_SU" "${su_args[@]}" "$1"
+}
+
+# separation_ahead <the shared guest> <0|1|2: the work folder of Claude, as for off> <agents, one per line> <rootbridge-separation-end.sh>: brings what was
+# made in the shared guest into the separated ones. The shared guest writes a tar itself: outside of it a hard link of proot (the packs of git) is a link
+separation_ahead() {
+    local src="$1" keep="$2" wanted="$3" script="$4" owner out work homes agent uid home wd part pack take stage="" need
+    apps_lib
+    owner="$(id -u):$(id -g)"
+    pack="$(cat "$RB_LIB_DIR/rootbridge-agent-home.sh" "$RB_LIB_DIR/rootbridge-app-export.sh" 2>&1)" || die "$pack"
+    take="$(cat "$RB_LIB_DIR/rootbridge-merge.sh" "$RB_LIB_DIR/rootbridge-separation-ahead.sh" 2>&1)" || die "$take"
+    if app_way; then
+        trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
+        ! grep -qx claude <<< "$wanted" || app_claude_newest || die "Der Arbeitsordner von claude ließ sich nicht lesen: nichts geändert"
+    fi
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead "$src" "$owner" "$keep" | separation_script "$script" 2>&1)" \
+        || { rb_audit SEPARATION-AHEAD 1 "$RB_SEPARATION_DIR"; die "$(grep -v '^home ' <<< "$out")"; }
+    grep -v '^home \|^work ' <<< "$out" || true
+    work="$(sed -n 's/^work //p' <<< "$out")"
+    [ -n "$work" ] || die "Die Prüfung der Arbeitsordner gab keine Antwort: nichts geändert"
+    if app_way; then homes="$(sed 's/$/ 0/' <<< "$wanted")"
+    else homes="$(sed -n 's/^home //p' <<< "$out" | while read -r agent uid; do ! grep -qx "$agent" <<< "$wanted" || echo "$agent $uid"; done)"; fi
+    grep -q '^claude ' <<< "$homes" || work=none   # its app is not there: its work folder stays as it is
+    # the parts are there twice for a while: as they come, and in their place
+    need=0
+    while read -r agent _; do [ -z "$agent" ] || need=$((need + 2 * $(app_data_kb "$agent" "$src"))); done <<< "$homes"
+    [ "$work" != replace ] || need=$((need + 2 * $(app_kb "$src/root/work")))
+    [ "$(app_free_kb)" -gt $((need + RB_APPS_BACK_RESERVE_KB)) ] \
+        || die "Zu wenig Platz: rund $((need / 1024)) MB und $((RB_APPS_BACK_RESERVE_KB / 1024)) MB Reserve, frei sind $(($(app_free_kb) / 1024)) MB. Nichts geändert"
+    if ! app_way; then
+        stage="$(umask 077; mkdir -p "$HOME/.cache" && mktemp -d "$HOME/.cache/rootbridge-hinweg.XXXXXX")" || die "Der Zwischenordner ließ sich nicht anlegen"
+        # shellcheck disable=SC2064  # the paths are fixed now on purpose
+        trap "rm -f '$RB_SEPARATION_LOCK'; rm -rf '${stage:?}'" EXIT
+    fi
+    # Claude last: when another one fails, the work folder is as before, and the next try is no conflict
+    while read -r agent uid home wd <&3; do
+        [ -n "$agent" ] || continue
+        echo "$agent: hole, was im gemeinsamen Gast neu ist ..."
+        for part in data work; do
+            [ "$part" = data ] || [ "$agent $work" = "claude replace" ] || continue
+            proot-distro login "$DISTRO" --isolated -- sh -c "$pack" sh "$part" "$agent" 0 < /dev/null | ahead_unpack "$agent" "$part" "$stage"
+            [ "${PIPESTATUS[*]}" = "0 0" ] || {
+                rb_audit SEPARATION-AHEAD 1 "$agent"
+                # shellcheck disable=SC2016  # for the shell in the guest
+                ! app_way || app_ask "$agent" run PATH=/usr/bin:/bin -- sh -c 'rm -rf "$1/.rootbridge-hinweg"' sh /root < /dev/null
+                die "Aus dem gemeinsamen Gast kam nicht alles an: die Agenten bleiben dort. Noch einmal versuchen"
+            }
+        done
+        part=none
+        if [ "$agent $work" = "claude replace" ]; then
+            part=replace
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark half | separation_script "$script" 2>&1)" || die "$out"
+        fi
+        if app_way; then
+            # shellcheck disable=SC2016  # for the shell in the guest
+            out="$(app_ask "$agent" run PATH=/usr/bin:/bin -- sh -c "$take" sh "$agent" /root /root/work "$part" < /dev/null 2>&1)"
+        else
+            out="$(printf '%s\n' "$agent" "$home" "$wd" "$part" \
+                "$stage/$agent" "$RB_SEPARATION_DIR" "$uid:$uid" \
+                | separation_script "$take" 2>&1)"
+        fi || {
+            [ "$part" = none ] || ! grep -qx 'work whole' <<< "$out" \
+                || printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark whole | separation_script "$script" || true
+            rb_audit SEPARATION-AHEAD 1 "$agent"
+            die "$(grep -vx 'work whole' <<< "$out")"
+        }
+        printf '%s\n' "$out"
+    done 3< <(sort -r <<< "$homes")
+    out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" ahead-mark "$work" | separation_script "$script" 2>&1)" || die "$out"
+    rb_audit SEPARATION-AHEAD 0 "$RB_SEPARATION_DIR"
+}
+
+# ahead_unpack <agent> <part> <folder>: the tar on the input goes into <folder>/<agent>/<part> of Termux, without root into the home in the app
+ahead_unpack() {
+    if app_way; then
+        # shellcheck disable=SC2016  # for the shell in the guest
+        app_ask "$1" run PATH=/usr/bin:/bin -- sh -c 'umask 077; cd "$1" || exit 1; [ "$2" != data ] || rm -rf .rootbridge-hinweg
+            mkdir -p ".rootbridge-hinweg/$2" && tar --no-same-owner -xf - -C ".rootbridge-hinweg/$2"' sh /root "$2"
+    else
+        ( umask 077; mkdir -p "$3/$1/$2" && tar --no-same-owner -xf - -C "$3/$1/$2" )
+    fi
+}
+
+separation_end() {
+    local what="$1" src script out answer discard=0 owner keepwork=0 yes=0
+    shift
+    case $what in
+        off|on) while [ $# -gt 0 ]; do
+                 case "$1" in
+                     --keep-work|--take-work) [ "$keepwork" = 0 ] || die "Aufruf: rootbridge separation $what [--keep-work|--take-work] [--yes]"
+                                              [ "$1" = --keep-work ] && keepwork=1 || keepwork=2 ;;
+                     --yes) yes=1 ;;
+                     *) die "Aufruf: rootbridge separation $what [--keep-work|--take-work] [--yes]" ;;
+                 esac
+                 shift
+             done ;;
+        work) [ $# -eq 0 ] || die "Aufruf: rootbridge separation work" ;;
+        remove) case "${1:-}" in '') ;; --discard-work) discard=1 ;; *) die "Aufruf: rootbridge separation remove [--discard-work]" ;; esac
+                [ $# -le 1 ] || die "Aufruf: rootbridge separation remove [--discard-work]" ;;
+    esac
+    case $what in
+        off)
+            separated || die "Die Agenten laufen nicht getrennt"
+            app_way || need_root "ohne Root lässt sich nicht prüfen, ob noch Sitzungen laufen"
+            # the daemon serves the sessions only while the flag is there: none may run when it goes (a shell outside tmux too)
+            for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
+            echo "Die Agenten starten danach wieder im gemeinsamen Gast (dem von proot-distro). Vorher kommt zurück in den gemeinsamen Gast, was die Agenten in der"
+            echo "Trennung gemacht haben: die Gespräche, das Gedächtnis, die Pläne, die Einstellungen und Anmeldungen (nach /root) und die Arbeit von Claude"
+            echo "(nach /root/work). Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-rueckfuehrung/<Zeit>/."
+            echo "Der getrennte Gast bleibt liegen: rootbridge separation work holt die Ordner der anderen Agenten, rootbridge separation remove löscht ihn."
+            echo "Wieder getrennt: rootbridge separation on. Was bis dahin im gemeinsamen Gast entsteht, kommt dabei mit."
+            echo "Laufende Sitzungen vorher beenden (rootbridge stop)."
+            if [ "$yes" = 0 ]; then
+                read -r -p "Zurück in den gemeinsamen Gast? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            fi
+            script="$(cat "$RB_LIB_DIR/rootbridge-merge.sh" "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            # no session may start between the check of root (it sees the processes of the apps of the agents, Termux does not) and the flag
+            separation_lock
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | separation_script "$script" 2>&1)" || die "$out"
+            if app_way; then
+                out="$(agents_idle check)" || die "$out"
+                trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
+                app_fetch_back || die "Aus der App kam nicht alles an: nichts geändert, die Agenten bleiben getrennt"
+            fi
+            # what the agents made goes back into the shared guest first; a failure leaves them separated (nothing was deleted anywhere)
+            src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert: ohne ihn gibt es kein Zurück"
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" back "$src" "$(id -u):$(id -g)" "$keepwork" | separation_script "$script" 2>&1)" \
+                || { rb_audit SEPARATION-BACK 1 "$RB_SEPARATION_DIR"; die "$out"; }
+            printf '%s\n' "$out"; rb_audit SEPARATION-BACK 0 "$RB_SEPARATION_DIR"
+            # the note that a copy is there first (a setup of an older version did not write it): the flag is the only trace otherwise
+            mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
+            rm -f "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht entfernen"
+            rb_audit SEPARATION-OFF 0 "$RB_SEPARATION_DIR"
+            separation_choice off
+            voice_take_back
+            echo "Fertig: die Agenten laufen im gemeinsamen Gast." ;;
+        on)
+            separated && die "Die Agenten laufen schon getrennt"
+            app_way || need_root "ohne Root lässt sich der getrennte Gast nicht prüfen"
+            for t in claude codex opencode; do ! session_exists "$t" || die "Die Sitzung von $t läuft noch: rootbridge stop, dann noch einmal"; done
+            src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
+            echo "Die Agenten starten danach wieder getrennt. Vorher kommt mit, was im gemeinsamen Gast (dem von proot-distro) neu ist: für jeden Agenten seine"
+            echo "Gespräche, sein Gedächtnis, seine Pläne, Einstellungen und Anmeldungen (nur Codex behält in jedem getrennten Gast seine eigene Anmeldung), für"
+            echo "Claude auch die Arbeit in /root/work. Es wird nichts gelöscht; eine Datei, die dabei ersetzt wird, liegt danach in /root/.rootbridge-vor-hinweg/<Zeit>/."
+            if [ "$yes" = 0 ]; then
+                read -r -p "Zurück in den getrennten Gast? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+            fi
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            separation_lock
+            # root checks that no session runs, that the copy is finished and which agents still have their app
+            out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" check | separation_script "$script" 2>&1)" || die "$out"
+            if app_way; then
+                out=""
+                for t in $(app_paired); do
+                    ! app_has_guest "$t" || { app_idle check "$t" || die "Nichts geändert"; out+="$t: Benutzernummer der App"$'\n'; }
+                done
+                [ -n "$out" ] || die "In den Apps liegt keine fertige Kopie: rootbridge separation setup"
+            else
+                out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" agents "$RB_AGENT_PACKAGE" | separation_script "$script" 2>&1)" || die "$out"
+            fi
+            printf '%s\n' "$out"
+            # what is new in the shared guest first; a failure leaves the agents there (nothing was deleted anywhere)
+            separation_ahead "$src" "$keepwork" "$(sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' <<< "$out")" "$script"
+            mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
+                && [ -s "$RB_SEPARATION_FLAG.new" ] && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" \
+                || { rm -f "$RB_SEPARATION_FLAG.new"; die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"; }
+            rb_audit SEPARATION-ON 0 "$RB_SEPARATION_DIR"
+            separation_choice on
+            echo "Fertig: die Agenten laufen wieder getrennt." ;;
+        work|remove)
+            app_way || need_root "ohne Root geht das nicht"
+            [ "$what" = remove ] && separated && die "Die Agenten laufen noch getrennt: erst rootbridge separation off"
+            script="$(cat "$RB_LIB_DIR/rootbridge-separation-end.sh" 2>&1)" || die "$script"
+            if [ "$what" = work ]; then
+                src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
+                owner="$(id -u):$(id -g)"
+                if app_way; then
+                    separation_lock
+                    trap 'rm -f "$RB_SEPARATION_LOCK"; app_forget' EXIT
+                    out=""
+                    for t in $(app_paired); do
+                        app_has_guest "$t" || continue
+                        app_idle check "$t" || die "Nichts kopiert"
+                        out+=" $t"
+                    done
+                    # shellcheck disable=SC2086  # names of agents
+                    { app_room workdirs $out; app_fetch workdirs $out; } || die "Ein Arbeitsordner ließ sich nicht holen: nichts kopiert"
+                fi
+                out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" work "$src" "$owner" | separation_script "$script" 2>&1)" \
+                    || { rb_audit SEPARATION-WORK 1 "$RB_SEPARATION_DIR"; die "$out"; }
+                printf '%s\n' "$out"; rb_audit SEPARATION-WORK 0 "$RB_SEPARATION_DIR"
+            else
+                if app_way; then echo "In den Apps der Agenten werden der Gast, die Homes (Anmeldungen, Verlauf) und die Arbeitsordner gelöscht (endgültig). Der gemeinsame Ordner rootbridge-share auf dem Telefonspeicher bleibt."
+                else echo "Die Kopie des Gastes, die Homes (Anmeldungen, Verlauf), der gemeinsame Ordner und die Arbeitsordner der Agenten in $RB_SEPARATION_DIR werden gelöscht (als Android-Root, endgültig)."; fi
+                [ "$discard" = 0 ] || echo "Mit --discard-work auch die Arbeit der Agenten darin."
+                read -r -p "Jetzt löschen? [j/N] " answer || answer=""
+                case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+                guest_free
+                if app_way; then out="$( ( app_remove "$discard" ) 2>&1)"
+                else out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$RB_PROC_DIR" remove "$discard" | separation_script "$script" 2>&1)"; fi \
+                    || { rb_audit SEPARATION-REMOVE 1 "$RB_SEPARATION_DIR"; die "$out"; }
+                printf '%s\n' "$out"; rb_audit SEPARATION-REMOVE 0 "$RB_SEPARATION_DIR"
+                rm -f "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht entfernen"
+                # what only made sense with the copy: the marks of the starts and of the switches that were put into its folders
+                rm -f "$HOME"/.cache/rootbridge-agent-*.lock "$HOME"/.cache/rootbridge-speak-seeded-* 2>/dev/null
+            fi ;;
+    esac
+}
+
+# separation setup: moves the guest to where each agent runs under the user number of its own app (rootbridge-separation.sh,
+# as Android root): a copy that root owns, the shared work folder, a home for each agent. The shared guest stays as the way back.
+cmd_separation() {
+    local src script answer out note_before=0 yes=0
+    local -a su_args
+    if app_way || ! rb_have_root; then apps_lib; fi
+    case "${1:-}" in off|on|work|remove) separation_end "$@"; return ;; esac
+    [ "${1:-}" = setup ] || die "Aufruf: rootbridge separation setup [--yes]|off|on|work|remove"
+    shift
+    # --check (install.sh, before Android asks for the apps): without root only whether there is room; with root the script of setup looks
+    case "${1:-}" in ''|--check) ;; --yes) yes=1 ;; *) die "Aufruf: rootbridge separation setup [--yes|--check]" ;; esac
+    [ $# -le 1 ] || die "Aufruf: rootbridge separation setup [--yes|--check]"
+    if [ "${1:-}" = --check ]; then
+        if app_way || ! rb_have_root; then app_copy_room_first; fi
+        return
+    fi
+    [ "$WORKDIR" = /root/work ] || die "Der Arbeitsordner ist $WORKDIR: die Trennung kennt nur /root/work"
+    src="$(guest_root)" || die "Der Gast ($DISTRO) ist nicht installiert"
+    # a copy of a guest in use would have files that are half written
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    if app_way || ! rb_have_root; then app_setup "$src" "$yes"; return; fi
+    script="$(cat "$RB_LIB_DIR/rootbridge-separation.sh" 2>&1)" || die "$script"
+    echo "Der Gast wird nach $RB_SEPARATION_DIR kopiert (rund $(($(du -sk "$src" | cut -f1) / 1024)) MB). Dort gehört er Android-Root,"
+    echo "der Arbeitsordner wird gemeinsam für alle Agenten, jeder Agent bekommt ein eigenes Home. Der gemeinsame Gast bleibt unberührt."
+    if [ "$yes" = 0 ]; then
+        read -r -p "Jetzt umziehen? [j/N] " answer
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
+    # no session may start while the guest is copied (guest_free), and none that started during the question may run
+    guest_free
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    # shellcheck disable=SC2064  # the path is fixed now on purpose
+    trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    # from here a copy may exist (also when the run is cut off): the note stays until separation remove has deleted it, unless root
+    # said no or refused before it made anything and the note is from this run (below)
+    [ ! -e "$RB_SEPARATION_COPY" ] || note_before=1
+    mkdir -p "${RB_SEPARATION_COPY%/*}" && : > "$RB_SEPARATION_COPY" || die "Die Markierung $RB_SEPARATION_COPY ließ sich nicht schreiben"
+    read -r -a su_args <<< "$SU_ARGS"
+    if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$PREFIX" "$RB_AGENT_PACKAGE" "claude codex opencode" "$RB_PROC_DIR" "$(separated && echo 1 || echo 0)" \
+            | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+        printf '%s\n' "$out"
+        rb_audit SEPARATION-SETUP 0 "$RB_SEPARATION_DIR"
+        [ "$TOOL_CODEX" != on ] || echo "Als Nächstes: rootbridge codex-login (jedes Home bekommt sein eigenes Codex-Login, das alte wird nicht kopiert). Soll OpenCode die Commits in Claude Code prüfen, dort einmal opencode auth login."
+        # from now on the agents start under their numbers: the names of the apps that have one
+        mkdir -p "${RB_SEPARATION_FLAG%/*}" && printf '%s\n' "$out" | sed -n 's/^\([a-z][a-z]*\): Benutzernummer .*/\1/p' > "$RB_SEPARATION_FLAG.new" \
+            && mv -f "$RB_SEPARATION_FLAG.new" "$RB_SEPARATION_FLAG" || die "Die Liste der Agenten ($RB_SEPARATION_FLAG) ließ sich nicht schreiben"
+        # the copy is done: its hooks and settings get the protection (owner root, immutable)
+        rm -f "$RB_SEPARATION_LOCK"
+        ( cmd_protect on ) || { echo "Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on" >&2; return 1; }
+    else
+        rb_audit SEPARATION-SETUP 1 "$RB_SEPARATION_DIR"
+        # root said no, or the script refused before it made anything: no copy, so no note either (it would hold up the uninstall)
+        case "$out" in *"Beginne in $RB_SEPARATION_DIR"*) ;; *) [ "$note_before" = 1 ] || rm -f "$RB_SEPARATION_COPY" ;; esac
+        die "$out"
+    fi
+}
+
+# protect_root <action>: rootbridge-protect.sh as Android root, with the list of the user (protect.list, one path of the guest per
+# line); its output is on stdout, the exit code is its own
+protect_root() {
+    local script listtext=""
+    local -a su_args
+    need_root "ohne Root lässt sich nichts schützen"
+    script="$(cat "$RB_LIB_DIR/rootbridge-protect.sh" 2>&1)" || die "$script"
+    # a list that is there but cannot be read must not become an empty one (the files in it would go unprotected, or lose the flag)
+    if [ -e "$RB_PROTECT_LIST" ]; then listtext="$(cat "$RB_PROTECT_LIST")" || die "Die Liste $RB_PROTECT_LIST ließ sich nicht lesen"; fi
+    read -r -a su_args <<< "$SU_ARGS"
+    { printf '%s\n' "$RB_SEPARATION_DIR" "$1"; [ -z "$listtext" ] || printf '%s\n' "$listtext"; } | "$RB_SU" "${su_args[@]}" "$script" 2>&1
+}
+
+# agent_script <agent> <script file> [args...]: the script runs in the guest of the separation under the user number of the agent, as
+# the command itself (sh -c, handed over as base64 so that its lines survive the quoting: no file that the agent could replace
+# first), with the arguments as $1, $2 ...; the standard input goes on to it. Replaces nothing: run it in a subshell.
+agent_script() {
+    local agent="$1" file="$2" b64
+    shift 2
+    b64="$(base64 -w0 < "$file")" || { echo "Das Programm $file ließ sich nicht lesen" >&2; return 1; }
+    agent_run "$agent" sh -c 'b=$1; shift; eval "$(printf %s "$b" | base64 -d)"' sh "$b64" "$@"
+}
+
+# protect_text <agent>: the check script; for the status (RB_AGENT_STATE=1) the state of the agent goes before it, in lines that begin with
+# "@ ", so that each agent is started only once
+protect_text() {
+    if [ "${RB_AGENT_STATE:-}" = 1 ]; then
+        declare -f agent_state state_plugins state_program state_review state_reviewers
+        printf 'TOOL_CODEX=%s; TOOL_OPENCODE=%s\nagent_state %s "" < /dev/null 2>&1 | sed "s/^/@ /"\n' "$TOOL_CODEX" "$TOOL_OPENCODE" "$1"
+    fi
+    cat "$RB_LIB_DIR/rootbridge-protect-check.sh" || echo 'echo "FEHLER: das Prüfprogramm ließ sich nicht lesen"; exit 1'
+}
+
+# protect_check: for each separated agent, the check script (rootbridge-protect-check.sh) runs in the guest under its number and
+# tries to change the protected files; all of them have to fail. The script is the command itself (nothing the agent could
+# replace before it runs) and the list of the files comes on its standard input. An agent that cannot be started is not tested,
+# and that is a failure.
+protect_check() {
+    local agent list out bad=0 tested=0
+    local -a own=()
+    if app_way; then
+        apps_lib
+        own=(/usr/local/bin)
+    else
+        list="$(protect_root list)" || die "$list"
+        [ -n "$list" ] || die "Keine geschützte Datei gefunden (rootbridge protect on)"
+    fi
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        if app_way && ! list="$(app_protected "$(app_file "$RB_AGENT_PACKAGE.$agent")")"; then echo "$agent: nicht geprüft: die App nennt keine geschützten Dateien"; bad=1; continue; fi
+        if out="$(printf '%s\n' "$list" | ( RB_PROBE=1; agent_script "$agent" <(protect_text "$agent") "${own[@]}" ) 2>&1)"; then
+            tested=$((tested + 1)); echo "$agent: $out"
+        else
+            case $out in *"ließ sich nicht vorbereiten"*|*"keine eigene Benutzernummer"*) echo "$agent: nicht geprüft: $out" ;; *) tested=$((tested + 1)); echo "$agent: $out" ;; esac
+            bad=1
+        fi
+    done < "$RB_SEPARATION_FLAG"
+    [ "$tested" -gt 0 ] || { echo "Kein Agent wurde geprüft"; return 1; }
+    return "$bad"
+}
+
+# cmd_protect: the protected files of the separated guest
+cmd_protect() {
+    local action="${1:-status}" path out
+    separated || die "Der Schutz gehört zur Trennung (rootbridge separation setup)"
+    if app_way && [ "$action" != check ]; then
+        out="Ohne Root liegen die Hooks und Einstellungen in den Apps der Agenten und sind dort immer geschützt. Prüfen: rootbridge protect check"
+        case $action in on|status) echo "$out"; return 0 ;; *) die "$out" ;; esac
+    fi
+    case $action in
+        on|off|status|list)
+            [ $# -le 1 ] || die "Aufruf: rootbridge protect [on|off|status|list|add PFAD|remove PFAD|check]"
+            guest_free
+            if out="$(protect_root "$action")"; then
+                printf '%s\n' "$out"
+                [ "$action" != on ] && [ "$action" != off ] || rb_audit "PROTECT-$action" 0 "$RB_SEPARATION_DIR"
+            else
+                rb_audit "PROTECT-$action" 1 "$RB_SEPARATION_DIR"
+                die "$out"
+            fi ;;
+        add|remove)
+            path="${2:-}"; [ $# -eq 2 ] || die "Aufruf: rootbridge protect $action PFAD (ein Pfad im Gast, z. B. /etc/mein-hook)"
+            [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$path" != *..* ]] || die "Ungültiger Pfad: $path (nur Buchstaben, Ziffern und . _ / -, ohne ..)"
+            # what a session sees there is not the file of the guest copy (the homes, the work folders, the exchange folder, the state)
+            case $path in /root|/root/*|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*|/var/lib/termux-rootbridge|/var/lib/termux-rootbridge/*|"$BRIDGE_DIR"|"$BRIDGE_DIR"/*)
+                die "$path liegt in einem Ordner, den jede Sitzung für sich eingebunden bekommt (Home, Arbeitsordner, Austausch, Zustand, /dev, /proc, /sys): dort schützt die Kopie des Gastes nichts" ;; esac
+            mkdir -p "${RB_PROTECT_LIST%/*}" || die "$RB_PROTECT_LIST ließ sich nicht anlegen"
+            touch "$RB_PROTECT_LIST"
+            if [ "$action" = add ]; then
+                grep -qxF -- "$path" "$RB_PROTECT_LIST" || printf '%s\n' "$path" >> "$RB_PROTECT_LIST" \
+                    || die "$path ließ sich nicht in $RB_PROTECT_LIST aufnehmen"
+                echo "Aufgenommen: $path. Jetzt schützen: rootbridge protect on"
+            else
+                # the new list takes the place of the old one (which is kept), and the flag goes off the files that only this path
+                # protected (protect on or off stays as it is for everything else); when that fails, the old list is back
+                guest_free
+                grep -vxF -- "$path" "$RB_PROTECT_LIST" > "$RB_PROTECT_LIST.new"
+                [ $? -le 1 ] || { rm -f "$RB_PROTECT_LIST.new"; die "Die neue Liste ließ sich nicht schreiben"; }
+                cp -p "$RB_PROTECT_LIST" "$RB_PROTECT_LIST.old" && mv -f "$RB_PROTECT_LIST.new" "$RB_PROTECT_LIST" \
+                    || { rm -f "$RB_PROTECT_LIST.new" "$RB_PROTECT_LIST.old"; die "Die Liste ließ sich nicht ersetzen (die alte gilt)"; }
+                if ! out="$(protect_root "drop:$path")"; then
+                    mv -f "$RB_PROTECT_LIST.old" "$RB_PROTECT_LIST"
+                    die "$out (die Liste ist wie vorher)"
+                fi
+                rm -f "$RB_PROTECT_LIST.old"
+                echo "Entfernt: $path. $out"
+            fi ;;
+        check) [ $# -eq 1 ] || die "Aufruf: rootbridge protect check"; guest_free; protect_check ;;
+        *) die "Aufruf: rootbridge protect [on|off|status|list|add PFAD|remove PFAD|check]" ;;
+    esac
+}
+
+# update_cleanup: the end of rootbridge update, in any way: the protection back on when it was taken off, then the lock goes
+RB_UPDATE_UNPROTECTED=0
+update_cleanup() {
+    if [ "$RB_UPDATE_UNPROTECTED" = 1 ]; then
+        protect_root on >/dev/null 2>&1 || echo "Der Schutz ließ sich nicht wieder setzen: rootbridge protect on" >&2
+    fi
+    rm -f "$RB_SEPARATION_LOCK"
+}
+
+# update_self: installs the newest Rootbridge from main, where each number is a release with an archive (rootbridge_version.yml);
+# 1: there is no newer one
+update_self() {
+    local new running t dir="${HOME:?}/.cache/rootbridge-update"
+    local -a keep=(--autonomous no --model none --no-colors)
+    new="$(curl -fsSL --retry 3 --max-time 60 https://raw.githubusercontent.com/epaper-dev/termux/main/rootbridge/VERSION)" \
+        && [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Die neueste Nummer ließ sich nicht laden (kein Netz?): nichts geändert. Nur die Agenten: rootbridge update guest"
+    if [ "$VERSION" != unbekannt ] && [ "$(printf '%s\n' "$VERSION" "$new" | sort -V | tail -n 1)" = "$VERSION" ]; then
+        echo "Rootbridge $VERSION ist aktuell."
+        return 1
+    fi
+    echo "Neue Rootbridge: $new (bisher $VERSION)."
+    if ! { [ -t 0 ] && [ -t 1 ]; }; then    # cmd_stop asks only on a terminal
+        running="$(open_shells; for t in claude codex opencode; do ! session_exists "$t" || echo "$t"; done)"
+        [ -z "$running" ] || die "Es laufen noch Sitzungen: erst rootbridge stop, dann noch einmal. Nichts geändert"
+    fi
+    echo "Lade sie ..."
+    rm -rf "$dir"
+    mkdir -p "$dir" && curl -fsSL --retry 3 --max-time 300 --remote-name-all --output-dir "$dir" \
+        "https://github.com/epaper-dev/termux/releases/download/rootbridge-$new/rootbridge.tar.gz"{,.sha256} \
+        && ( cd "$dir" && sha256sum -c rootbridge.tar.gz.sha256 > /dev/null 2>&1 && tar -xzf rootbridge.tar.gz ) \
+        && [ "$(cat "$dir/rootbridge/VERSION")" = "$new" ] \
+        || die "Rootbridge $new ließ sich nicht laden: nichts geändert. Kurz nach einer Änderung fehlt das Archiv noch: in ein paar Minuten noch einmal"
+    cmd_stop || die "Nichts geändert"
+    # no config holds these choices: the settings of Claude Code stay as they are, and what the installation left out stays out
+    [ -e "$HOME/.termux/boot/10-rootbridge.sh" ] || keep+=(--no-boot)
+    grep -qrs rootbridge "$HOME/.shortcuts" || keep+=(--no-widgets)
+    grep -qsxF '# >>> termux-rootbridge >>>' "$HOME/.termux/termux.properties" || keep+=(--no-extra-keys)
+    guest_root > /dev/null || keep+=(--no-guest)
+    bash "$dir/rootbridge/install.sh" "${keep[@]}" || die "Die Installation ist nicht ganz durchgelaufen (siehe oben). Danach noch einmal: rootbridge update"
+    rm -rf "$dir"
+    rb_audit UPDATE 0 "$VERSION -> $new"
+    # the installer only mentions a daemon that does not start: the programs are in place, and installing them again would not help
+    "$PREFIX/bin/rootbridge" daemon-start || die "Rootbridge $new ist installiert, aber der Daemon startet nicht (siehe $BRIDGE_DIR/daemon.log). Erst: rootbridge daemon-start, dann noch einmal: rootbridge update"
+}
+
+# cmd_update [guest|apt|all]: all begins with Rootbridge itself (update_self). Then the copy of the guest of the separation is brought up to date (rootbridge-guest-update.sh, as Android
+# root): guest = the programs, hooks and settings that install.sh put into the shared guest (guest-sync.list), with the immutable flag
+# taken off for it and set again after; apt = rootbridge-apt in the copy. The tools of the agents (Claude, Codex, OpenCode) update
+# themselves at the start of a session (rootbridge-update in the guest, under the user number of the agent: in its own home).
+# Without root: app_update in rootbridge-apps.sh.
+cmd_update() {
+    local what="${1:-all}" src script list out answer rc=0
+    local -a su_args
+    case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
+    if [ "$what" = all ] && update_self; then
+        separated || return 0
+        # the new programs go on
+        "$PREFIX/bin/rootbridge" update guest && "$PREFIX/bin/rootbridge" update apt
+        return
+    fi
+    separated || { [ "$what" = all ] && return 0; die "Die Agenten laufen nicht getrennt. Rootbridge selbst aktualisieren: rootbridge update"; }
+    if app_way; then apps_lib; app_update "$what"; return; fi
+    need_root "ohne Root lässt sich der Gast nicht aktualisieren"
+    src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"
+    script="$(cat "$RB_LIB_DIR/rootbridge-guest-update.sh" 2>&1)" || die "$script"
+    list="$(cat "$RB_LIB_DIR/guest-sync.list" 2>&1)" || die "$list"
+    ! grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+    guest_free
+    # the maintainer scripts of the packages run as Android root (under proot, which is no container): asked first
+    if [ "$what" = apt ] || [ "$what" = all ]; then
+        echo "apt führt die Skripte der Pakete des Gastes als Android-Root aus (unter proot, ohne /sys und mit nur wenigen Geräten, aber kein Container)."
+        read -r -p "Pakete des Gastes jetzt aktualisieren? [j/N] " answer || answer=""
+        case "$answer" in j|J|y|Y) ;; *) echo "Nichts geändert."; return 0 ;; esac
+    fi
+    # no session may start meanwhile (guest_free): the lock holds our pid. However the command ends (also Ctrl+C or a kill), the
+    # protection goes back on first, and only then the lock goes
+    mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+    RB_UPDATE_UNPROTECTED=0
+    trap update_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    read -r -a su_args <<< "$SU_ARGS"
+    if [ "$what" = guest ] || [ "$what" = all ]; then
+        # the lock is ours: protect_root works without guest_free
+        RB_UPDATE_UNPROTECTED=1
+        out="$(protect_root off)" || die "$out"
+        if out="$(printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$RB_PROC_DIR" sync "$list" | "$RB_SU" "${su_args[@]}" "$script" 2>&1)"; then
+            printf '%s\n' "$out"; rb_audit UPDATE-GUEST 0 "$RB_SEPARATION_DIR"
+        else
+            printf '%s\n' "$out" >&2; rb_audit UPDATE-GUEST 1 "$RB_SEPARATION_DIR"; rc=1
+        fi
+        # the protection goes back on in any case
+        if out="$(protect_root on)"; then RB_UPDATE_UNPROTECTED=0
+        else echo "$out" >&2; echo "Der Schutz ließ sich nicht wieder setzen: rootbridge protect on" >&2; rc=1; fi
+        [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    if [ "$what" = apt ] || [ "$what" = all ]; then
+        if printf '%s\n' "$RB_SEPARATION_DIR" "$src" "$RB_PROC_DIR" apt | "$RB_SU" "${su_args[@]}" "$script" 2>&1; then
+            rb_audit UPDATE-APT 0 "$RB_SEPARATION_DIR"
+        else
+            rb_audit UPDATE-APT 1 "$RB_SEPARATION_DIR"; return 1
+        fi
+    fi
+}
+
+# cmd_backup <backup|restore> [args]: rootbridge-backup.py; with separated agents it reaches their homes through agent-run (root). No
+# session may run, and none may start, while files go into the guest and while conversations and work folders are read
+cmd_backup() {
+    local out arg big=0
+    for arg; do case $arg in --chats|--work) big=1 ;; esac; done
+    export RB_SELF="$self"
+    if separated; then
+        app_way || need_root "die Homes der getrennten Agenten sind ohne Root nicht erreichbar"
+        RB_SEPARATED="$(tr '\n' ' ' < "$RB_SEPARATION_FLAG")"
+        export RB_SEPARATED
+    fi
+    if [ "$1" = restore ] || [ "$big" = 1 ]; then
+        guest_free
+        mkdir -p "${RB_SEPARATION_LOCK%/*}" && echo "$$" > "$RB_SEPARATION_LOCK" || die "Die Sperre ließ sich nicht anlegen"
+        # shellcheck disable=SC2064  # the path is fixed now on purpose
+        trap "rm -f '$RB_SEPARATION_LOCK'" EXIT
+        if separated; then
+            out="$(agents_idle check)" || die "$out"
+        elif grep -qlx proot "$RB_PROC_DIR"/[0-9]*/comm 2>/dev/null; then
+            [ "$big" = 0 ] || die "Es laufen noch Sitzungen im Gast: rootbridge stop, dann alle Fenster schließen"
+            export RB_SESSIONS=1   # settings and logins come back all the same
+        fi
+        export RB_RESTORE_PID="$$"
+        trap : HUP TERM   # a closed window: the lock stays until python is done with the agents
+        python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
+        return
+    fi
+    exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@"
+}
+
 # cmd_perf: what rb_perf measured, and its verdict for each use that needs computing power on the device
 cmd_perf() {
     local out
@@ -751,23 +2350,33 @@ cmd_perf() {
 case "${1:-}" in
     start)        shift; cmd_start "$@" ;;
     attach)       shift; cmd_attach "$@" ;;
-    shell)        cmd_shell ;;
-    stop)         cmd_stop ;;
+    new)          shift; cmd_new "$@" ;;
+    shell)        shift; cmd_shell "$@" ;;
+    stop)         shift; cmd_stop "$@" ;;
     status)       cmd_status ;;
     login)        shift; cmd_login "$@" ;;
     codex-login)  shift; cmd_codex_login "$@" ;;
-    codex-off|review-off) cmd_codex_precommit off ;;
-    codex-on|review-on)   cmd_codex_precommit on ;;
-    guard-off)    cmd_guard off ;;
-    guard-on)     cmd_guard on ;;
+    codex-off|review-off) emergency_switch cmd_codex_precommit off ;;
+    codex-on|review-on)   emergency_switch cmd_codex_precommit on ;;
+    guard-off)    emergency_switch cmd_guard off ;;
+    guard-on)     emergency_switch cmd_guard on ;;
     theme)        shift; cmd_theme "$@" ;;
     voice)        shift; cmd_voice "$@" ;;
     phantom-killer) shift; cmd_phantom_killer "$@" ;;
+    root-restore) shift; cmd_root_restore "$@" ;;
+    agents-install) shift; cmd_agents_install "$@" ;;
+    agents-uninstall) shift; cmd_agents_uninstall "$@" ;;
+    agents-renew) shift; cmd_agents_renew "$@" ;;
+    separation)   shift; cmd_separation "$@" ;;
+    protect)      shift; cmd_protect "$@" ;;
+    update)       shift; cmd_update "$@" ;;
+    agent-run)    shift; agent_run "$@" ;;     # internal: the command of a session under the user number of an agent (tool_cmd)
+    guest-run)    shift; guest_login "$@" ;;   # internal: rootbridge_stream.py, a program in the guest (of the agent, when separated)
     perf)         cmd_perf ;;
-    backup|restore) exec python3 -I "${lib%/*}/rootbridge-backup.py" "$@" ;;
+    backup|restore) cmd_backup "$@" ;;
     daemon-start) daemon_start; echo "Daemon läuft." ;;
     daemon-stop)  daemon_stop; echo "Daemon gestoppt." ;;
     version|--version) echo "rootbridge $VERSION" ;;
-    ""|help|-h|--help) sed -n '2,21p' "$self" | sed 's/^# \{0,1\}//' ;;
+    ""|help|-h|--help) sed -n '2,/^$/p' "$self" | sed 's/^# \{0,1\}//' ;;
     *) die "unbekannter Befehl: $1 (rootbridge help)" ;;
 esac

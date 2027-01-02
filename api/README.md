@@ -60,6 +60,7 @@ Client scripts which processes command line arguments before calling the
   * `input_timeout` (int, seconds) and `input_timeout_text` (string with one `%d`, default `%d s`): the title counts down and the
     dialog closes itself at zero, with the result text `timeout`.
   * `input_modal` (boolean): only a tap on a button answers, not the back key and not a tap outside the dialog.
+  * `input_sound` (boolean): the notification sound of the phone as the dialog appears; silent mode and do not disturb hold for it.
 
   The extras are passed with the `termux-api` client, for example
   `termux-api Dialog --es input_method confirm --es input_yes Ja --es input_no Nein --ei input_timeout 120 --ez input_modal true`.

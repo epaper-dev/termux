@@ -13,7 +13,45 @@ DO_GUEST=1
 
 say() { printf '%s\n' "$*"; }
 
-if command -v rootbridge >/dev/null 2>&1; then rootbridge stop 2>/dev/null || true; fi
+# it asks when an agent or a shell of the guest is running; after a no nothing is uninstalled. The program of this checkout: an older
+# installation does not tell of the no
+if command -v rootbridge >/dev/null 2>&1; then
+    rc=0; bash "$REPO/termux/bin/rootbridge" stop 2>/dev/null || rc=$?
+    [ "$rc" != 3 ] || { say "Nichts deinstalliert."; exit 1; }
+fi
+
+# the separation of the agents (rootbridge separation setup): the copy of the guest, the homes and the work of the agents lie in
+# /data/local/rootbridge, root's, with the immutable flag. Deleting them needs Android root and your yes; the work of the agents is
+# not deleted without it. Without a terminal, or when it is refused, the commands to do it by hand; nothing is uninstalled then.
+# (Termux cannot look into the folder of root: the note separation-copy says that a copy may be there; only `separation remove` deletes it)
+CONFDIR="$(dirname "${ROOTBRIDGE_CONFIG:-$HOME/.config/termux-rootbridge/config}")"
+if [ -e "$CONFDIR/separation-apps" ]; then SEP="${RB_SEPARATION_DIR:-$HOME/.rootbridge-agents}"   # without root: in the apps of the agents, with this folder in Termux
+else SEP="${RB_SEPARATION_DIR:-/data/local/rootbridge}"; fi
+here() { [ -d "$SEP" ] || [ -e "$CONFDIR/separation-copy" ] || [ -s "$CONFDIR/separation" ]; }
+if here; then
+    # the program of this checkout, not the installed one (an older installation may not know the commands)
+    [ -t 0 ] && [ -f "$REPO/termux/bin/rootbridge" ] \
+        && { [ ! -s "$CONFDIR/separation" ] || bash "$REPO/termux/bin/rootbridge" separation off; } \
+        && { ! here || bash "$REPO/termux/bin/rootbridge" separation remove; } || true
+    # an answer of no or an error leaves it: the commands are still there, so nothing is uninstalled
+    if here; then
+        say "Die Trennung der Agenten ist noch da ($SEP): nichts deinstalliert. Von Hand, solange rootbridge noch installiert ist:"
+        say "  rootbridge separation off; rootbridge separation work; rootbridge separation remove [--discard-work]"
+        say "Danach uninstall.sh noch einmal."
+        exit 1
+    fi
+    say "Trennung der Agenten entfernt."
+fi
+
+# the three small apps of the agents (rootbridge agents-install): Termux cannot list the apps, so the note says whether rootbridge put them
+# there. Asked on a terminal (root); a no leaves them (they hold nothing but the right to use the network), with the command for later.
+if [ -s "$CONFDIR/agent-apps" ]; then
+    if ! { [ -t 0 ] && [ -f "$REPO/termux/bin/rootbridge" ] && bash "$REPO/termux/bin/rootbridge" agents-uninstall --all \
+            && [ ! -s "$CONFDIR/agent-apps" ]; }; then
+        say "Die Apps der Agenten sind noch da (dev.epaper.rootbridge.agent.claude, .codex, .opencode). Entfernen (Root):"
+        say "  su -c 'for a in claude codex opencode; do pm uninstall dev.epaper.rootbridge.agent.\$a; done'"
+    fi
+fi
 
 if [ "$DO_GUEST" = 1 ] && command -v proot-distro >/dev/null 2>&1; then
     CFG="$HOME/.config/termux-rootbridge/config"
@@ -107,7 +145,7 @@ rm -rf "$PREFIX/lib/termux-rootbridge"
 rm -f "$HOME/.termux/boot/10-rootbridge.sh"
 # widgets, under every name this project has used: "Claude"/"Ubuntu" are generic, so only remove a script
 # that really is ours (it calls rootbridge)
-for n in "Claude" "Claude Neu" "Codex" "OpenCode" "Ubuntu" "Debian" "Claude >_" "Ubuntu >_" "Claude Code" "Ubuntu Shell"; do
+for n in "Claude" "Claude neu" "Claude Neu" "Codex" "OpenCode" "Ubuntu" "Debian" "Claude >_" "Ubuntu >_" "Claude Code" "Ubuntu Shell"; do
     if [ -f "$HOME/.shortcuts/$n" ] && grep -q 'rootbridge' "$HOME/.shortcuts/$n" 2>/dev/null; then
         rm -f "$HOME/.shortcuts/$n"
     fi
@@ -118,7 +156,7 @@ for n in "Vorlesen" "Stopp"; do
     fi
 done
 # icons: only the default ones this project installed (an icon you chose stays)
-for name in "Claude" "Claude Neu" "Codex" "OpenCode" "Claude >_" "Ubuntu" "Debian" "Ubuntu >_"; do
+for name in "Claude" "Claude neu" "Claude Neu" "Codex" "OpenCode" "Claude >_" "Ubuntu" "Debian" "Ubuntu >_"; do
     icon="$HOME/.shortcuts/icons/$name.png"
     [ -f "$icon" ] || continue
     for default in "$REPO/termux/shortcuts/icons/widget.png" "$REPO"/termux/shortcuts/icons/legacy/*.png; do

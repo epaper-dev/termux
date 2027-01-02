@@ -71,7 +71,7 @@ top = os.environ["FAKE_OC_DIR"]
 json.dump({"cwd": os.getcwd(), "pwd": os.environ.get("PWD"), "dir": top, "files": sorted(os.path.relpath(os.path.join(d, f), top) for d, _, fs in os.walk(top)
            for f in fs), "links": [os.path.relpath(os.path.join(d, f), top) for d, ds, fs in os.walk(top) for f in fs + ds
            if os.path.islink(os.path.join(d, f))]}, open(os.environ["FAKE_OC_LOG"] + ".snapshot", "w"))
-json.dump({k: v for k, v in os.environ.items() if k.startswith("OPENCODE_")}, open(os.environ["FAKE_OC_LOG"] + ".env", "w"))
+json.dump({k: v for k, v in os.environ.items() if k.startswith(("OPENCODE_", "XDG_"))}, open(os.environ["FAKE_OC_LOG"] + ".env", "w"))
 diffs = [line[2:] for line in open(os.environ["FAKE_OC_LOG"] + ".prompt") if line.startswith("- /")]
 open(os.environ["FAKE_OC_LOG"] + ".diff", "w").write("".join(open(p.split()[0]).read() for p in diffs))
 reply = os.environ.get("FAKE_OC_REPLY", "")
@@ -607,6 +607,26 @@ class HookTest(unittest.TestCase):
         self.assertEqual({r["action"] for r in rules if r["effect"] == "allow"}, {"read", "grep", "glob"})
         self.assertEqual(rules[-1], {"action": "external_directory", "resource": "*", "effect": "deny"})   # last wins
         self.assertEqual(len(self.state_files()), 1)
+
+    def test_opencode_uses_the_folders_of_the_reviewer_when_it_has_a_login_or_settings_there(self):
+        self.reviewers("opencode")
+        folders = {"XDG_CONFIG_HOME": ".config/claude-reviewer", "XDG_DATA_HOME": ".local/share/claude-reviewer",
+                   "XDG_STATE_HOME": ".local/state/claude-reviewer"}
+        folders = {key: os.path.join(self.home, path) for key, path in folders.items()}
+        usual = dict.fromkeys(folders)
+        for path, expected in ((".local/state/claude-reviewer/opencode/model.json", usual),   # only a model: no login of its own
+                               (".config/claude-reviewer/opencode/opencode.jsonc", folders),
+                               (".local/share/claude-reviewer/opencode/auth.json", folders)):
+            shutil.rmtree(os.path.join(self.home, ".config/claude-reviewer"), ignore_errors=True)
+            os.makedirs(os.path.dirname(os.path.join(self.home, path)))
+            with open(os.path.join(self.home, path), "w") as fh:
+                fh.write("{}")
+            with open(os.path.join(self.repo, "a.py"), "a") as fh:   # a new state: it is reviewed again
+                fh.write("# more\n")
+            self.assertEqual(self.run_hook(FAKE_OC_REPLY="ALLOW: fine").returncode, 0)
+            with open(self.oc_log + ".env") as fh:
+                env = json.load(fh)
+            self.assertEqual({key: env.get(key) for key in folders}, expected, path)
 
     def test_opencode_1_gets_its_own_flags_and_permissions(self):
         self.reviewers("opencode")

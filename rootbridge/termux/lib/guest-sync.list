@@ -1,0 +1,20 @@
+# guest-sync.list - what `rootbridge update` brings from the shared guest (where install.sh puts the new programs) into the copy of
+# the guest of the separation. One path of the guest per line; a path that ends in / is a folder: its ordinary files are copied
+# and a file of the copy that is not in the shared guest any more is removed. Nothing else of the guest is touched (the system
+# packages are apt's, the homes of the agents are theirs), but for your voice for Articulino, which root hands to the agents from the
+# /root of the copy. Keep it in line with the protected files of rootbridge-protect.sh.
+/etc/termux-rootbridge.conf
+/etc/claude-code/
+/etc/codex/
+/usr/local/lib/termux-rootbridge/
+/usr/local/bin/androidsu
+/usr/local/bin/rootbridge-open
+/usr/local/bin/rootbridge-apt
+/usr/local/bin/rootbridge-update
+/usr/local/bin/rootbridge-claude
+/usr/local/bin/rootbridge-codex
+/usr/local/bin/rootbridge-opencode
+/usr/local/bin/rootbridge-speak
+/usr/local/bin/rootbridge-speak-play
+/usr/local/bin/rootbridge-ptt-watch
+/root/.local/share/rootbridge/voice.wav

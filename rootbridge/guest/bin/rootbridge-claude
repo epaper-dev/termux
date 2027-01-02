@@ -25,6 +25,8 @@ export IS_SANDBOX=1          # Claude Code refuses bypass mode as root otherwise
 # Voice (/voice): PulseAudio in Termux lets a client in only with its cookie, which lies in the Termux home (the guest shares it)
 pulse_cookie=/data/data/com.termux/files/home/.config/pulse/cookie
 [ -r "$pulse_cookie" ] && export PULSE_COOKIE="$pulse_cookie"
+# or the microphone of the agent's app: the rec there records through it
+[ "${RB_SOUND_MIC:-}" != on ] || PATH="/usr/local/lib/termux-rootbridge:$PATH"
 
 claude_bin=/root/.local/bin/claude
 [ -x "$claude_bin" ] || claude_bin="$(command -v claude || true)"
@@ -89,5 +91,14 @@ prepare_claude_args() {
     fi
 }
 prepare_claude_args "${1:-}" || exit $?
+# push to talk in a separated session: Termux does not see the recorder of this session, so this program tells the daemon that
+# Claude Code records (the music goes down) and beeps (RB_PTT_WATCH=on, RB_PTT_BEEP=on from `rootbridge agent-run`); it ends with the session
+beep_pid=
+if [ "${RB_PTT_WATCH:-}" = on ] && command -v rootbridge-ptt-watch >/dev/null 2>&1; then
+    rootbridge-ptt-watch </dev/null >/dev/null 2>&1 &
+    beep_pid=$!
+    # it also ends by itself when this script is gone (it checks its parent); the trap ends it when the script ends
+    trap 'kill "$beep_pid" 2>/dev/null' EXIT
+fi
 ( limit_nofile; exec "$claude_bin" --allow-dangerously-skip-permissions "${extra[@]}" )
 after_tool "Claude Code" claude "$?"

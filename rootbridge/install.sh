@@ -9,11 +9,20 @@
 #                   [--model NAME|none] [--claude | --no-claude] [--codex | --no-codex]
 #                   [--codex-update 6h|<N>h|daily|always|off | --no-codex-update] [--codex-bypass | --no-codex-bypass]
 #                   [--opencode | --no-opencode] [--opencode-update 6h|<N>h|daily|always|off | --no-opencode-update]
+#                   [--plugin-update 6h|<N>h|daily|always|off | --no-plugin-update]
 #                   [--reviewers codex|opencode|codex,opencode] [--mods | --no-mods]
 #                   [--guidelines | --no-guidelines] [--cross-session | --no-cross-session]
 #                   [--voice | --no-voice] [--speak | --no-speak] [--piper] [--sidekey | --no-sidekey] [--home-key | --no-home-key]
 #                   [--headset | --no-headset] [--phantom-killer-off | --phantom-killer-on] [--language de|en]
-#                   [--device ID|none] [--distro ubuntu|debian]
+#                   [--device ID|none] [--distro ubuntu|debian] [--separation | --no-separation]
+#                   [--root | --no-root]
+#
+# --root / --no-root: whether the phone has root (PHONE_ROOT in the config). Without the option the installer looks for su itself. Without root
+# everything works but the root commands, the side key and headset key.
+# --separation: the agents run under their own Android user numbers: the installer loads the small apps from the release that
+# agents-apk/prebuilt names, installs the ones that are missing and copies the guest. With root one copy for all, whose hooks root protects;
+# without root each agent has its copy in its app, and Android asks before it installs an app. --no-separation brings it all back
+# (rootbridge separation off). The uninstaller does that too, and asks about the apps.
 #
 # Questions: all of them come first, before anything is installed; then the installation runs through. On a terminal each
 # one is asked once (Claude Code, Codex, the language, reading aloud, dictation, the device name for Claude Remote Control,
@@ -42,7 +51,7 @@
 #   leaves the model alone.
 #
 # --no-claude / --no-codex: leave one of the two tools out (Codex only, or Claude Code only; at least one stays).
-#   Both are part of the installation by default: Claude Code (widget "Claude") and Codex (widget "Codex"), and each
+#   Both are part of the installation by default: Claude Code (widgets "Claude" and "Claude neu") and Codex (widget "Codex"), and each
 #   one starts with the update of the other (rootbridge-update), because the two review each other: the Codex plugin
 #   of Claude Code and a pre-commit review hook (Codex checks every `git commit` Claude Code makes; the strict loop,
 #   fail-closed, emergency switch `rootbridge codex-off`). Without Claude Code there is no plugin and no hook.
@@ -97,7 +106,8 @@
 #   assistant (root, `rootbridge voice assistant on`), on every run on a terminal ("Force stop" in the app info takes the role
 #   away). Needs the Termux app of this repository (Termux push to talk). Stored as HOMEKEY; --no-home-key takes the role back.
 # --headset / --no-headset: a long press on the key of a wired headset starts and stops push to talk: installs headset-ptt,
-#   which reads the key as root. Stored as HEADSET.
+#   which reads the key as root. Without root Android asks which app takes the key of the locked phone (`rootbridge voice headset`).
+#   Stored as HEADSET.
 # Keys nobody decided yet (no option, nothing in the config) are asked on a terminal, one question each; the answer is stored.
 # --language de|en: the language of Claude Code ("language" in its settings.json), of the texts in its CLAUDE.md and of the
 #   voice that reads aloud (Piper de_DE-kerstin-medium or en_US-lessac-medium; Articulino reads both). Asked once on a
@@ -134,7 +144,7 @@
 #      (aliases `ubuntu` for the guest shell, `claude` / `codex` for the tool sessions; reloads the Termux settings
 #      in every new shell; ordinary Termux windows stay plain shells, Claude Code starts
 #      via the widgets, `claude`, `codex` or `rootbridge attach`), the Termux:Widget shortcuts
-#      "Claude" and "Ubuntu" with the widget icon (an icon you chose stays; icons of the
+#      "Claude", "Claude neu" (a new conversation) and "Ubuntu" with the widget icon (an icon you chose stays; icons of the
 #      earlier names "Claude Code" / "Ubuntu Shell" / "Claude >_" / "Ubuntu >_" are carried
 #      over; --no-widgets skips all this), optional boot script, an extra keys row in
 #      ~/.termux/termux.properties (S-TAB = Shift+Tab, KEYBOARD = soft keyboard on/off; an
@@ -150,7 +160,8 @@
 #      /etc/termux-rootbridge.conf stays when you run the installer without the option,
 #      so switch an older "daily" once with --apt-upgrade 6h --claude-update 6h. `claude
 #      update` follows the same rules: every 6 h by default (--claude-update 12h|daily|
-#      always, --no-claude-update turns it off; stored as CLAUDE_UPDATE)
+#      always, --no-claude-update turns it off; stored as CLAUDE_UPDATE), and so do the
+#      plugins of Claude Code (--plugin-update, --no-plugin-update; stored as PLUGIN_UPDATE)
 
 set -eu
 
@@ -169,6 +180,7 @@ MODEL=""; MODEL_SET=0
 CLAUDE_UPD_MODE=""; CLAUDE_UPD_SET=0
 CODEX_UPD_MODE=""; CODEX_UPD_SET=0
 OPENCODE_UPD_MODE=""; OPENCODE_UPD_SET=0
+PLUGIN_UPD_MODE=""; PLUGIN_UPD_SET=0
 USE_OPENCODE=no; USE_OPENCODE_SET=0   # OpenCode, the third tool (off unless chosen)
 REVIEWERS=""; REVIEWERS_SET=0         # who reviews the commits of Claude Code: codex | opencode | codex,opencode
 USE_MODS=no; USE_MODS_SET=0    # the plugins AutoMode and Brewmod (off unless chosen)
@@ -183,6 +195,8 @@ HOMEKEY_OFF_OPT=0   # --no-home-key given: the assistant role is taken back in a
 USE_BYPASS=yes; USE_BYPASS_SET=0   # Codex without its own sandbox
 USE_GUIDE=yes; USE_GUIDE_SET=0     # code quality guidelines in CLAUDE.md / AGENTS.md
 USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=0   # switch Android's phantom process killer off (root)
+USE_SEPARATION=no; USE_SEPARATION_SET=0; SEPARATION_OFF_OPT=0   # the agents under their own Android user numbers (--no-separation takes it back)
+USE_ROOT=""                        # on | off: --root / --no-root; empty: as stored, else looked for
 DEVICE=""; DEVICE_SET=0            # the device file in devices/ (its id) or none
 DISTRO=""; DISTRO_SET=0            # the guest: ubuntu | debian
 NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
@@ -219,6 +233,10 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "--opencode-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
             OPENCODE_UPD_MODE="$2"; OPENCODE_UPD_SET=1; shift ;;
         --no-opencode-update) OPENCODE_UPD_MODE=off; OPENCODE_UPD_SET=1 ;;
+        --plugin-update)
+            [ $# -ge 2 ] || { echo "--plugin-update braucht 6h (Stunden), daily, always oder off" >&2; exit 2; }
+            PLUGIN_UPD_MODE="$2"; PLUGIN_UPD_SET=1; shift ;;
+        --no-plugin-update) PLUGIN_UPD_MODE=off; PLUGIN_UPD_SET=1 ;;
         --opencode) USE_OPENCODE=yes; USE_OPENCODE_SET=1 ;;
         --no-opencode) USE_OPENCODE=no; USE_OPENCODE_SET=1 ;;
         --reviewers)
@@ -255,6 +273,10 @@ while [ $# -gt 0 ]; do
         --home-key) USE_HOMEKEY=yes; USE_HOMEKEY_SET=1 ;;
         --no-home-key) USE_HOMEKEY=no; USE_HOMEKEY_SET=1; HOMEKEY_OFF_OPT=1 ;;
         --headset) USE_HEADSET=yes; USE_HEADSET_SET=1 ;;
+        --root) USE_ROOT=on ;;
+        --no-root) USE_ROOT=off ;;
+        --separation) USE_SEPARATION=yes; USE_SEPARATION_SET=1 ;;
+        --no-separation) USE_SEPARATION=no; USE_SEPARATION_SET=1; SEPARATION_OFF_OPT=1 ;;
         --phantom-killer-off) USE_PHANTOM_OFF=yes; USE_PHANTOM_OFF_SET=1 ;;
         --phantom-killer-on) USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=1 ;;
         --no-headset) USE_HEADSET=no; USE_HEADSET_SET=1 ;;
@@ -305,6 +327,7 @@ check_mode apt-upgrade "$APT_MODE" "$APT_MODE_SET"
 check_mode claude-update "$CLAUDE_UPD_MODE" "$CLAUDE_UPD_SET"
 check_mode codex-update "$CODEX_UPD_MODE" "$CODEX_UPD_SET"
 check_mode opencode-update "$OPENCODE_UPD_MODE" "$OPENCODE_UPD_SET"
+check_mode plugin-update "$PLUGIN_UPD_MODE" "$PLUGIN_UPD_SET"
 
 BOTH_OFF_MSG="Mindestens eines von Claude Code, Codex und OpenCode muss installiert werden (nicht --no-claude und --no-codex zusammen, ohne --opencode)."
 if [ "$USE_CLAUDE" = no ] && [ "$USE_CODEX" = no ] && [ "$USE_OPENCODE" = no ]; then echo "$BOTH_OFF_MSG" >&2; exit 2; fi
@@ -403,6 +426,7 @@ if [ ! -e "$CFG" ]; then
 WORKDIR=/root/work
 SESSION=ubuntu
 # ASK_TIMEOUT=120       # seconds the Android dialog for a root request waits for your answer (no answer = refused)
+# ASK_SOUND=on          # on | off: the notification sound of the phone when that dialog appears
 # SU_ARGS=-mm -c      # global mount namespace (Magisk), if paths look empty
 AUTOSTART_DELAY=3
 # REMOTE_NAME=android   # name in the Remote Control view (claude.ai/code); default android, change with install.sh --remote-name
@@ -413,6 +437,7 @@ AUTOSTART_DELAY=3
 # TOOL_CODEX=on         # on | off: Codex is part of this installation; set with install.sh --codex / --no-codex
 # TOOL_OPENCODE=off     # on | off: OpenCode is part of this installation; set with install.sh --opencode / --no-opencode
 # OPENCODE_UPDATE=6h    # OpenCode update at session start: same values; set with install.sh --opencode-update / --no-opencode-update
+# PLUGIN_UPDATE=6h      # update of the plugins of Claude Code at session start: same values; set with install.sh --plugin-update / --no-plugin-update
 # REVIEWERS=codex       # codex | opencode | codex,opencode: who reviews the commits of Claude Code; install.sh --reviewers
 # MODS=off              # on | off: Claude Code loads the plugins AutoMode and Brewmod at startup; install.sh --mods / --no-mods
 # CROSS_SESSION=off     # on | off: messages of your other Claude Code sessions (also on other machines) without asking; install.sh --cross-session / --no-cross-session
@@ -425,8 +450,10 @@ AUTOSTART_DELAY=3
 # SIDEKEY=off           # on | off: side key of the Hisense A9 as push to talk; set with install.sh --sidekey / --no-sidekey
 # HOMEKEY=off           # on | off: long press on Home as push to talk (Termux is the assistant); install.sh --home-key / --no-home-key
 # HEADSET=off           # on | off: long press on the key of a wired headset as push to talk; install.sh --headset / --no-headset
+# PHONE_ROOT=auto       # auto | on | off: does the phone have root? auto looks for su; on for a root manager that hides it; install.sh --root / --no-root
 # PHANTOM_KILLER=off    # off: Android's phantom process killer switched off (root, on every install); install.sh --phantom-killer-off / -on
 # DEVICE=none           # the device file in devices/ (its id) or none; installed as device.conf next to this file; install.sh --device
+# FOCUS_HOLD=2          # seconds the music stays down after the last text read aloud or recording (0-60; between two texts it does not swell)
 # PTT_TARGET=ubuntu:claude   # `ptt`: tmux window it presses its key in (default <SESSION>:claude)
 # PTT_KEY=M-k           # `ptt`: tmux key name (Claude Code: voice:pushToTalk is bound to meta+k)
 # PTT_MODE=auto         # `ptt`: auto (the mode of Claude Code's /voice, read from its settings) | hold (repeat the key until stop) | tap (one press each); PTT_INTERVAL=50 (ms), PTT_WARMUP=1200 (ms before the first repeat), PTT_MAX=120 (s), PTT_BEEP=on (high beep: recording, low: ended)
@@ -564,6 +591,13 @@ elif [ "$DISTRO_SET" != 1 ]; then
         fi
     fi
 fi
+# The agents of the separation (rootbridge separation setup) run in a copy of the guest. The guest of this installer stays the old
+# one (where the new programs come from), so a run refreshes it and changes nothing for the agents until `rootbridge update` has
+# brought the programs into the copy; another distribution would not reach them at all, so there is no switch.
+if [ "$DO_GUEST" = 1 ] && [ -s "$(dirname "$CFG")/separation" ]; then
+    [ "$DISTRO" = "$OLD_DISTRO" ] || die "Die Agenten laufen getrennt (rootbridge separation setup): der Gast kann nicht gewechselt werden ($OLD_DISTRO bleibt). Nur Termux: bash install.sh --no-guest"
+    say "  Die Agenten laufen getrennt: dieser Lauf frischt den gemeinsamen Gast auf; danach rootbridge update, damit der getrennte Gast das Neue bekommt"
+fi
 GUEST_ALIAS="$DISTRO"; GUEST_WIDGET=Ubuntu   # the shell of the guest: its alias and its widget
 if [ "$DISTRO" = debian ]; then GUEST_WIDGET=Debian; fi
 case "$DISTRO" in ubuntu|debian) ;; *) GUEST_ALIAS=ubuntu ;; esac   # another guest of the config: as before
@@ -645,6 +679,19 @@ if [ "$USE_CLAUDE" = yes ]; then
 fi
 # stored at the end, once the chosen tools are installed: the launchers (rootbridge attach) go by it, and a run that fails
 # half way must not switch them to a tool that is not there yet (the question then comes again)
+# root: what needs it is only asked for and set up when the phone has it (rb_have_root in rootbridge-lib.sh; su is not started here)
+if [ "$USE_ROOT" = off ] && [ -s "$(dirname "$CFG")/separation" ] && [ ! -e "$(dirname "$CFG")/separation-apps" ]; then
+    die "Die Agenten laufen getrennt, das braucht Root: erst bash install.sh --no-separation, dann --no-root"
+fi
+[ -z "$USE_ROOT" ] || cfg_set PHONE_ROOT "$USE_ROOT" "Root: $USE_ROOT"
+if ( export ROOTBRIDGE_CONFIG="$CFG"; . "$REPO/termux/lib/rootbridge-lib.sh" && rb_load_config && rb_have_root ); then
+    HAVE_ROOT=yes
+else
+    HAVE_ROOT=no
+    say "  Root: keins gefunden. Es entfallen Root-Befehle, Seiten- und Headset-Taste; alles andere läuft."
+    say "        Android beendet viele Prozesse im Hintergrund? Einmal  rootbridge phantom-killer off  (öffnet die Entwickleroptionen)"
+    say "        Das Telefon ist doch gerootet:  bash install.sh --root"
+fi
 # Android's phantom process killer (switched later, as root): a stored choice counts, else asked once. restore: it was off
 # and is to go on again, which has not worked yet (no terminal, root refused): tried again on the next run.
 OLD_PHANTOM="$(cfg_get PHANTOM_KILLER)"   # off or restore before this run: switching it on gives Android's defaults back
@@ -654,7 +701,7 @@ if [ -e "$PHANTOM_MARKER" ] && [ "$OLD_PHANTOM" != restore ]; then OLD_PHANTOM=o
 if [ "$USE_PHANTOM_OFF_SET" != 1 ]; then
     case "$OLD_PHANTOM" in off) USE_PHANTOM_OFF=yes ;; restore) USE_PHANTOM_OFF=no; USE_PHANTOM_OFF_SET=1 ;; esac
 fi
-ask_key USE_PHANTOM_OFF USE_PHANTOM_OFF_SET PHANTOM_KILLER yes \
+[ "$HAVE_ROOT" = no ] || ask_key USE_PHANTOM_OFF USE_PHANTOM_OFF_SET PHANTOM_KILLER yes \
     "Den Phantom Process Killer von Android abschalten? Er beendet sonst tmux, Claude Code und Codex, wenn viele Prozesse laufen. Solange er aus ist, lädt Android auch keine Systemeinstellungen mehr aus der Ferne nach (device_config; zurück mit rootbridge phantom-killer on). Braucht Root"
 if [ "$USE_PHANTOM_OFF_SET" = 1 ]; then
     if [ "$USE_PHANTOM_OFF" = yes ]; then v=off; elif [ "$OLD_PHANTOM" = off ] || [ "$OLD_PHANTOM" = restore ]; then v=restore
@@ -776,7 +823,9 @@ fi
 OLD_HOMEKEY="$(cfg_get HOMEKEY)"   # on before this run: --no-home-key takes the assistant role back
 # the keys for push to talk work only with voice dictation; a key the device file does not describe is not asked for
 if [ "$USE_VOICE" = yes ] && [ "$USE_CLAUDE" = yes ]; then
-    if [ -z "$DEV_SRC" ]; then
+    if [ "$HAVE_ROOT" = no ]; then
+        :   # the readers of both keys run as root
+    elif [ -z "$DEV_SRC" ]; then
         ask_key USE_SIDEKEY USE_SIDEKEY_SET SIDEKEY no \
             "Seitentaste als Push to Talk (halten = sprechen; nur Hisense A9, braucht Root)?"
     elif dev_key SIDEKEY; then
@@ -787,11 +836,14 @@ if [ "$USE_VOICE" = yes ] && [ "$USE_CLAUDE" = yes ]; then
     fi
     if dev_home; then
         ask_key USE_HOMEKEY USE_HOMEKEY_SET HOMEKEY yes \
-            "Langer Druck auf Home startet und stoppt die Spracheingabe (Termux wird digitaler Assistent, braucht Root)?"
+            "Langer Druck auf Home startet und stoppt die Spracheingabe (Termux wird digitaler Assistent)?"
     else
         say "  Home-Taste: bei $DEV_LABEL kommt ein langer Druck nicht beim Assistenten an (Gerätedatei)"
     fi
-    if dev_key HEADSET; then
+    if [ "$HAVE_ROOT" = no ]; then
+        ask_key USE_HEADSET USE_HEADSET_SET HEADSET yes \
+            "Langer Druck auf die Taste eines Kabel-Headsets startet und stoppt die Spracheingabe, auch bei gesperrtem Handy (dann für jeden, der das Headset hat)?"
+    elif dev_key HEADSET; then
         ask_key USE_HEADSET USE_HEADSET_SET HEADSET yes \
             "Langer Druck auf die Taste eines Kabel-Headsets startet und stoppt die Spracheingabe (braucht Root)?"
     else
@@ -841,6 +893,12 @@ else
     v="$(cfg_get OPENCODE_UPDATE)"
     if [[ "$v" =~ $APT_RE ]]; then OPENCODE_UPD_MODE="$v"; say "  opencode-update-Modus aus der Konfig: $OPENCODE_UPD_MODE"; fi
 fi
+if [ "$PLUGIN_UPD_SET" = 1 ]; then
+    cfg_set PLUGIN_UPDATE "$PLUGIN_UPD_MODE" "plugin-update-Modus gespeichert: $PLUGIN_UPD_MODE"
+else
+    v="$(cfg_get PLUGIN_UPDATE)"
+    if [[ "$v" =~ $APT_RE ]]; then PLUGIN_UPD_MODE="$v"; say "  plugin-update-Modus aus der Konfig: $PLUGIN_UPD_MODE"; fi
+fi
 # Setup, part 1: the Termux packages that are missing. pkg_for maps a command to its Termux package.
 # Without recommended packages: python recommends python-pip, which recommends clang, make and pkg-config (about 500 MB with
 # LLVM on the A9); rootbridge needs none of them.
@@ -858,7 +916,7 @@ pkg_for() {
 if [ "$DO_SETUP" = 1 ] && [ "$DEPS" = 1 ] && command -v pkg >/dev/null 2>&1; then
     need_pkgs=""
     # openssl: the backup in /sdcard/backup/termux encrypts its secrets with it
-    for c in tmux proot-distro python3 sha256sum stat timeout setsid termux-open-url termux-dialog openssl; do
+    for c in tmux proot-distro python3 curl sha256sum stat timeout setsid termux-open-url termux-dialog openssl; do
         command -v "$c" >/dev/null 2>&1 && continue
         p="$(pkg_for "$c")"
         case " $need_pkgs " in *" $p "*) ;; *) need_pkgs="$need_pkgs $p" ;; esac
@@ -884,13 +942,28 @@ if [ "$DEPS" = 1 ]; then
         say "Installieren mit: pkg install tmux proot-distro coreutils util-linux"
         exit 1
     fi
-    command -v su >/dev/null 2>&1 || say "Hinweis: kein 'su' gefunden - Root-Befehle werden mit Code 127 beantwortet."
     command -v termux-dialog >/dev/null 2>&1 \
         || say "Hinweis: pkg install termux-api und die App Termux:API (für die Rückfrage bei Root-Anfragen, Browser-Öffnen und Zwischenablage). Ohne den Dialog lehnt der Daemon jede Root-Anfrage ab."
 fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 fehlt (pkg install python)"
 
+# the separation of the agents, the last question (it is the one that takes long; default off; a choice that was made stays: the installer then carries it on when it was cut off)
+SEP_FLAG="$(dirname "${ROOTBRIDGE_CONFIG:-$CFG}")/separation"
+if [ "$USE_SEPARATION_SET" != 1 ] && [ "$(cfg_get SEPARATION)" = on ]; then USE_SEPARATION=yes; fi
+SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder unter eigener Android-Benutzernummer, sodass kein Agent die Hooks und wichtigen Dateien ändern kann? Der Installer legt dafür drei winzige Apps an (Internet und gemeinsamer Speicher, bei Claude auch das Mikrofon), kopiert den Gast (einige GB) und beendet dazu laufende Sitzungen. Der gemeinsame Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht Root"
+[ "$HAVE_ROOT" = yes ] || SEP_QUESTION="Claude Code, Codex und OpenCode getrennt laufen lassen, jeder in einer eigenen kleinen App unter eigener Android-Benutzernummer? Die Hooks liegen dann in den Apps, wo kein Agent sie ändern kann. Android fragt bei jeder App, ob sie installiert werden soll; danach fragt sie, ob dieses Termux sie benutzen darf, und du erlaubst ihr den gemeinsamen Speicher und bei Claude das Mikrofon. Jeder Agent bekommt eine eigene Kopie des Gastes (je etwa ein GB), laufende Sitzungen werden beendet. Der gemeinsame Gast bleibt, und jederzeit zurück: bash install.sh --no-separation. Braucht das Termux aus https://github.com/epaper-dev/termux"
+if [ "$HAVE_ROOT" = no ] && [ -s "$SEP_FLAG" ] && [ ! -e "$SEP_FLAG-apps" ]; then
+    USE_SEPARATION=no   # it was made with root, and without it nothing here can be changed; the stored choice stays
+elif [ "$DO_GUEST" = 1 ]; then
+    ask_key USE_SEPARATION USE_SEPARATION_SET SEPARATION no "$SEP_QUESTION"
+fi
+SEP_RC=0     # 1 when the separation was asked for (or its way back) and did not get done: the installer does the rest and ends with it
+SEP_NOTE=""  # and says this last
+# the way back is stored only when it has been made (below): a refusal (a session runs) leaves the choice as it was
+if [ "$USE_SEPARATION_SET" = 1 ] && { [ "$SEPARATION_OFF_OPT" != 1 ] || [ ! -s "$SEP_FLAG" ]; }; then
+    cfg_set SEPARATION "$(onoff "$USE_SEPARATION")" "Trennung der Agenten: $USE_SEPARATION"
+fi
 say "== 1/5 Programme"
 inst "$REPO/termux/bin/rootbridge"        "$PREFIX/bin/rootbridge"
 inst "$REPO/termux/bin/rootbridge-daemon" "$PREFIX/bin/rootbridge-daemon"
@@ -898,6 +971,49 @@ inst "$REPO/termux/bin/ptt"               "$PREFIX/bin/ptt"
 inst "$REPO/termux/lib/rootbridge-lib.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-lib.sh"
 inst "$REPO/termux/lib/keyreader.py"      "$PREFIX/lib/termux-rootbridge/keyreader.py"
 inst "$REPO/termux/lib/rootbridge-backup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-backup.py" python3
+put_data "$REPO/termux/lib/rootbridge_stream.py" "$PREFIX/lib/termux-rootbridge/rootbridge_stream.py" 644 \
+    || [ $? = 1 ] || die "rootbridge_stream.py ließ sich nicht schreiben"
+inst "$REPO/termux/lib/rootbridge-rootbackup.py" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.py" python3
+inst "$REPO/termux/lib/rootbridge-apkcert.py" "$PREFIX/lib/termux-rootbridge/rootbridge-apkcert.py" python3
+inst "$REPO/termux/lib/rootbridge-own-policy.py" "$PREFIX/lib/termux-rootbridge/rootbridge-own-policy.py" python3
+inst "$REPO/termux/lib/rootbridge-app-run.py" "$PREFIX/lib/termux-rootbridge/rootbridge-app-run.py" python3
+for f in rootbridge_exchange.py rootbridge-apps.sh rootbridge-app-export.sh; do
+    put_data "$REPO/termux/lib/$f" "$PREFIX/lib/termux-rootbridge/$f" 644 || [ $? = 1 ] || die "$f ließ sich nicht schreiben"
+done
+# what the managed settings of Rootbridge look like, for rootbridge-own-policy.py
+for f in "$REPO"/guest/claude/managed-settings*.template.json "$REPO/guest/claude/codex-requirements.template.toml"; do
+    put_data "$f" "$PREFIX/lib/termux-rootbridge/policy/${f##*/}" 644 || [ $? = 1 ] || die "${f##*/} ließ sich nicht schreiben"
+done
+# without it every root command that changes files is refused (1: already there, unchanged)
+put_data "$REPO/termux/lib/rootbridge-rootbackup.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-rootbackup.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-rootbackup.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-separation.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-separation.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-separation.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-home.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-home.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-home.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-start.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-agent-renew.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-renew.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-agent-renew.sh ließ sich nicht schreiben"
+# the apps of the agents: rootbridge loads them from their release (agents-install, agents-renew) when they are needed
+for f in RELEASE SHA256SUMS; do
+    put_data "$REPO/agents-apk/prebuilt/$f" "$PREFIX/lib/termux-rootbridge/agents-apk/$f" 644 || [ $? = 1 ] || die "agents-apk/$f ließ sich nicht schreiben"
+done
+put_data "$REPO/termux/lib/rootbridge-guest-update.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-guest-update.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-guest-update.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/guest-sync.list" "$PREFIX/lib/termux-rootbridge/guest-sync.list" 644 \
+    || [ $? = 1 ] || die "guest-sync.list ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-theme-edit.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-theme-edit.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-theme-edit.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-separation-end.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-separation-end.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-separation-end.sh ließ sich nicht schreiben"
+for f in rootbridge-merge.sh rootbridge-separation-ahead.sh; do
+    put_data "$REPO/termux/lib/$f" "$PREFIX/lib/termux-rootbridge/$f" 644 || [ $? = 1 ] || die "$f ließ sich nicht schreiben"
+done
+put_data "$REPO/termux/lib/rootbridge-protect.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-protect.sh ließ sich nicht schreiben"
+put_data "$REPO/termux/lib/rootbridge-protect-check.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-protect-check.sh" 644 \
+    || [ $? = 1 ] || die "rootbridge-protect-check.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/backup.list"   "$PREFIX/lib/termux-rootbridge/backup.list" 644 || true
 chmod 644 "$PREFIX/lib/termux-rootbridge/rootbridge-lib.sh" "$PREFIX/lib/termux-rootbridge/keyreader.py"
 # A running daemon keeps its old code in memory (an old one wants tickets that nothing issues any more): stop it. The new
@@ -980,11 +1096,14 @@ extra_keys() {
 extra_keys
 TMP_RC="$(mktemp)"
 cat > "$TMP_RC" <<'EOF'
-alias ubuntu='rootbridge shell'
-alias debian='rootbridge shell'
+alias ubuntu='rootbridge shell ubuntu'
+alias debian='rootbridge shell debian'
 alias claude='rootbridge attach claude'
 alias codex='rootbridge attach codex'
 alias opencode='rootbridge attach opencode'
+# Termux paints the $ of its prompt bright white (97): white on white on the light E-Paper scheme, and only an outline
+# with Android's high-contrast text. Take the colour of the text instead.
+if [ -n "${PS1:-}" ]; then termux_white='\e[0;97m'; PS1=${PS1//"$termux_white"/'\e[0m'}; unset termux_white; fi
 if [[ $- == *i* ]] && [ -z "${TMUX:-}" ]; then
     # reload the Termux settings in every new Termux shell (Claude Code is NOT started here:
     # use the widgets, `claude`, `codex`, `opencode` or `rootbridge attach`)
@@ -1025,21 +1144,29 @@ put_widget() {
         say "  Icon: $icon"
     fi
 }
-# guest_widget <distro>: the widget of the guest shell, named after the guest ("Ubuntu" or "Debian"). Our widget of the other
-# guest goes, its icon comes along (only ours: a widget of that name of your own stays, and so does its icon).
+# guest_widget <distro>: the widget of the guest shell, named after the guest ("Ubuntu" or "Debian"). The other guest has one as long
+# as it is installed; otherwise our widget of it goes. Its icon comes along (only ours: a widget of that name of your own stays, and
+# so does its icon).
 guest_widget() {
-    local other=Debian
+    local other=Debian other_there=0
     GUEST_WIDGET=Ubuntu
     if [ "$1" = debian ]; then GUEST_WIDGET=Debian; other=Ubuntu; fi
+    if find_guest_root "${other,,}" >/dev/null; then other_there=1; fi
     if [ -f "$SC/$other" ] && grep -q 'rootbridge' "$SC/$other" 2>/dev/null; then
         if [ -e "$SC/icons/$other.png" ] && [ ! -e "$SC/icons/$GUEST_WIDGET.png" ]; then
-            mv "$SC/icons/$other.png" "$SC/icons/$GUEST_WIDGET.png"
+            cp "$SC/icons/$other.png" "$SC/icons/$GUEST_WIDGET.png"
+            [ "$other_there" = 1 ] || rm -f "$SC/icons/$other.png"
             say "  Icon übernommen: $other.png -> $GUEST_WIDGET.png"
         fi
-        mv "$SC/$other" "$BRIDGE_DIR/backups/$other.old-$STAMP"
-        say "  Widget entfernt: $other (der Gast ist $1; Kopie in $BRIDGE_DIR/backups)"
+        if [ "$other_there" = 0 ]; then
+            mv "$SC/$other" "$BRIDGE_DIR/backups/$other.old-$STAMP"
+            say "  Widget entfernt: $other (der Gast ist $1; Kopie in $BRIDGE_DIR/backups)"
+        fi
     fi
-    put_widget ubuntu "$GUEST_WIDGET"
+    put_widget "${GUEST_WIDGET,,}" "$GUEST_WIDGET"
+    if [ "$other_there" = 1 ] && { [ ! -e "$SC/$other" ] || grep -q 'rootbridge' "$SC/$other" 2>/dev/null; }; then
+        put_widget "${other,,}" "$other"
+    fi
 }
 if [ "$DO_WIDGETS" = 1 ]; then
     mkdir -p "$SC/icons" "$BRIDGE_DIR/backups"
@@ -1063,7 +1190,7 @@ if [ "$DO_WIDGETS" = 1 ]; then
         done
     done
     # a tool that is switched off gets no widget (and our widget of an earlier install goes, with a copy in backups)
-    for pair in "claude:Claude:$USE_CLAUDE" "codex:Codex:$USE_CODEX" "opencode:OpenCode:$USE_OPENCODE"; do
+    for pair in "claude:Claude:$USE_CLAUDE" "claude-new:Claude neu:$USE_CLAUDE" "codex:Codex:$USE_CODEX" "opencode:OpenCode:$USE_OPENCODE"; do
         if [ "${pair##*:}" = no ]; then
             w="${pair#*:}"; w="${w%%:*}"
             if [ -f "$SC/$w" ] && grep -q 'rootbridge' "$SC/$w" 2>/dev/null; then
@@ -1072,15 +1199,15 @@ if [ "$DO_WIDGETS" = 1 ]; then
             fi
         fi
     done
-    # the widget "Claude Neu" is gone (a new conversation starts with /clear): our script of an earlier install goes, with a copy
+    # the widget "Claude Neu" of earlier versions (a second window) gave way to "Claude neu": our script goes, with a copy
     if [ -f "$SC/Claude Neu" ] && grep -q 'rootbridge' "$SC/Claude Neu" 2>/dev/null; then
         mv "$SC/Claude Neu" "$BRIDGE_DIR/backups/Claude Neu.old-$STAMP"
-        say "  Widget entfernt: Claude Neu (gibt es nicht mehr; Kopie in $BRIDGE_DIR/backups)"
+        say "  Widget entfernt: Claude Neu (jetzt: Claude neu; Kopie in $BRIDGE_DIR/backups)"
     fi
     guest_widget "${SWITCH_FROM:-$DISTRO}"
     [ "$USE_CODEX" = yes ] && put_widget codex Codex
     [ "$USE_OPENCODE" = yes ] && put_widget opencode OpenCode
-    [ "$USE_CLAUDE" = yes ] && put_widget claude Claude
+    if [ "$USE_CLAUDE" = yes ]; then put_widget claude Claude; put_widget claude-new "Claude neu"; fi
     # reading aloud: two widgets in tasks/, which Termux:Widget runs in the background (no terminal opens)
     for pair in "speak:Vorlesen" "speak-stop:Stopp"; do
         src="${pair%%:*}"; name="${pair#*:}"
@@ -1191,7 +1318,7 @@ if [ "$VOICE_ON" = yes ] || [ "$SPEAK_ON" = yes ]; then
     # the guest would have the microphone; with one of your own it is a note.
     if [ "$VOICE_ON" != yes ] && [ -x "$PREFIX/bin/pulseaudio" ]; then
         "$PREFIX/bin/rootbridge" voice start >/dev/null || say "  Hinweis: PulseAudio startet nicht (rootbridge voice start)"
-        if ! sources="$(pactl list short sources 2>/dev/null)"; then
+        if ! sources="$(timeout -k 5 20 pactl list short sources 2>/dev/null)"; then
             say "  Hinweis: ob PulseAudio das Mikrofon noch geladen hat, ließ sich nicht prüfen (pactl). Sicher aus:  rootbridge voice stop"
         elif cut -f2 <<< "$sources" | grep -qv '\.monitor$'; then
             if grep -qs 'termux-rootbridge voice' "$PA_FILE"; then
@@ -1226,16 +1353,25 @@ if [ "$VOICE_ON" = yes ]; then
     # Android's microphone permission for Termux (root). Only on a terminal, where the root manager can ask you; a pipe or a
     # script run never starts a root command by itself.
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
-        "$PREFIX/bin/rootbridge" voice start >/dev/null 2>&1 || true
-        if "$PREFIX/bin/rootbridge" voice status 2>/dev/null | grep -q 'Mikrofon:  *ok'; then
+        say "  Der Ton wird geprüft (kann einige Minuten dauern) ..."
+        status=""
+        if trouble="$("$PREFIX/bin/rootbridge" voice start 2>&1 >/dev/null)"; then
+            status="$("$PREFIX/bin/rootbridge" voice status 2>/dev/null)" || true
+            grep 'WARNUNG:' <<< "$status" || true
+        else
+            say "  Hinweis: $trouble"
+        fi
+        if [ -z "$status" ] || grep -q 'PulseAudio antwortet nicht' <<< "$status"; then     # the permission is not what is missing
+            say "  Es geht ohne Mikrofon weiter. Später:  rootbridge voice start, dann rootbridge voice grant"
+        elif grep -q 'Mikrofon:  *ok' <<< "$status"; then
             say "  Mikrofon: ok (die Berechtigung für Termux ist da)"
         else
-            say "  Mikrofon-Berechtigung für Termux erteilen (Root; der Root-Manager fragt):"
+            say "  Mikrofon-Berechtigung für Termux erteilen:"
             "$PREFIX/bin/rootbridge" voice grant \
                 || say "  Hinweis: ohne Berechtigung kein Mikrofon. Später:  rootbridge voice grant"
         fi
     else
-        say "  Mikrofon-Berechtigung: einmal von Hand   rootbridge voice grant   (braucht Root; PulseAudio startet mit der Sitzung)"
+        say "  Mikrofon-Berechtigung: einmal von Hand   rootbridge voice grant   (PulseAudio startet mit der Sitzung)"
     fi
 fi
 # Home key: Termux as the digital assistant (root), on every run: "Force stop" in the app info takes the role away. Taken back
@@ -1249,13 +1385,23 @@ elif [ "$USE_HOMEKEY" = no ] && { [ "$OLD_HOMEKEY" = on ] || [ "$HOMEKEY_OFF_OPT
 elif [ "$USE_HOMEKEY" = yes ] && [ "$OLD_VOICE" != off ] && [ "$VOICE_ON" = no ]; then
     role=off
 fi
+# without root the settings page opens instead: to set the role only when the key was chosen in this run, not on every one
+if [ "$HAVE_ROOT" = no ] && [ "$role" = on ] && [ "$USE_HOMEKEY_SET" != 1 ]; then role=""; fi
 if [ -n "$role" ]; then
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
-        say "  Home-Taste: Assistenten-Rolle $role (Root; der Root-Manager fragt):"
+        say "  Home-Taste: Assistenten-Rolle $role:"
         "$PREFIX/bin/rootbridge" voice assistant "$role" \
             || say "  Hinweis: Assistenten-Rolle nicht geändert. Später:  rootbridge voice assistant $role"
     else
-        say "  Home-Taste: einmal von Hand   rootbridge voice assistant $role   (braucht Root)"
+        say "  Home-Taste: einmal von Hand   rootbridge voice assistant $role"
+    fi
+fi
+# Headset key without root: Android's question for the locked phone, only when the key was chosen in this run
+if [ "$HAVE_ROOT" = no ] && [ "$USE_HEADSET" = yes ] && [ "$USE_HEADSET_SET" = 1 ] && [ "$VOICE_ON" = yes ]; then
+    if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
+        "$PREFIX/bin/rootbridge" voice headset || say "  Hinweis: Headset-Taste nicht eingerichtet. Später:  rootbridge voice headset"
+    else
+        say "  Headset-Taste: einmal von Hand   rootbridge voice headset"
     fi
 fi
 # key_reader <reader> <yes|no> <label>: a key reader (sidekey-ptt: side key of the Hisense A9, headset-ptt: key of a wired
@@ -1289,7 +1435,8 @@ key_reader() {
         say "  $label: ohne die Sprachsteuerung nicht eingerichtet"
     fi
 }
-# a key the device file does not describe gets no reader (one of an earlier install goes)
+# a key the device file does not describe gets no reader (one of an earlier install goes), and without root there is none at all
+if [ "$HAVE_ROOT" = no ]; then USE_SIDEKEY=no; USE_HEADSET=no; fi
 if dev_key SIDEKEY; then key_reader sidekey-ptt "$USE_SIDEKEY" Seitentaste; else key_reader sidekey-ptt no Seitentaste; fi
 if dev_key HEADSET; then key_reader headset-ptt "$USE_HEADSET" Headset-Taste; else key_reader headset-ptt no Headset-Taste; fi
 
@@ -1298,7 +1445,7 @@ if dev_key HEADSET; then key_reader headset-ptt "$USE_HEADSET" Headset-Taste; el
 # Switching it on is done once it worked: until then PHANTOM_KILLER=restore keeps it pending.
 phantom=""
 if [ "$USE_PHANTOM_OFF" = yes ]; then phantom=off; elif [ "$(cfg_get PHANTOM_KILLER)" = restore ]; then phantom=on; fi
-if [ -n "$phantom" ]; then
+if [ -n "$phantom" ] && [ "$HAVE_ROOT" = yes ]; then
     if [ "$DO_SETUP" = 1 ] && { [ -t 0 ] || [ "${ROOTBRIDGE_FORCE_INTERACTIVE:-}" = 1 ]; }; then
         say "  Phantom Process Killer $phantom (Root; der Root-Manager fragt):"
         if "$PREFIX/bin/rootbridge" phantom-killer "$phantom"; then
@@ -1435,6 +1582,7 @@ if [ "$DO_GUEST" = 1 ]; then
     if [ -n "$CLAUDE_UPD_MODE" ]; then GUEST_ARGS+=(--claude-update "$CLAUDE_UPD_MODE"); fi
     if [ -n "$CODEX_UPD_MODE" ]; then GUEST_ARGS+=(--codex-update "$CODEX_UPD_MODE"); fi
     if [ -n "$OPENCODE_UPD_MODE" ]; then GUEST_ARGS+=(--opencode-update "$OPENCODE_UPD_MODE"); fi
+    if [ -n "$PLUGIN_UPD_MODE" ]; then GUEST_ARGS+=(--plugin-update "$PLUGIN_UPD_MODE"); fi
     # rb_config_line_ok LINE: may this KEY=VALUE line of a restored config be taken over? Keys that rb_load_config knows: only
     # when that parser accepts the value (SU_ARGS=-mm -c, CLAUDE_ARGS, ...); keys only the installer reads: plain values.
     rb_config_line_ok() {
@@ -1442,7 +1590,7 @@ if [ "$DO_GUEST" = 1 ]; then
         key="${line%%=*}"; val="${line#*=}"
         val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
         case "$key" in
-            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|MODS|CROSS_SESSION|SPEAK_SHORT)
+            APT_UPGRADE|CLAUDE_UPDATE|CODEX_UPDATE|OPENCODE_UPDATE|PLUGIN_UPDATE|CODEX_BYPASS|DEVICE|GUIDELINES|LANGUAGE|PHANTOM_KILLER|REMOTE_NAME|REVIEWERS|MODS|CROSS_SESSION|SPEAK_SHORT)
                 [[ "$val" =~ ^[A-Za-z0-9_.:@,+-]*$ ]] ;;
             *)
                 probe="$(mktemp "$STAGE_DIR/probe.XXXXXX")"   # in the private folder, not in TMPDIR
@@ -1481,7 +1629,7 @@ if [ "$DO_GUEST" = 1 ]; then
         THIS_RUN="$STAGE_DIR/config.this-run.$$"
         cp "$CFG" "$THIS_RUN"
         # into this run's guest (DISTRO is stored only at the end of this step, after a switch it still names the old one)
-        if ! RB_GUEST_ROOT="$GROOT" ROOTBRIDGE_CONFIG="$CFG" "$PREFIX/bin/rootbridge" restore "$RESTORE_DIR"; then
+        if ! RB_BIG=later RB_GUEST_ROOT="$GROOT" ROOTBRIDGE_CONFIG="$CFG" "$PREFIX/bin/rootbridge" restore "$RESTORE_DIR"; then
             # a switch goes on only with what was to come along: the launchers stay on the old guest
             [ -z "$SWITCH_FROM" ] || die "Die Wiederherstellung in den $DISTRO-Gast ist nicht durchgelaufen; der Gast bleibt $SWITCH_FROM. Erneut: bash install.sh --distro $DISTRO"
             say "Hinweis: die Wiederherstellung ist nicht durchgelaufen. Später:  rootbridge restore $RESTORE_DIR  (eine ältere Sicherung ohne Siegel: mit --legacy)"
@@ -1651,6 +1799,94 @@ if [ "$USE_CROSS_SESSION_SET" = 1 ]; then
     cfg_set CROSS_SESSION "$(onoff "$USE_CROSS_SESSION")" "Nachrichten anderer Sitzungen: $USE_CROSS_SESSION"
 fi
 
+# the separation, in one go: the apps that are missing (with root the checksums are shown, without it Android asks), the move of
+# the guest, the protection. A run that is cut off is carried on by the next one (the choice is stored). Nothing here ends the installer.
+SEP_GO="$USE_SEPARATION"
+if [ "$DO_GUEST" = 1 ] && [ "$SEP_GO" = yes ] && [ ! -s "$SEP_FLAG" ] && [ -e "$SEP_FLAG-copy" ]; then
+    # after separation off the separated guest is still there: back into it, with what was made in the shared one. (A copy that was never finished:
+    # setup, below, makes it.) Only stderr goes into the file: rootbridge stop asks on stdout, so its question shows on the terminal, as below
+    SEP_ERR="$(mktemp)" || die "kein temporärer Ordner"
+    if ! { "$PREFIX/bin/rootbridge" stop && "$PREFIX/bin/rootbridge" separation on --yes; } 2> "$SEP_ERR" && ! grep -q 'keine fertige Kopie' "$SEP_ERR"; then
+        SEP_GO=no
+        SEP_NOTE="Die Agenten laufen noch im gemeinsamen Gast: $(tail -n 1 "$SEP_ERR" | sed 's/^rootbridge: //')"
+        SEP_RC=1
+    fi
+    cat "$SEP_ERR" >&2
+    rm -f "$SEP_ERR"
+fi
+if [ "$DO_GUEST" = 1 ] && [ "$SEP_GO" = yes ]; then
+    # an agent that has no number yet (a separation made when only one app was there) gets its app and a second run of setup
+    SEP_MISSING=""
+    SEP_IN_APPS=no      # the variant without root, also when the phone got root after it
+    if [ "$HAVE_ROOT" = no ] || [ -e "$SEP_FLAG-apps" ]; then SEP_IN_APPS=yes; fi
+    for n in claude codex opencode; do
+        use="USE_${n^^}"
+        [ "$SEP_IN_APPS" = no ] || [ "${!use}" = yes ] || continue      # there only the tools of this installation get an app
+        grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_MISSING="$SEP_MISSING $n"
+    done
+    if [ -z "$SEP_MISSING" ]; then
+        say "Die Agenten laufen schon getrennt (rootbridge status; zurück: bash install.sh --no-separation)."
+        # a run that was cut off after the move may have left the files unprotected: protect on sets it again (it can be repeated)
+        "$PREFIX/bin/rootbridge" protect on >/dev/null 2>&1 || { SEP_NOTE="Der Schutz der Dateien ließ sich nicht setzen: rootbridge protect on"; say "$SEP_NOTE"; SEP_RC=1; }
+        if [ "$SEP_IN_APPS" = yes ]; then
+            # Android asks for each new app: what the command says has to be seen now
+            "$PREFIX/bin/rootbridge" agents-renew --update || say "Nicht alle Apps der Agenten ließen sich erneuern (siehe oben). Noch einmal, wenn keine Sitzung läuft: rootbridge agents-renew --update"
+        else
+            # an app with the same signing key is updated in place; with another one its number would change: only at the user's word
+            APPS="$("$PREFIX/bin/rootbridge" agents-renew --update 2>&1)" || say "Die Apps der Agenten ließen sich nicht prüfen: $APPS"
+            NEW_APPS="$(sed -n 's/: erneuert$//p' <<< "$APPS" | paste -sd' ')"
+            [ -z "$NEW_APPS" ] || say "Apps der Agenten erneuert: $NEW_APPS"
+            grep ': nicht erneuert: ' <<< "$APPS" || true
+            OLD_APPS="$(sed -n 's/: veraltet$//p' <<< "$APPS" | paste -sd' ')"
+            [ -z "$OLD_APPS" ] || say "Neue Apps gibt es für: $OLD_APPS. Einzeln erneuern, wenn eine Sicherung da ist: rootbridge agents-renew NAME"
+        fi
+    else
+        [ ! -s "$SEP_FLAG" ] || say "Getrennt laufen schon: $(paste -sd' ' "$SEP_FLAG"). Es fehlen:$SEP_MISSING"
+        say "Trennung der Agenten: Apps installieren, laufende Sitzungen beenden, Gast kopieren ..."
+        # rootbridge stop leaves the package update of the guest running (a stopped dpkg leaves packages half installed): wait for it,
+        # setup does not copy a guest in use. Only stderr goes into the file, so the question of stop shows on the terminal, and a no
+        # ends the chain (exit 3). The last error is said again at the end. Through a file: a
+        # pipe would stay open as long as the daemon that setup starts
+        SEP_ERR="$(mktemp)" || die "kein temporärer Ordner"
+        if { { [ "$SEP_IN_APPS" = no ] || "$PREFIX/bin/rootbridge" separation setup --check; } \
+                && "$PREFIX/bin/rootbridge" agents-install --yes && "$PREFIX/bin/rootbridge" stop \
+                && { n=0; while tmux has-session -t "=ubuntu-apt" 2>/dev/null && [ "$n" -lt 120 ]; do
+                         [ "$n" -ne 0 ] || say "Das Paket-Update des Gastes läuft noch: ich warte darauf (höchstens 20 Minuten) ..."
+                         sleep 10; n=$((n + 1))
+                     done; true; } \
+                && "$PREFIX/bin/rootbridge" separation setup --yes; } 2> "$SEP_ERR"; then
+            cat "$SEP_ERR" >&2
+            # setup goes on without an agent whose app was not paired
+            for n in $SEP_MISSING; do grep -qx "$n" "$SEP_FLAG" 2>/dev/null || SEP_NOTE="$SEP_NOTE $n"; done
+            if [ -z "$SEP_NOTE" ]; then
+                say "Trennung eingerichtet. Codex neu anmelden: rootbridge codex-login. Zurück: bash install.sh --no-separation"
+            else
+                SEP_NOTE="Noch nicht getrennt:$SEP_NOTE (siehe oben). Noch einmal: bash install.sh"
+                say "$SEP_NOTE"
+                SEP_RC=1
+            fi
+        else
+            cat "$SEP_ERR" >&2
+            SEP_NOTE="$(tail -n 1 "$SEP_ERR" | sed 's/^rootbridge: //')"
+            SEP_NOTE="Trennung nicht abgeschlossen${SEP_NOTE:+: $SEP_NOTE}. Noch einmal: bash install.sh"
+            say "$SEP_NOTE"
+            SEP_RC=1
+        fi
+        rm -f "$SEP_ERR"
+    fi
+fi
+if [ "$SEPARATION_OFF_OPT" = 1 ] && [ -s "$SEP_FLAG" ]; then
+    # the way back: asks, root, brings the conversations, the memory and the work back into the shared guest
+    # the option on the command line is the consent (the question of off is skipped); everything off checks stays: no session, the shared guest there
+    if "$PREFIX/bin/rootbridge" separation off --yes; then
+        cfg_set SEPARATION off "Trennung der Agenten: no"
+    else
+        SEP_NOTE="Die Agenten laufen noch getrennt (rootbridge separation off, wenn keine Sitzung mehr läuft)."
+        say "$SEP_NOTE"
+        SEP_RC=1
+    fi
+fi
+
 # start the daemon with the new code: without it nothing reads aloud and no root request gets through until the next session
 if "$PREFIX/bin/rootbridge" daemon-start >/dev/null 2>&1; then
     say "Daemon läuft."
@@ -1658,8 +1894,13 @@ else
     say "Daemon startet nicht (siehe $BRIDGE_DIR/daemon.log; erneut mit: rootbridge daemon-start)"
 fi
 
+# last, and only when all of it went well: otherwise the number is still the old one, and rootbridge update starts the installation again
+if [ "$SEP_RC" = 0 ]; then
+    put_data "$REPO/VERSION" "$PREFIX/lib/termux-rootbridge/VERSION" 644 || [ $? = 1 ] || die "VERSION ließ sich nicht schreiben"
+fi
+
 say
-say "Fertig. Weiter:"
+if [ "$SEP_RC" = 0 ]; then say "Fertig. Weiter:"; else say "Fertig, aber nicht alles hat geklappt (siehe WICHTIG am Ende). Weiter:"; fi
 say "  rootbridge status        # Zustand prüfen"
 say "  source ~/.bashrc         # Kurzbefehle in dieser Termux-Shell laden (oder ein neues Fenster öffnen)"
 say "  $GUEST_ALIAS                   # $GUEST_WIDGET-Shell öffnen (auch Widget '$GUEST_WIDGET')"
@@ -1722,6 +1963,8 @@ if [ "$VOICE_ON" = yes ]; then
     fi
     if [ "$USE_HEADSET" = yes ]; then
         say "Headset-Taste: Langdruck startet, loslassen und sprechen, der nächste Langdruck schickt ab. Das Headset vor dem Start der Sitzung einstecken."
+    elif [ "$HAVE_ROOT" = no ]; then
+        say "Headset-Taste: Beim ersten Langdruck fragt Android nach der App: 'Termux push to talk' und 'Immer' wählen (braucht den E-Paper-Termux). Danach startet ein Langdruck die Aufnahme, der nächste schickt ab. Soll das auch bei gesperrtem Handy gehen, bei entsperrtem in Termux ausführen und dasselbe wählen: rootbridge stop, dann rootbridge voice headset"
     fi
 fi
 if [ "$DO_EXTRAKEYS" = 1 ]; then
@@ -1730,6 +1973,11 @@ fi
 if [ "$DO_COLORS" = 1 ]; then
     say "Farben: der E-Paper-Termux bringt das helle und das dunkle Schema selbst mit und folgt dem Telefon (eigene Dateien: ~/.termux/colors-light.properties, colors-dark.properties, colors.properties). Claude Code nutzt das Theme '$CLAUDE_THEME' (Auto epaper: ANSI-Farben des Termux-Schemas, wechselt mit dem Telefon live zwischen hell und dunkel)."
 fi
+# their helper came into the guest only after the restore, and with separated agents their homes too
+if [ "$DO_GUEST" = 1 ] && [ "$DO_RESTORE" = yes ] \
+        && { compgen -G "$RESTORE_DIR/chats-*.enc" || compgen -G "$RESTORE_DIR/work-*.enc"; } > /dev/null; then
+    say "Sicherung: Gespräche oder Arbeitsordner liegen dort auch. Zurückholen, bevor du eine Sitzung öffnest:  rootbridge restore $RESTORE_DIR --chats --work"
+fi
 # last, so that it is not lost among the other notes: no root request can be shown while Termux:API is frozen
 if [ -n "$DEV_SRC" ] && [ "$(cfg_get APP_FREEZE "$DEV_SRC")" = boox ]; then
     say ""
@@ -1737,3 +1985,6 @@ if [ -n "$DEV_SRC" ] && [ "$(cfg_get APP_FREEZE "$DEV_SRC")" = boox ]; then
     say "die Schalter für Termux und Termux:API (auch Termux:Boot und Termux:Widget, falls benutzt) auf OFF stellen."
     say "Sonst erscheint die Root-Rückfrage nicht. Nach einer Neuinstallation einer dieser Apps erneut prüfen."
 fi
+[ "$SEP_RC" = 0 ] || { say ""; say "WICHTIG: $SEP_NOTE"; }
+
+exit "$SEP_RC"
