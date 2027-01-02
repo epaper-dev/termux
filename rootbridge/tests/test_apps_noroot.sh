@@ -34,10 +34,11 @@ with zipfile.ZipFile(data, "w") as made:
 open(sys.argv[2], "wb").write(fake_apk.signed_zip(data.getvalue(), sys.argv[4].encode()))
 PY
 }
+cp "$ROOT/VERSION" "$LIB/"
 for n in claude codex; do apk "$LIB/agents-apk/rootbridge-agent-$n.apk" "new $n" ours; done
 cp "$LIB/agents-apk/rootbridge-agent-claude.apk" "$T/dl/"
 echo apps-9 > "$LIB/agents-apk/RELEASE"; (cd "$LIB/agents-apk" && sha256sum -- *.apk > SHA256SUMS)
-printf '#!/bin/bash\nexit 1\n' > "$T/stubs/curl"      # no network
+printf '#!/bin/bash\n[[ "$*" == */main/rootbridge/VERSION ]] && cat "%s/VERSION"\n' "$ROOT" > "$T/stubs/curl"     # nothing else can be loaded
 # termux_apk <name of a class>: the Termux that is installed
 termux_apk() { python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("classes2.dex", "Lcom/termux/app/%s;" % sys.argv[2])' "$INST/com.termux" "$1"; }
 termux_apk ApkInstaller

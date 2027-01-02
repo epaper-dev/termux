@@ -14,6 +14,9 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **`rootbridge update` updates Rootbridge itself**, with and without root and also without the separation. It looks for a higher number on `main`, loads the archive of that
+  release, checks its checksum, ends the sessions after asking, and runs the installer; then the separated agents get the new programs and packages as before. Without a newer one
+  only the latter happens. An installation that did not get done starts again with the next `rootbridge update`. `git pull` and the clone are no longer needed. Tests: `tests/test_update.sh`.
 * **The version number goes up with every merge into `main`.** It stood still for weeks while the software changed. It now lies in `VERSION`, and GitHub raises its last part after each merge
   (`.github/workflows/rootbridge_version.yml`, with the logic of <https://github.com/yurijde/versioning>); a large pull request there asks which part goes up. Each number is a release too. Other branches count nothing.
   `rootbridge status` also shows the numbers of the installed agent apps, and says when one is out of date. The guidelines for the agents (`--guidelines`) tell them to do the same in other

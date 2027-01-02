@@ -103,8 +103,10 @@ check "nur claude getrennt: danach alle drei in der Liste" "claude codex opencod
 
 # --- --separation without a question; the first run is cut off (setup fails), the next one goes on without an option
 H="$T/h3"; mkdir -p "$H"
+echo 1.0.0 > "$P/lib/termux-rootbridge/VERSION"
 STUB_SETUP_FAIL=1 dinst '' --separation
 check "--separation, Umzug scheitert: Installer macht weiter und endet mit Fehler" "1 nein" "$IRC $(separated_now)"
+check "... und die Nummer bleibt die alte: rootbridge update installiert noch einmal" 1.0.0 "$(cat "$P/lib/termux-rootbridge/VERSION")"
 check "--separation: keine Frage, Meldung, gespeichert" "0 1 on" "$(grep -c 'getrennt laufen lassen' "$T/install.log") $(grep -c '^Trennung nicht abgeschlossen' "$T/install.log") $(cget SEPARATION)"
 check "--separation, Umzug scheitert: kein bloßes Fertig, der Grund steht in der letzten Zeile" \
       "0 1 WICHTIG: Trennung nicht abgeschlossen: Zu wenig Platz: es fehlen rund 7 MB. Noch einmal: bash install.sh" \
@@ -125,6 +127,7 @@ STUB_OFF_FAIL=1 dinst '' --no-separation
 check "--no-separation, Rückweg scheitert (Sitzung läuft): Fehler, noch getrennt, an bleibt gespeichert, Meldung" "1 ja on 1" "$IRC $(separated_now) $(cget SEPARATION) $(grep -c '^Die Agenten laufen noch getrennt' "$T/install.log")"
 dinst '' --no-separation
 check "--no-separation: separation off --yes aufgerufen, nicht mehr getrennt, aus gespeichert, Erfolg" "1 nein off 0" "$(calls 'separation off --yes') $(separated_now) $(cget SEPARATION) $IRC"
+check "alles hat geklappt: die neue Nummer" "$(cat "$ROOT/VERSION")" "$(cat "$P/lib/termux-rootbridge/VERSION")"
 dinst '' --no-separation
 check "--no-separation ohne Trennung: nichts aufgerufen" "0" "$(calls 'separation')"
 
