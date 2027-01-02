@@ -6,6 +6,7 @@ on:
     paths: ['rootbridge/**', '.github/workflows/rootbridge_tests.yml']
   pull_request:
     paths: ['rootbridge/**', '.github/workflows/rootbridge_tests.yml']
+  workflow_dispatch:    # the commit with a new version number starts no tests by itself
 jobs:
   test:
     runs-on: ubuntu-latest

@@ -21,3 +21,13 @@ Everything has to work on an ordinary phone without root as well; root only adds
 - Ask `rb_have_root` (`termux/lib/rootbridge-lib.sh`), never `command -v su`: Termux brings a `su` script on every phone.
 - Without root a command ends at once and names the way that is left; the installer leaves the question out.
 - Add the case without root to `tests/test_noroot.sh`, and the table "With and without root" of the three READMEs when it changes.
+
+## Version number
+
+`VERSION` goes up by itself about a minute after every merge (`.github/workflows/rootbridge_version.yml`, https://github.com/yurijde/versioning). Do not
+change it in a pull request.
+
+- Before a merge with 300 changed lines or more, or with a new function, ask the user: keep counting (`version:patch`), a new function
+  (`version:minor`) or a rebuild (`version:major`). Set that label; the check "Version decided" is red without one on a large change.
+- Without a label the last part goes up. Wait for the new number before you tell the user to update a phone.
+- The apps of the agents have a number of their own (`versionCode`): each build of them needs the word of the user.

@@ -995,6 +995,7 @@ put_data "$REPO/termux/lib/rootbridge-agent-start.sh" "$PREFIX/lib/termux-rootbr
     || [ $? = 1 ] || die "rootbridge-agent-start.sh ließ sich nicht schreiben"
 put_data "$REPO/termux/lib/rootbridge-agent-renew.sh" "$PREFIX/lib/termux-rootbridge/rootbridge-agent-renew.sh" 644 \
     || [ $? = 1 ] || die "rootbridge-agent-renew.sh ließ sich nicht schreiben"
+put_data "$REPO/VERSION" "$PREFIX/lib/termux-rootbridge/VERSION" 644 || [ $? = 1 ] || die "VERSION ließ sich nicht schreiben"
 # the apps of the agents: rootbridge loads them from their release (agents-install, agents-renew) when they are needed
 for f in RELEASE SHA256SUMS; do
     put_data "$REPO/agents-apk/prebuilt/$f" "$PREFIX/lib/termux-rootbridge/agents-apk/$f" 644 || [ $? = 1 ] || die "agents-apk/$f ließ sich nicht schreiben"

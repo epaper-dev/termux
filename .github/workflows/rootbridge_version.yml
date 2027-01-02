@@ -1,0 +1,35 @@
+name: Rootbridge version
+
+# The number in rootbridge/VERSION goes up with every merge, and a large pull request needs a decision about it
+# (https://github.com/yurijde/versioning). On main each number is also a release with the archive of Rootbridge.
+on:
+  push:
+    branches: [main, feat/rootbridge-trennung]
+    paths: ['rootbridge/**']
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+    paths: ['rootbridge/**']
+
+permissions: {}
+
+jobs:
+  version:
+    permissions:
+      contents: write        # the commit with the number, the release
+      pull-requests: read    # the label
+    uses: yurijde/versioning/.github/workflows/version.yml@v1
+    with:
+      version-file: rootbridge/VERSION
+      paths: rootbridge
+      release: ${{ github.ref == 'refs/heads/main' }}
+      tag-prefix: rootbridge-
+
+  # a release made with the token of a workflow starts no other one
+  archive:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rootbridge_release.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}

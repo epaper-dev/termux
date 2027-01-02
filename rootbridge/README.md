@@ -4,7 +4,7 @@
 
 [Deutsch](README.de.md) · [Español](README.es.md) · [Comparison with other projects](docs/COMPARISON.md) · [Login & MCP details](docs/LOGIN.md) · [Security](SECURITY.md)
 
-> **Status: v3.0.0-dev.** New: each agent can run under its own Android user number, [with and without root](#with-and-without-root).
+> **Version 3.** The exact number goes up with every change: `rootbridge version`. New: each agent can run under its own Android user number, [with and without root](#with-and-without-root).
 > Unit and integration tests pass (notice hook, login hook, daemon, installers).
 > Confirmed on a device (Hisense A9): the root prompt also in bypass mode, a complete `/login` including the automatic
 > `localhost` redirect, opening the browser from the guest and copying links into the Android clipboard (through the
@@ -401,7 +401,7 @@ out again). It gets a Termux window and tmux session of its own, `ubuntu-opencod
 * **Updates.** `rootbridge-update` compares the installed with the newest version when a session starts, at most every
   6 h, and runs the installer again for a new one (`opencode upgrade` updates nothing in OpenCode 2) (`OPENCODE_UPDATE`,
   `--opencode-update M`, `--no-opencode-update`); OpenCode's own update check is off.
-* **Guidelines.** With `--guidelines` the code quality block also goes into `~/.config/opencode/AGENTS.md`.
+* **Guidelines.** With `--guidelines` the block about code quality and version numbers also goes into `~/.config/opencode/AGENTS.md`.
 * **Who reviews the commits.** `--reviewers codex|opencode|codex,opencode` (stored as `REVIEWERS`) chooses who reviews every
   `git commit` of Claude Code. With `codex,opencode`, Codex reviews, and only when it reports that its usage limit is reached
   does OpenCode review in its place, with the model set in OpenCode, or with the first that answers of the
@@ -449,7 +449,7 @@ this session, so turn it on only if you trust all of those sessions. Root reques
 | `codex` / `rootbridge attach codex` | attach to the Codex session `ubuntu-codex` (widget **Codex**; created if it is missing), in a Termux window of its own |
 | `ubuntu` / `rootbridge shell` | plain Ubuntu shell in this terminal (starts the daemon for `androidsu`, but no Claude Code and no tmux session; widget "Ubuntu") |
 | `rootbridge attach` | open the default tool: Claude Code, or Codex on an installation without Claude Code |
-| `rootbridge status` | everything in one command: what runs, the protection (with separated agents it tries as each one to change the protected files, like `protect check`; that takes a few seconds), the programs and logins (with separated agents those in the home of each one; it looks whether a login is there, not whether it is still valid), voice, the last audit lines. What needs you is marked with `!` and stands once more at the end under "Zu tun" (to do) |
+| `rootbridge status` | everything in one command: the number of this Rootbridge, what runs, the protection (with separated agents it tries as each one to change the protected files, like `protect check`; that takes a few seconds), the apps of the agents with their number, the programs and logins (with separated agents those in the home of each one; it looks whether a login is there, not whether it is still valid), voice, the last audit lines. What needs you is marked with `!` and stands once more at the end under "Zu tun" (to do) |
 | `rootbridge root-restore [ID]` | files saved before a root command changed them: list them, or show one backup and bring it back |
 | `rootbridge agents-uninstall NAME\|--all` | takes the small agent apps off the phone again (asks, root; refused for an agent that still runs separated: `separation off` first) |
 | `rootbridge agents-install [--yes] [DIR]` | the small apps (`rootbridge-agent-<name>.apk`, signed with the key of the release set; without `DIR` it loads the ones that belong to this version (`agents-apk/prebuilt`)) that give Claude Code, Codex and OpenCode a user number with network and the shared storage: asks (not with `--yes`), then installs the missing ones as root. Without root Android asks for each one, and only the agents of this installation get one |

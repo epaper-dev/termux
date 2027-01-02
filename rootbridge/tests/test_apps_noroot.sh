@@ -164,6 +164,16 @@ check "status: prüft den Schutz auch ohne Root, in jeder App" "0 1 1 0" \
 export STATE=$'@ Claude-Login: ok\n@ Codex-Login: FEHLT (rootbridge codex-login)\n'; rb status; unset STATE
 check "status: auch ohne Root zählen die Logins im Home jedes Agenten" "2 2 1" \
     "$(said '^  Claude-Login: *ok$') $(said '^! Codex-Login: *FEHLT (rootbridge codex-login)$') $(said '^  Schutz codex: *ok: gelaufen$')"
+check "status: die Apps sind die dieser Rootbridge" 1 "$(said '^  Agenten-Apps: *claude ?, codex ? (aktuell)$')"    # these files name no number
+numbered() { python3 -I "$ROOT/tests/fake_apk.py" "$INST/$PKG.claude" "other claude" ours "$1"; }
+numbered 8; rb status
+check "status: eine ältere App ist markiert und steht am Ende noch einmal" "1 1" \
+    "$(said '^! Agenten-Apps: *claude 8, codex ? (NICHT aktuell: claude. Erneuern: rootbridge agents-renew --update)$') $(said '[0-9]\. Agenten-Apps: ')"
+numbered 10; rb status
+check "status: eine neuere App ist in Ordnung" 1 "$(said '^  Agenten-Apps: *claude 10, codex ? (neuer als die dieser Rootbridge)$')"
+rm "$INST/$PKG.claude"; rb status
+check "status: eine App, die weg ist, ist markiert" 1 "$(said '^! Agenten-Apps: *claude FEHLT, codex ? (aktuell)$')"
+cp "$LIB/agents-apk/rootbridge-agent-claude.apk" "$INST/$PKG.claude"
 rm "$INST/$PKG.codex"; rb protect check
 check "protect check: eine App ohne Liste ist ein Fehler"   "1 1" "$RC $(said 'codex: nicht geprüft')"
 rb status

@@ -4,7 +4,7 @@
 
 [English](README.md) · [Español](README.es.md) · [Vergleich mit anderen Projekten](docs/COMPARISON.md) · [Login & MCP](docs/LOGIN.md) · [Sicherheit](SECURITY.md)
 
-> **Stand: v3.0.0-dev.** Neu: Jeder Agent kann unter einer eigenen Android-Benutzernummer laufen, [mit und ohne Root](#mit-und-ohne-root).
+> **Version 3.** Die genaue Nummer steigt mit jeder Änderung: `rootbridge version`. Neu: Jeder Agent kann unter einer eigenen Android-Benutzernummer laufen, [mit und ohne Root](#mit-und-ohne-root).
 > Unit- und Integrationstests laufen (Guard-Hook, Login-Hook, Daemon, Installer).
 > Auf einem Gerät bestätigt (Hisense A9): die Root-Rückfrage auch im Bypass-Modus, ein vollständiger Login mit
 > automatischem `localhost`-Redirect, Browser-Öffnen aus dem Gast und Kopieren von Links in die Android-Zwischenablage
@@ -428,7 +428,7 @@ fest. Zum sofortigen Wiederherstellen einer bisherigen Installation: `bash insta
 * **Updates.** `rootbridge-update` vergleicht beim Start einer Sitzung, höchstens alle 6 h, die installierte mit der
   neuesten Version und lässt bei einer neuen den Installer erneut laufen (`opencode upgrade` aktualisiert in OpenCode 2 nichts)
   (`OPENCODE_UPDATE`, `--opencode-update M`, `--no-opencode-update`); OpenCodes eigene Update-Prüfung ist aus.
-* **Richtlinien.** Mit `--guidelines` kommt der Block zur Codequalität auch nach `~/.config/opencode/AGENTS.md`.
+* **Richtlinien.** Mit `--guidelines` kommt der Block zu Codequalität und Versionsnummern auch nach `~/.config/opencode/AGENTS.md`.
 * **Wer prüft die Commits.** `--reviewers codex|opencode|codex,opencode` (gespeichert als `REVIEWERS`) wählt, wer jeden
   `git commit` von Claude Code prüft. Bei `codex,opencode` prüft Codex, und nur wenn es meldet, dass sein Kontingent
   aufgebraucht ist, prüft OpenCode an seiner Stelle: mit dem Modell, das in OpenCode eingestellt ist, oder mit dem ersten, das antwortet,
@@ -480,7 +480,7 @@ Sitzungen traust. Root-Anfragen fragen weiterhin dich.
 | `codex` / `rootbridge attach codex` | an die Codex-Sitzung `ubuntu-codex` anhängen (Widget **Codex**; wird angelegt, wenn sie fehlt), in einem eigenen Termux-Fenster |
 | `ubuntu` / `rootbridge shell` | normale Ubuntu-Shell in diesem Terminal (startet den Daemon für `androidsu`, aber weder Claude Code noch eine tmux-Sitzung; Widget „Ubuntu“) |
 | `rootbridge attach` | Standardprogramm öffnen: Claude Code, bei einer Installation ohne Claude Code stattdessen Codex |
-| `rootbridge status` | alles in einem Befehl: was läuft, der Schutz (bei getrennten Agenten versucht er als jeder von ihnen, die geschützten Dateien zu ändern, wie `protect check`; das dauert einige Sekunden), die Programme und Anmeldungen (bei getrennten Agenten die im Home jedes einzelnen; er sieht nach, ob eine Anmeldung da ist, nicht, ob sie noch gilt), Sprache, die letzten Audit-Zeilen. Was dich braucht, ist mit `!` markiert und steht am Ende noch einmal unter „Zu tun“ |
+| `rootbridge status` | alles in einem Befehl: die Nummer dieser Rootbridge, was läuft, der Schutz (bei getrennten Agenten versucht er als jeder von ihnen, die geschützten Dateien zu ändern, wie `protect check`; das dauert einige Sekunden), die Apps der Agenten mit ihrer Nummer, die Programme und Anmeldungen (bei getrennten Agenten die im Home jedes einzelnen; er sieht nach, ob eine Anmeldung da ist, nicht, ob sie noch gilt), Sprache, die letzten Audit-Zeilen. Was dich braucht, ist mit `!` markiert und steht am Ende noch einmal unter „Zu tun“ |
 | `rootbridge root-restore [ID]` | vor Root-Befehlen gesicherte Dateien: auflisten, oder eine Sicherung ansehen und zurückholen |
 | `rootbridge agents-install [--yes] [ORDNER]` | die kleinen Apps (`rootbridge-agent-<Name>.apk`, signiert mit dem Schlüssel des Release-Satzes; ohne `ORDNER` lädt es die Apps, die zu dieser Version gehören (`agents-apk/prebuilt`)), die Claude Code, Codex und OpenCode eine Benutzernummer mit Netz und gemeinsamem Speicher geben: fragt (mit `--yes` nicht), installiert dann die fehlenden als Root. Ohne Root fragt Android bei jeder, und nur die Agenten dieser Installation bekommen eine |
 | `rootbridge agents-renew NAME\|--check\|--update` | setzt die aktuelle App an die Stelle der installierten eines getrennten Agenten und überträgt seine Dateien auf die neue Benutzernummer, die Android bei einem anderen Signaturschlüssel vergibt (fragt, Root; ein Agent je Aufruf; es darf keine Sitzung laufen; vorher sichern). Ein abgebrochener Lauf geht beim nächsten Aufruf weiter. `--check` sagt nur, welche Apps veraltet sind. `--update` installiert neuere Apps mit gleichem Signaturschlüssel über die alten, Nummer und Dateien bleiben (das macht auch der Installer). Eine installierte App, die neuer ist als die von dieser Rootbridge, bleibt |

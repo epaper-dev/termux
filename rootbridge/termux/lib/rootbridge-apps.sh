@@ -26,12 +26,9 @@ app_has_guest() {
 # app_file <package>: the file of an installed app. Android lets every app read it, so nobody has to believe what the app says about itself.
 app_file() { pm path "$1" < /dev/null 2>/dev/null | sed -n 's/^package://p' | head -n 1; }
 
-# app_newer <app file>: its versionCode is higher than the number of our release (RELEASE: agent-apps-5). Android puts no older app over it
-RB_APP_NEWER="neuer als die von dieser Rootbridge, sie bleibt"
-app_newer() {
-    local release
-    release="$(cat "$RB_LIB_DIR/agents-apk/RELEASE")"
-    python3 -I - "$1" "${release##*-}" 2>/dev/null <<'PY'
+# app_version <app file>: its number (versionCode); nothing when the file cannot be read
+app_version() {
+    python3 -I - "$1" 2>/dev/null <<'PY'
 import struct, sys, zipfile
 data = zipfile.ZipFile(sys.argv[1]).read("AndroidManifest.xml")     # compiled: parts with kind, size of the head, size
 at, ids = 8, ()
@@ -45,8 +42,16 @@ while True:
 first, step, count = struct.unpack_from("<HHH", data, at + head + 8)
 attributes = [struct.unpack_from("<IIIHBBI", data, at + head + first + step * i) for i in range(count)]
 version, = [a[6] for a in attributes if a[1] < len(ids) and ids[a[1]] == 0x0101021B]     # android:versionCode
-sys.exit(version <= int(sys.argv[2]))
+print(version)
 PY
+}
+
+# app_newer <app file>: its number is higher than the one of our release (RELEASE: agent-apps-5). Android puts no older app over it
+RB_APP_NEWER="neuer als die von dieser Rootbridge, sie bleibt"
+app_newer() {
+    local release
+    release="$(cat "$RB_LIB_DIR/agents-apk/RELEASE")"
+    [ "$(app_version "$1")" -gt "${release##*-}" ] 2>/dev/null
 }
 
 # app_state <agent> <SHA-256 of the current app>: aktuell, neuer, veraltet, ohne App or fremd (signed with another key: Android takes no update for it)

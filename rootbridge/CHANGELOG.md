@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0-dev (unreleased; was 2.1.2-dev, in between 2.2.0-dev)
+## 3.0.x (was 2.1.2-dev, in between 2.2.0-dev)
 
 **New: the separation of the agents, with and without root.** Claude Code, Codex and OpenCode can run under their own Android user numbers,
 so that no agent can change the hooks or other important files. Each one has a home, a login and a work folder of its own, and a small app
@@ -14,6 +14,10 @@ after a push-to-talk stop; root commands save the files they change; Termux with
 Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (Android 9, without root).
 
 ### Added
+* **The version number goes up with every merge.** It stood still for weeks while the software changed. It now lies in `VERSION`, and GitHub raises its last part after each merge
+  (`.github/workflows/rootbridge_version.yml`, with the logic of <https://github.com/yurijde/versioning>); a large pull request asks which part goes up. On `main` each number is a release too.
+  `rootbridge status` also shows the numbers of the installed agent apps, and says when one is out of date. The guidelines for the agents (`--guidelines`) tell them to do the same in other
+  projects. All of it with and without root. Tests: `tests/test_noroot.sh`, `tests/test_apps_noroot.sh`, `tests/test_codex.sh`, `tests/test_voice.sh`.
 * **The plugins of Claude Code stay current.** They were fetched once and never again. A hook at the start of a session now updates all enabled ones in the background
   (`rootbridge-update --plugins`), at most once per 6 h (`PLUGIN_UPDATE`, `--plugin-update M`, `--no-plugin-update`); what is new counts from the next start. Git is asked
   first whether a marketplace has anything new, because loading one anew takes half a minute under proot. After `rootbridge update` or `install.sh` the next start looks at once; a failure never stops the start.
