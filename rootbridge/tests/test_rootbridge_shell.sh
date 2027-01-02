@@ -162,6 +162,37 @@ check "stop ohne Terminal: beendet die Agenten ohne Frage" "0 0 3" "$RC $(said '
 rb bash "$T/bin/rootbridge" stop --unbekannt
 check "stop, unbekannte Option: Fehler mit Aufruf" "1 1" "$RC $(said 'Aufruf: rootbridge stop')"
 
+# --- the session list of Termux: a typed attach gives the terminal a title and takes it back; a widget has a name already
+titles() {   # titles [VAR=value...] -- <args of rootbridge>: the titles set on a pseudo-terminal, in order, each in brackets
+    : > "$STUB_LOG"
+    env -u TMUX -u SHELL_CMD__SHELL_NAME HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" STUB_HAS_SESSION=0 \
+        timeout 60 python3 -I - "$T/bin/rootbridge" "$@" <<'PY'
+import os, pty, re, sys
+split = sys.argv.index("--")
+env = dict(os.environ, **dict(a.split("=", 1) for a in sys.argv[2:split]))
+pid, master = pty.fork()
+if pid == 0:
+    os.execvpe("bash", ["bash", sys.argv[1], *sys.argv[split + 1:]], env)
+out = b""
+while True:
+    try:
+        data = os.read(master, 4096)
+    except OSError:     # the terminal is closed: the program ended
+        break
+    if not data:
+        break
+    out += data
+os.waitpid(pid, 0)
+print("".join("[%s]" % t.decode() for t in re.findall(rb"\x1b\]2;([^\x07]*)\x07", out)))
+PY
+}
+check "attach getippt: Titel in der Termux-Übersicht, danach wieder leer" "[Claude Code][]" "$(titles -- attach)"
+check "attach codex getippt: Titel Codex"              "[Codex][]" "$(titles -- attach codex)"
+check "attach aus dem Widget: kein zweiter Name"       "" "$(titles SHELL_CMD__SHELL_NAME=Claude -- attach)"
+check "attach in tmux: kein Titel"                     "" "$(titles TMUX=x -- attach)"
+rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" attach
+check "attach ohne Terminal: kein Titel in der Ausgabe" 0 "$(grep -c $'\033\]2;' "$T/out.txt")"
+
 # --- attach still creates the session (with Claude) and attaches
 rb bash "$T/bin/rootbridge" attach
 check "attach: Exit 0"                                 0 "$RC"

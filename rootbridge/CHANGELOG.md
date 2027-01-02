@@ -286,6 +286,9 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
+* **The session list of Termux names a session that you started by typing.** `claude` or `codex` typed in Termux (`rootbridge attach`) left its entry without a name; only the
+  widgets have one. It says "Claude Code", "Codex" or "OpenCode" now, and nothing again once you are back in the shell. With and without root. Test:
+  `tests/test_rootbridge_shell.sh`.
 * **Plan mode no longer switches off the effort choice of AutoMode.** Brewmod raises the effort in plan mode, AutoMode saw only the raised one, took it for a choice of
   yours and kept it. The managed settings now let Brewmod run after the other plugins (`appendPlugins`; entries of your own there stay). With root:
   `rootbridge update guest`; without root and with separated agents it needs version 8 of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.
