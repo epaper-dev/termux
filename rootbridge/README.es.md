@@ -188,8 +188,8 @@ phantom process killer y el nombre en Remote Control; en otro dispositivo di que
 conserva la suya) y qué números se quedan fuera. `--no-device` deja fuera la configuración del dispositivo sin preguntar.
 
 **Ubuntu o Debian como invitado** (`--distro ubuntu|debian`): en un dispositivo sin invitado el instalador pregunta una
-vez (Enter: Ubuntu) y guarda `DISTRO` cuando el invitado ya está; el widget y el alias llevan su nombre (`ubuntu` y
-`debian` abren ambos la shell del invitado). Con un invitado instalado, `--distro` cambia: las sesiones terminan, el
+vez (Enter: Ubuntu) y guarda `DISTRO` cuando el invitado ya está; el widget lleva su nombre. `ubuntu` y
+`debian` abren cada uno la shell de ese invitado, y la del otro si no está instalado. Con un invitado instalado, `--distro` cambia: las sesiones terminan, el
 invitado anterior se queda (se vuelve con `--distro` y su nombre, se elimina con `proot-distro remove NOMBRE`) y en una
 terminal el instalador ofrece llevarse sus ajustes y accesos (una copia en `/sdcard/backup/termux-NOMBRE`, restaurada en
 el nuevo invitado, con la selección de arriba) y la carpeta de trabajo (copiada si en el nuevo invitado está vacía) con las conversaciones de Claude Code (las que
@@ -219,7 +219,7 @@ Opciones: `--no-setup`, `--no-guest`, `--no-boot`, `--no-migrate`, `--no-colors`
 con ventana emergente de la v1 si lo encuentra.
 
 **Widgets.** Con la app Termux:Widget tienes cuatro accesos directos: **Claude** (conectarse a la sesión de Claude Code), **Claude neu** (una conversación nueva en lugar de la actual, pregunta antes), **Codex** (la ventana de Codex, ver
-[Codex junto a Claude Code](#codex-junto-a-claude-code)) y **Ubuntu** (una shell Ubuntu simple). El instalador los coloca en
+[Codex junto a Claude Code](#codex-junto-a-claude-code)) y **Ubuntu** o **Debian** (una shell simple del invitado; una para cada uno si ambos están instalados). El instalador los coloca en
 `~/.shortcuts` junto con el icono del widget (`termux/shortcuts/icons/widget.png`, copiado a `~/.shortcuts/icons/<nombre>.png`,
 el mismo para todos; `tools/make-widget-icon.py` lo genera a partir del logotipo `termux/shortcuts/icons/logo.png`). El icono
 de colores de la versión anterior (`icons/legacy/widget-colour.png`) también se reemplaza por él. Los iconos
@@ -452,7 +452,7 @@ root te siguen preguntando.
 | `claude` / `rootbridge attach claude` | abrir la sesión de Claude Code o conectarse a la sesión activa (widget **Claude**) |
 | `rootbridge new` | una conversación nueva con Claude Code en lugar de la actual (widget **Claude neu**; pregunta antes) |
 | `codex` / `rootbridge attach codex` | conectarse a la sesión de Codex `ubuntu-codex` (widget **Codex**; se crea si falta), en una ventana propia de Termux |
-| `ubuntu` / `rootbridge shell` | shell Ubuntu simple en este terminal (inicia el daemon para `androidsu`, pero no Claude Code ni una sesión de tmux; widget «Ubuntu») |
+| `ubuntu`, `debian` / `rootbridge shell [ubuntu\|debian]` | shell simple del invitado en este terminal (inicia el daemon para `androidsu`, pero no Claude Code ni una sesión de tmux; widgets «Ubuntu» y «Debian»). Sin nombre: el invitado de los agentes |
 | `rootbridge attach` | abrir la herramienta predeterminada: Claude Code, o Codex si Claude Code no está instalado |
 | `rootbridge status` | todo en una orden: el número de esta Rootbridge, qué está en marcha, la protección (con agentes separados intenta, como cada uno de ellos, cambiar los archivos protegidos, igual que `protect check`; tarda unos segundos), las apps de los agentes con su número, los programas y los inicios de sesión (con agentes separados, los del home de cada uno; mira si hay un inicio de sesión, no si sigue siendo válido), la voz y las últimas líneas de auditoría. Lo que te necesita lleva un `!` y aparece otra vez al final bajo «Zu tun» (por hacer) |
 | `rootbridge root-restore [ID]` | archivos guardados antes de un comando root: listarlos, o ver una copia y recuperarla |

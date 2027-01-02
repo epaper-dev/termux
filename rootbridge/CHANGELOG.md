@@ -286,9 +286,13 @@ Tried on two phones: a Hisense A9 (Android 14, with root) and a Sony Xperia (And
   its own (`ubuntu-apt`), so the start no longer waits for it. It survives the end of the tool and `rootbridge stop`. Tests: `tests/test_apt_upgrade.sh`.
 
 ### Fixed
-* **The session list of Termux names a session that you started by typing.** `claude` or `codex` typed in Termux (`rootbridge attach`) left its entry without a name; only the
-  widgets have one. It says "Claude Code", "Codex" or "OpenCode" now, and nothing again once you are back in the shell. With and without root. Test:
-  `tests/test_rootbridge_shell.sh`.
+* **The session list of Termux names a session that you started by typing.** `claude`, `codex` or `debian` typed in Termux left its entry without a name; only the
+  widgets have one. It has the name of the widget now ("Claude", "Codex", "OpenCode", "Ubuntu", "Debian") and below it the folder, and nothing again once you are back in the
+  shell; a session of a widget shows the folder as well. Name and folder together need the Termux app of the next release set (it knows OSC 1): the earlier one
+  shows the name alone, and for a typed guest shell the folder alone. With and without root. Tests: `tests/test_rootbridge_shell.sh`, `OperatingSystemControlTest`.
+* **Each installed guest has its widget and its command.** With Debian as the guest the widget "Ubuntu" went, although Ubuntu was still installed, and `ubuntu` opened Debian.
+  There is one widget for each installed guest now, and `rootbridge shell [ubuntu|debian]`, `ubuntu` and `debian` open the one they name (the other one when it
+  is not installed, and say so). The agents run in the guest of `DISTRO` as before. Tests: `tests/test_distro.sh`, `tests/test_rootbridge_shell.sh`.
 * **Plan mode no longer switches off the effort choice of AutoMode.** Brewmod raises the effort in plan mode, AutoMode saw only the raised one, took it for a choice of
   yours and kept it. The managed settings now let Brewmod run after the other plugins (`appendPlugins`; entries of your own there stay). With root:
   `rootbridge update guest`; without root and with separated agents it needs version 8 of the apps. Tests: `tests/test_mods.sh`, `tests/test_own_policy.py`.

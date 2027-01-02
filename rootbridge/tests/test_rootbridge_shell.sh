@@ -162,8 +162,8 @@ check "stop ohne Terminal: beendet die Agenten ohne Frage" "0 0 3" "$RC $(said '
 rb bash "$T/bin/rootbridge" stop --unbekannt
 check "stop, unbekannte Option: Fehler mit Aufruf" "1 1" "$RC $(said 'Aufruf: rootbridge stop')"
 
-# --- the session list of Termux: a typed attach gives the terminal a title and takes it back; a widget has a name already
-titles() {   # titles [VAR=value...] -- <args of rootbridge>: the titles set on a pseudo-terminal, in order, each in brackets
+# --- the session list of Termux: a typed command gives the terminal a name and the folder, and takes them back; a widget has a name already
+titles() {   # titles [VAR=value...] -- <args of rootbridge>: the names (1) and titles (2) set on a pseudo-terminal, in order
     : > "$STUB_LOG"
     env -u TMUX -u SHELL_CMD__SHELL_NAME HOME="$T/home" PREFIX="$T/prefix" PATH="$T/stubs:$PATH" STUB_HAS_SESSION=0 \
         timeout 60 python3 -I - "$T/bin/rootbridge" "$@" <<'PY'
@@ -183,15 +183,29 @@ while True:
         break
     out += data
 os.waitpid(pid, 0)
-print("".join("[%s]" % t.decode() for t in re.findall(rb"\x1b\]2;([^\x07]*)\x07", out)))
+print("".join("[%s]" % t.decode() for t in re.findall(rb"\x1b\]([12];[^\x07]*)\x07", out)))
 PY
 }
-check "attach getippt: Titel in der Termux-Übersicht, danach wieder leer" "[Claude Code][]" "$(titles -- attach)"
-check "attach codex getippt: Titel Codex"              "[Codex][]" "$(titles -- attach codex)"
-check "attach aus dem Widget: kein zweiter Name"       "" "$(titles SHELL_CMD__SHELL_NAME=Claude -- attach)"
-check "attach in tmux: kein Titel"                     "" "$(titles TMUX=x -- attach)"
+check "attach getippt: Ordner und Name in der Termux-Übersicht, danach wieder leer" "[2;~/work][1;Claude][2;][1;]" "$(titles -- attach)"
+check "attach codex getippt: Name Codex"               "[2;~/work][1;Codex][2;][1;]" "$(titles -- attach codex)"
+check "attach aus dem Widget: kein zweiter Name, aber der Ordner" "[2;~/work][2;]" "$(titles SHELL_CMD__SHELL_NAME=Claude -- attach)"
+check "attach in tmux: kein Eintrag"                   "" "$(titles TMUX=x -- attach)"
+check "shell getippt: Name des Gasts, danach wieder leer" "[2;][1;Ubuntu][2;][1;]" "$(titles -- shell)"
 rb env STUB_HAS_SESSION=0 bash "$T/bin/rootbridge" attach
-check "attach ohne Terminal: kein Titel in der Ausgabe" 0 "$(grep -c $'\033\]2;' "$T/out.txt")"
+check "attach ohne Terminal: kein Eintrag in der Ausgabe" 0 "$(grep -c $'\033\][12];' "$T/out.txt")"
+
+# --- shell with the name of a guest: the other one when it is installed
+rb bash "$T/bin/rootbridge" shell debian
+check "shell debian, nicht installiert: sagt es, öffnet Ubuntu" "0 1 1" "$RC $(said 'Debian ist nicht installiert, das ist Ubuntu') $(calls '^proot-distro login ubuntu ')"
+mkdir -p "$T/prefix/var/lib/proot-distro/containers/debian/rootfs"
+rb bash "$T/bin/rootbridge" shell debian
+check "shell debian, installiert: öffnet Debian"       "0 1 0" "$RC $(calls "^proot-distro login debian $ISO\$") $(calls '^proot-distro login ubuntu')"
+check "shell debian getippt: Name Debian"              "[2;][1;Debian][2;][1;]" "$(titles -- shell debian)"
+rm -rf "$T/prefix/var/lib/proot-distro"
+rb bash "$T/bin/rootbridge" shell ubuntu
+check "shell ubuntu: der eigene Gast"                  "0 1" "$RC $(calls "^proot-distro login ubuntu $ISO\$")"
+rb bash "$T/bin/rootbridge" shell fedora
+check "shell mit unbekanntem Gast: Fehler"             "1 1 0" "$RC $(said 'unbekannter Gast: fedora') $(calls '^proot-distro')"
 
 # --- attach still creates the session (with Claude) and attaches
 rb bash "$T/bin/rootbridge" attach

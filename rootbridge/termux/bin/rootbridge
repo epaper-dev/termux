@@ -6,7 +6,7 @@
 #   rootbridge attach [claude|codex|opencode]  attach to the session, in the window of that tool (create if missing)
 #   rootbridge new                   a new conversation with Claude Code, under the name of the device in Remote Control: ends the running
 #                                    one (asks first; /resume brings it back) and starts Claude Code again in the same window
-#   rootbridge shell                 plain guest shell here (does not start Claude Code, Codex or OpenCode)
+#   rootbridge shell [ubuntu|debian] plain guest shell here (does not start Claude Code, Codex or OpenCode)
 #   rootbridge stop [--yes]          stop the sessions, open shells of the guest and the daemon (asks first when any of them runs)
 #   rootbridge status                all in one: sessions, protection (tried as each agent), guest, voice, audit log; what needs you stands at the end
 #   rootbridge login <server>        `claude mcp login <server>` with browser hand-off
@@ -111,10 +111,11 @@ daemon_stop() {
 }
 
 # --- guest -------------------------------------------------------------------
+# guest_root [distro]: the root directory of a guest (without an argument ours); fails if it is not installed
 guest_root() {
-    local c
-    for c in "$PREFIX/var/lib/proot-distro/containers/$DISTRO/rootfs" \
-             "$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"; do
+    local c d="${1:-$DISTRO}"
+    for c in "$PREFIX/var/lib/proot-distro/containers/$d/rootfs" \
+             "$PREFIX/var/lib/proot-distro/installed-rootfs/$d"; do
         [ -d "$c" ] && { printf '%s' "$c"; return 0; }
     done
     return 1
@@ -521,13 +522,16 @@ window_ensure() {
     tmux new-window -d -t "=$(session_of "$1"):" -n "$1" "$(tool_cmd "$1")" && apt_start
 }
 
-tool_label() { case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; *) echo "OpenCode" ;; esac; }
+# The name of a tool as its widget has it
+tool_label() { case "$1" in claude) echo "Claude" ;; codex) echo "Codex" ;; *) echo "OpenCode" ;; esac; }
 
-# list_title <text>: what the session list of Termux shows for this terminal. A session of a widget (or one named by hand) has its
-# name from Termux, which puts it into the environment; one in which the command was typed has none.
-list_title() {
-    [ -z "${SHELL_CMD__SHELL_NAME:-}" ] && [ -t 1 ] || return 0
-    printf '\033]2;%s\007' "$1"
+# list_entry <name> <folder>: what the session list of Termux shows for this terminal: the name, and the folder below it. A session of a
+# widget (or one named by hand) has its name from Termux, which puts it into the environment; one in which the command was typed has none.
+# The name comes last: a Termux app that does not know names (OSC 1) takes it for the title and shows it in place of the folder.
+list_entry() {
+    [ -t 1 ] || return 0
+    printf '\033]2;%s\007' "$2"
+    [ -n "${SHELL_CMD__SHELL_NAME:-}" ] || printf '\033]1;%s\007' "$1"
 }
 
 cmd_attach() {
@@ -564,10 +568,11 @@ cmd_attach() {
         else
             echo "Warnung: die Clients der Sitzung sind nicht lesbar, ältere Termux-Fenster bleiben ($clients)" >&2
         fi
-        local rc=0
-        list_title "$(tool_label "$tool")"
+        local rc=0 folder="$WORKDIR"
+        case "$folder" in /root|/root/*) folder="~${folder#/root}" ;; esac
+        list_entry "$(tool_label "$tool")" "$folder"
         tmux attach -t "=$session" ${detach[@]+"${detach[@]}"} || rc=$?
-        list_title ""       # a typed command leads back to the shell
+        list_entry "" ""    # a typed command leads back to the shell
         return "$rc"
     fi
 }
@@ -615,7 +620,7 @@ cmd_start() {
 }
 
 # The shells that are open: a file for each, named after its process, with the start time of that process (another one may get the number
-# later). The process stays the same when su or proot-distro takes its place.
+# later). su or proot-distro runs below it.
 RB_SHELLS="$HOME/.cache/rootbridge-shells"
 open_shells() {
     local file pid start
@@ -644,15 +649,29 @@ end_shells() {
 
 # A plain guest shell in THIS terminal: no tmux, and no Claude Code session in the background
 # (session_create would start rootbridge-claude: `claude update`, Claude Code, and apt). Only the
-# daemon is started, so that `androidsu` works in the shell.
+# daemon is started, so that `androidsu` works in the shell. ubuntu or debian names the guest, when both are installed; the agents
+# run in DISTRO only, so the other one is never a separated guest.
 cmd_shell() {
+    local distro="${1:-$DISTRO}" rc=0
+    [ $# -le 1 ] || die "Aufruf: rootbridge shell [ubuntu|debian]"
+    case "$distro" in "$DISTRO"|ubuntu|debian) ;; *) die "unbekannter Gast: $distro (ubuntu oder debian)" ;; esac
+    if [ "$distro" != "$DISTRO" ] && ! guest_root "$distro" >/dev/null; then
+        echo "${distro^} ist nicht installiert, das ist ${DISTRO^}."
+        distro="$DISTRO"
+    fi
     guest_free
     separated || command -v proot-distro >/dev/null 2>&1 || die "proot-distro fehlt (pkg install proot-distro)"
     daemon_start
     mkdir -p "$RB_SHELLS" && rb_proc_start "$$" > "$RB_SHELLS/$$"
-    if separated; then agent_run "$(agent_for shell)" /bin/bash -l; fi
-    # shellcheck disable=SC2046  # the options are a list of words on purpose
-    exec proot-distro login "$DISTRO" $(rb_login_opts)
+    list_entry "${distro^}" ""      # the shell of the guest shows its folder itself
+    trap : HUP TERM                 # the guest ends first and gives the terminal its settings back
+    (
+        if [ "$distro" = "$DISTRO" ] && separated; then agent_run "$(agent_for shell)" /bin/bash -l; fi
+        # shellcheck disable=SC2046  # the options are a list of words on purpose
+        exec proot-distro login "$distro" $(rb_login_opts)
+    ) || rc=$?
+    list_entry "" ""
+    return "$rc"
 }
 
 # agents_idle <check|wait>: no session of the separated agents runs (root sees them, Termux does not); else prints why, exit 1.
@@ -2332,7 +2351,7 @@ case "${1:-}" in
     start)        shift; cmd_start "$@" ;;
     attach)       shift; cmd_attach "$@" ;;
     new)          shift; cmd_new "$@" ;;
-    shell)        cmd_shell ;;
+    shell)        shift; cmd_shell "$@" ;;
     stop)         shift; cmd_stop "$@" ;;
     status)       cmd_status ;;
     login)        shift; cmd_login "$@" ;;

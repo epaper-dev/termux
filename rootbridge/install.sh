@@ -1096,8 +1096,8 @@ extra_keys() {
 extra_keys
 TMP_RC="$(mktemp)"
 cat > "$TMP_RC" <<'EOF'
-alias ubuntu='rootbridge shell'
-alias debian='rootbridge shell'
+alias ubuntu='rootbridge shell ubuntu'
+alias debian='rootbridge shell debian'
 alias claude='rootbridge attach claude'
 alias codex='rootbridge attach codex'
 alias opencode='rootbridge attach opencode'
@@ -1144,21 +1144,29 @@ put_widget() {
         say "  Icon: $icon"
     fi
 }
-# guest_widget <distro>: the widget of the guest shell, named after the guest ("Ubuntu" or "Debian"). Our widget of the other
-# guest goes, its icon comes along (only ours: a widget of that name of your own stays, and so does its icon).
+# guest_widget <distro>: the widget of the guest shell, named after the guest ("Ubuntu" or "Debian"). The other guest has one as long
+# as it is installed; otherwise our widget of it goes. Its icon comes along (only ours: a widget of that name of your own stays, and
+# so does its icon).
 guest_widget() {
-    local other=Debian
+    local other=Debian other_there=0
     GUEST_WIDGET=Ubuntu
     if [ "$1" = debian ]; then GUEST_WIDGET=Debian; other=Ubuntu; fi
+    if find_guest_root "${other,,}" >/dev/null; then other_there=1; fi
     if [ -f "$SC/$other" ] && grep -q 'rootbridge' "$SC/$other" 2>/dev/null; then
         if [ -e "$SC/icons/$other.png" ] && [ ! -e "$SC/icons/$GUEST_WIDGET.png" ]; then
-            mv "$SC/icons/$other.png" "$SC/icons/$GUEST_WIDGET.png"
+            cp "$SC/icons/$other.png" "$SC/icons/$GUEST_WIDGET.png"
+            [ "$other_there" = 1 ] || rm -f "$SC/icons/$other.png"
             say "  Icon übernommen: $other.png -> $GUEST_WIDGET.png"
         fi
-        mv "$SC/$other" "$BRIDGE_DIR/backups/$other.old-$STAMP"
-        say "  Widget entfernt: $other (der Gast ist $1; Kopie in $BRIDGE_DIR/backups)"
+        if [ "$other_there" = 0 ]; then
+            mv "$SC/$other" "$BRIDGE_DIR/backups/$other.old-$STAMP"
+            say "  Widget entfernt: $other (der Gast ist $1; Kopie in $BRIDGE_DIR/backups)"
+        fi
     fi
-    put_widget ubuntu "$GUEST_WIDGET"
+    put_widget "${GUEST_WIDGET,,}" "$GUEST_WIDGET"
+    if [ "$other_there" = 1 ] && { [ ! -e "$SC/$other" ] || grep -q 'rootbridge' "$SC/$other" 2>/dev/null; }; then
+        put_widget "${other,,}" "$other"
+    fi
 }
 if [ "$DO_WIDGETS" = 1 ]; then
     mkdir -p "$SC/icons" "$BRIDGE_DIR/backups"

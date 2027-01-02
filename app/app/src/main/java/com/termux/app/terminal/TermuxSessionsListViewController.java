@@ -62,7 +62,8 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
         sessionTitleView.setBackground(ContextCompat.getDrawable(mActivity, darkDrawer
             ? R.drawable.session_background_black_selected : R.drawable.session_background_selected));
 
-        String name = sessionAtRow.mSessionName;
+        // A name that Termux or the user gave comes before the one a program has set.
+        String name = TextUtils.isEmpty(sessionAtRow.mSessionName) ? sessionAtRow.getIconName() : sessionAtRow.mSessionName;
         String sessionTitle = sessionAtRow.getTitle();
 
         String numberPart = "[" + (position + 1) + "] ";
