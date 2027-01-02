@@ -117,12 +117,11 @@ Details: [rootbridge/README.de.md](rootbridge/README.de.md) ([English](rootbridg
 Jedes neue Release-Set enthält außerdem **`rootbridge.tar.gz`** und **`rootbridge.tar.gz.sha256`**, gepackt aus dem
 zugehörigen Release-Tag. Für die Installation ohne Git-Klon beide Dateien in denselben Ordner herunterladen und
 in Termux `sha256sum -c rootbridge.tar.gz.sha256`, dann `tar -xzf rootbridge.tar.gz` und
-`cd rootbridge && bash install.sh` ausführen. Das Archiv enthält nur `rootbridge/`. Zum Aktualisieren ein neueres
-Archiv in einen eigenen Ordner entpacken; `git pull` funktioniert nur mit dem oben beschriebenen Klon.
+`cd rootbridge && bash install.sh` ausführen. Das Archiv enthält nur `rootbridge/`. Zum Aktualisieren genügt
+`rootbridge update`.
 
 Neue Release-Sets erscheinen unter **Releases**. Installiere die neuen APKs über die alten; der Schlüssel ist derselbe,
-Daten und Einstellungen bleiben. Für rootbridge führst du `git pull` im geklonten Ordner `termux` aus und danach in dessen
-Ordner `rootbridge/` noch einmal `bash install.sh` (der Installer ist idempotent).
+Daten und Einstellungen bleiben. Rootbridge aktualisierst du in Termux mit `rootbridge update`.
 
 ## Aufbau des Repositorys
 

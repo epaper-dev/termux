@@ -36,7 +36,8 @@
 #   rootbridge protect [on|off|status|list|add PATH|remove PATH|check]   the protected files of the separated guest: the hooks and
 #                        their settings (root owns them, they are immutable), more with add (a path in the guest); check tries,
 #                        as each agent, to change them
-#   rootbridge update [guest|apt|all]   (without root: the apps, which hold the hooks, and the packages of each agent)
+#   rootbridge update    the newest Rootbridge from main, when there is one (stops the sessions, asks first), then guest and apt
+#   rootbridge update [guest|apt]   (without root: the apps, which hold the hooks, and the packages of each agent)
 #                        the separated guest: brings the new programs, hooks and settings from the shared guest (where
 #                        install.sh puts them) into the copy (guest), runs apt in the copy as root (apt); without a word both. Root, no
 #                        session may run
@@ -2179,7 +2180,43 @@ update_cleanup() {
     rm -f "$RB_SEPARATION_LOCK"
 }
 
-# cmd_update [guest|apt|all]: the copy of the guest of the separation is brought up to date (rootbridge-guest-update.sh, as Android
+# update_self: installs the newest Rootbridge from main, where each number is a release with an archive (rootbridge_version.yml);
+# 1: there is no newer one
+update_self() {
+    local new running t dir="${HOME:?}/.cache/rootbridge-update"
+    local -a keep=(--autonomous no --model none --no-colors)
+    new="$(curl -fsSL --retry 3 --max-time 60 https://raw.githubusercontent.com/epaper-dev/termux/main/rootbridge/VERSION)" \
+        && [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Die neueste Nummer ließ sich nicht laden (kein Netz?): nichts geändert. Nur die Agenten: rootbridge update guest"
+    if [ "$VERSION" != unbekannt ] && [ "$(printf '%s\n' "$VERSION" "$new" | sort -V | tail -n 1)" = "$VERSION" ]; then
+        echo "Rootbridge $VERSION ist aktuell."
+        return 1
+    fi
+    echo "Neue Rootbridge: $new (bisher $VERSION)."
+    if ! { [ -t 0 ] && [ -t 1 ]; }; then    # cmd_stop asks only on a terminal
+        running="$(open_shells; for t in claude codex opencode; do ! session_exists "$t" || echo "$t"; done)"
+        [ -z "$running" ] || die "Es laufen noch Sitzungen: erst rootbridge stop, dann noch einmal. Nichts geändert"
+    fi
+    echo "Lade sie ..."
+    rm -rf "$dir"
+    mkdir -p "$dir" && curl -fsSL --retry 3 --max-time 300 --remote-name-all --output-dir "$dir" \
+        "https://github.com/epaper-dev/termux/releases/download/rootbridge-$new/rootbridge.tar.gz"{,.sha256} \
+        && ( cd "$dir" && sha256sum -c rootbridge.tar.gz.sha256 > /dev/null 2>&1 && tar -xzf rootbridge.tar.gz ) \
+        && [ "$(cat "$dir/rootbridge/VERSION")" = "$new" ] \
+        || die "Rootbridge $new ließ sich nicht laden: nichts geändert. Kurz nach einer Änderung fehlt das Archiv noch: in ein paar Minuten noch einmal"
+    cmd_stop || die "Nichts geändert"
+    # no config holds these choices: the settings of Claude Code stay as they are, and what the installation left out stays out
+    [ -e "$HOME/.termux/boot/10-rootbridge.sh" ] || keep+=(--no-boot)
+    grep -qrs rootbridge "$HOME/.shortcuts" || keep+=(--no-widgets)
+    grep -qsxF '# >>> termux-rootbridge >>>' "$HOME/.termux/termux.properties" || keep+=(--no-extra-keys)
+    guest_root > /dev/null || keep+=(--no-guest)
+    bash "$dir/rootbridge/install.sh" "${keep[@]}" || die "Die Installation ist nicht ganz durchgelaufen (siehe oben). Danach noch einmal: rootbridge update"
+    rm -rf "$dir"
+    rb_audit UPDATE 0 "$VERSION -> $new"
+    # the installer only mentions a daemon that does not start: the programs are in place, and installing them again would not help
+    "$PREFIX/bin/rootbridge" daemon-start || die "Rootbridge $new ist installiert, aber der Daemon startet nicht (siehe $BRIDGE_DIR/daemon.log). Erst: rootbridge daemon-start, dann noch einmal: rootbridge update"
+}
+
+# cmd_update [guest|apt|all]: all begins with Rootbridge itself (update_self). Then the copy of the guest of the separation is brought up to date (rootbridge-guest-update.sh, as Android
 # root): guest = the programs, hooks and settings that install.sh put into the shared guest (guest-sync.list), with the immutable flag
 # taken off for it and set again after; apt = rootbridge-apt in the copy. The tools of the agents (Claude, Codex, OpenCode) update
 # themselves at the start of a session (rootbridge-update in the guest, under the user number of the agent: in its own home).
@@ -2187,8 +2224,14 @@ update_cleanup() {
 cmd_update() {
     local what="${1:-all}" src script list out answer rc=0
     local -a su_args
-    separated || die "Dieser Befehl gehört zur Trennung (rootbridge separation setup); sonst: bash install.sh"
     case $what in guest|apt|all) [ $# -le 1 ] || die "Aufruf: rootbridge update [guest|apt|all]" ;; *) die "Aufruf: rootbridge update [guest|apt|all]" ;; esac
+    if [ "$what" = all ] && update_self; then
+        separated || return 0
+        # the new programs go on
+        "$PREFIX/bin/rootbridge" update guest && "$PREFIX/bin/rootbridge" update apt
+        return
+    fi
+    separated || { [ "$what" = all ] && return 0; die "Die Agenten laufen nicht getrennt. Rootbridge selbst aktualisieren: rootbridge update"; }
     if app_way; then apps_lib; app_update "$what"; return; fi
     need_root "ohne Root lässt sich der Gast nicht aktualisieren"
     src="$(guest_root)" || die "Der gemeinsame Gast ($DISTRO) ist nicht installiert"

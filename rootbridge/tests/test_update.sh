@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: `rootbridge update` brings the programs, hooks and settings from the shared guest into the copy of the guest of the separation
+# Test: `rootbridge update` installs the newest Rootbridge from main (curl is a stub, its release a folder here), brings the programs, hooks and settings from the shared guest into the copy of the guest of the separation
 # (guest-sync.list), with the immutable flag taken off for it and set again, and runs apt in the copy as root. Nothing real is
 # touched: `su` runs the script of root as a plain shell script, proot is a program that writes down what it was asked to run,
 # chown/chattr/lsattr/stat are stubs (a test is not root).
@@ -76,8 +76,19 @@ cat > "$DEST/bin/proot" <<'STUB'
 echo "proot $*" >> "$STUB_LOG"
 [ ! -e "$T_APT_FAILS" ] || exit 1
 STUB
+# curl: main and its release are the folder release; tmux: a session runs when the file session is in it
+cat > "$T/stubs/curl" <<'STUB'
+#!/bin/bash
+case "$*" in
+    */main/rootbridge/VERSION) cat "$T_RELEASE/VERSION" ;;
+    *"/releases/download/rootbridge-$(cat "$T_RELEASE/VERSION")/rootbridge.tar.gz "*) cp "$T_RELEASE"/rootbridge.tar.gz* "$HOME/.cache/rootbridge-update/" ;;
+    *) exit 22 ;;
+esac 2>/dev/null
+STUB
+printf '#!/bin/bash\necho "tmux $*" >> "$STUB_LOG"; [ -e "$T_RELEASE/session" ]\n' > "$T/stubs/tmux"
+mkdir -p "$T/release"; cp "$ROOT/VERSION" "$T/release/"; cp "$ROOT/VERSION" "$T/lib/termux-rootbridge/"
 chmod +x "$T/bin/rootbridge" "$T/stubs/"* "$DEST/bin/proot"
-export STUB_LOG="$T/stub.log" T_IMM="$T/imm" T_APT_FAILS="$T/apt-fails" T_HANGING="$T/hanging"
+export T_RELEASE="$T/release" STUB_LOG="$T/stub.log" T_IMM="$T/imm" T_APT_FAILS="$T/apt-fails" T_HANGING="$T/hanging"
 : > "$STUB_LOG"
 
 # the check for running sessions wants to be root
@@ -165,6 +176,54 @@ printf 'older' > "$G/usr/local/lib/termux-rootbridge/speak.py"
 run
 check "ohne Wort: beides, Erfolg" "0 new-lib 1" "$RC $(cat "$G/usr/local/lib/termux-rootbridge/speak.py") $(grep -c '^proot ' "$STUB_LOG")"
 
+# --- Rootbridge itself. release <number> [exit code of its installer]: what main has; the new rootbridge only says how it was called
+release() {
+    mkdir -p "$T/made/rootbridge"; echo "$1" | tee "$T/made/rootbridge/VERSION" > "$T/release/VERSION"
+    cat > "$T/made/rootbridge/install.sh" <<STUB
+echo "install $1" >> "\$STUB_LOG"; echo "options \$*" >> "\$STUB_LOG"
+mkdir -p "\$PREFIX/bin"; printf '#!/bin/bash\necho "new \$*" >> "\$STUB_LOG"\n[ "\$1" != daemon-start ] || [ ! -e "\$T_RELEASE/no-daemon" ]\n' > "\$PREFIX/bin/rootbridge"; chmod +x "\$PREFIX/bin/rootbridge"
+exit ${2:-0}
+STUB
+    tar -czf "$T/release/rootbridge.tar.gz" -C "$T/made" rootbridge
+    ( cd "$T/release" && sha256sum rootbridge.tar.gz > rootbridge.tar.gz.sha256 )
+    : > "$STUB_LOG"
+}
+did() { grep '^install\|^new\|^proot' "$STUB_LOG" | cut -c1-16 | paste -sd'|'; }
+INSTALLED="$T/lib/termux-rootbridge/VERSION"
+echo 3.0.9 > "$INSTALLED"; release 3.0.10
+run
+check "eine neue Rootbridge: installiert, danach bringt die neue die Agenten und die Pakete auf Stand" "0 install 3.0.10|new daemon-start|new update guest|new update apt" "$RC $(did)"
+KEEP="options --autonomous no --model none --no-colors"
+check "eine neue Rootbridge: die Einstellungen von Claude Code bleiben, und was nicht installiert ist, kommt nicht dazu" \
+    "$KEEP --no-boot --no-widgets --no-extra-keys" "$(grep '^options' "$STUB_LOG")"
+check "eine neue Rootbridge: das Archiv ist danach weg" nein "$([ -e "$T/home/.cache/rootbridge-update" ] && echo ja || echo nein)"
+release 3.0.10; run guest
+check "update guest holt keine neue Rootbridge" "0 " "$RC $(did)"
+release 3.0.10; : > "$T/release/session"; run; rm "$T/release/session"
+check "ohne Terminal wird keine laufende Sitzung beendet: Fehler, nichts geändert" "1  1 0" \
+    "$RC $(did) $(grep -c 'erst rootbridge stop' "$T/out.txt") $(grep -c 'tmux kill' "$STUB_LOG")"
+release 3.0.10; : > "$T/release/no-daemon"; run; rm "$T/release/no-daemon"
+check "der Daemon startet nicht: installiert, aber Fehler mit Hinweis" "1 install 3.0.10|new daemon-start 1" "$RC $(did) $(grep -c 'der Daemon startet nicht.*Erst: rootbridge daemon-start' "$T/out.txt")"
+release 3.0.10 1; run
+check "der Installer scheitert: Fehler, es geht nicht weiter" "1 install 3.0.10 1" "$RC $(did) $(grep -c 'noch einmal: rootbridge update' "$T/out.txt")"
+release 3.0.10; echo x >> "$T/release/rootbridge.tar.gz"; run
+check "die Prüfsumme stimmt nicht: nichts geändert" "1  1" "$RC $(did) $(grep -c 'nichts geändert' "$T/out.txt")"
+release 3.0.10; rm "$T/release/rootbridge.tar.gz"; run
+check "das Archiv fehlt noch: nichts geändert" "1  1" "$RC $(did) $(grep -c 'in ein paar Minuten' "$T/out.txt")"
+release 3.0.8; run
+check "main ist älter: bleibt, die Agenten kommen trotzdem auf Stand" "0 1 0" "$RC $(grep -c 'Rootbridge 3.0.9 ist aktuell' "$T/out.txt") $(grep -c '^install\|^new' "$STUB_LOG")"
+release "<html>"; run
+check "statt der Nummer kommt etwas anderes: nichts geändert" "1  1" "$RC $(did) $(grep -c 'nichts geändert' "$T/out.txt")"
+mv "$CFG/separation" "$T/flag"
+mkdir -p "$T/home/.termux/boot" "$T/home/.shortcuts"; : > "$T/home/.termux/boot/10-rootbridge.sh"; echo "rootbridge attach" > "$T/home/.shortcuts/Claude"
+echo '# >>> termux-rootbridge >>>' > "$T/home/.termux/termux.properties"
+release 3.0.10; run
+check "ohne Trennung: nur Rootbridge, der Installer macht den Rest" "0 install 3.0.10|new daemon-start" "$RC $(did)"
+check "was installiert ist, wird erneuert" "$KEEP" "$(grep '^options' "$STUB_LOG")"
+release 3.0.9; run
+check "ohne Trennung und aktuell: Erfolg, nichts zu tun" "0 " "$RC $(did)"
+mv "$T/flag" "$CFG/separation"; cp "$ROOT/VERSION" "$INSTALLED"; cp "$ROOT/VERSION" "$T/release/"
+
 # --- the emergency switches change the shared guest and bring it into the copy
 GUARD=/etc/claude-code/managed-settings.json; GCONF=/etc/termux-rootbridge.conf
 there() { local f; for f; do [ -e "$f" ] && echo ja || echo nein; done | paste -sd' '; }
@@ -204,7 +263,7 @@ run guest apt
 check "zwei Wörter: Fehler" 1 "$RC"
 rm -f "$CFG/separation"
 run guest
-check "ohne Trennung: Fehler mit Hinweis" "1 1" "$RC $(grep -c 'separation setup' "$T/out.txt")"
+check "ohne Trennung: Fehler mit Hinweis" "1 1" "$RC $(grep -c 'laufen nicht getrennt' "$T/out.txt")"
 printf 'claude\n' > "$CFG/separation"
 rm -f "$DEST/.complete"
 run guest
