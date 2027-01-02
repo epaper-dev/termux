@@ -1154,20 +1154,20 @@ guidelines() {
         say "  ~/${file#"$ROOT$HOME_DIR/"}: Richtlinien-Block entfernt"
     fi
 }
-# Claude Code: code quality (--guidelines) and, with voice, the summary first and the question last, so the short version
+# Claude Code: code quality and version numbers (--guidelines) and, with voice, the summary first and the question last, so the short version
 # read aloud (speak-first) carries the answer; in German when Claude Code answers in German (its setting "language"), so
-# English rules do not pull the answers into English. Codex and OpenCode: code quality.
+# English rules do not pull the answers into English. Codex and OpenCode: code quality and version numbers.
 claude_texts=(); codex_texts=(); opencode_texts=()
 if [ "$CLAUDE_ON" = yes ]; then
     lang="$(python3 -I -c 'import json, sys; print(str(json.load(open(sys.argv[1], encoding="utf-8")).get("language", "")).lower())' \
         "$ROOT$HOME_DIR/.claude/settings.json" 2>/dev/null)" || lang=""
     de=""; case "$lang" in german|deutsch|de|de[-_]*) de=.de ;; esac
     case "$LANGUAGE" in de) de=.de ;; en) de="" ;; esac   # the language chosen in the installer counts
-    [ "$GUIDE_ON" = yes ] && claude_texts+=("code-quality$de.claude.md")
+    [ "$GUIDE_ON" = yes ] && claude_texts+=("code-quality$de.claude.md" "versions$de.md")
     [ "$SPEAK_ON" = yes ] && claude_texts+=("speech$de.claude.md")
 fi
-[ "$GUIDE_ON" = yes ] && [ "$CODEX_ON" = yes ] && codex_texts+=(code-quality.codex.md)
-[ "$GUIDE_ON" = yes ] && [ "$OPENCODE_ON" = yes ] && opencode_texts+=(code-quality.codex.md)   # the same text, for any agent
+[ "$GUIDE_ON" = yes ] && [ "$CODEX_ON" = yes ] && codex_texts+=(code-quality.codex.md versions.md)
+[ "$GUIDE_ON" = yes ] && [ "$OPENCODE_ON" = yes ] && opencode_texts+=(code-quality.codex.md versions.md)   # the same text, for any agent
 guidelines .claude/CLAUDE.md "${claude_texts[@]}"
 guidelines .codex/AGENTS.md "${codex_texts[@]}"
 guidelines .config/opencode/AGENTS.md "${opencode_texts[@]}"

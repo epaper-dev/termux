@@ -66,7 +66,9 @@ done
 . "$lib"
 rb_load_config
 
-VERSION="3.0.0-dev"
+# the file VERSION, which goes up with every merge into main (AGENTS.md): install.sh puts it next to the library, in a checkout it lies two folders above
+VERSION="$(cat "$RB_LIB_DIR/VERSION" "$RB_LIB_DIR/../../VERSION" 2>/dev/null | head -n 1)"
+VERSION="${VERSION:-unbekannt}"
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 GUEST_BIN="/usr/local/bin"
 
@@ -1202,6 +1204,25 @@ status_agents() {
     done < "$RB_SEPARATION_FLAG"
 }
 
+# status_apps: the app of each separated agent with its number (versionCode), and whether it is the one of this Rootbridge
+status_apps() {
+    local agent file shown="" old="" note="aktuell"
+    apps_lib
+    while read -r agent; do
+        [ -n "$agent" ] || continue
+        file="$(app_file "$RB_AGENT_PACKAGE.$agent")"
+        if [ -z "$file" ]; then shown+="${shown:+, }$agent FEHLT"; continue; fi
+        shown+="${shown:+, }$agent $(app_version "$file" || echo "?")"
+        case "$(app_state "$agent" "$(current_app_sum "$agent" 2>/dev/null)")" in
+            aktuell) ;;
+            neuer) note="neuer als die dieser Rootbridge" ;;
+            *) old+=" $agent" ;;
+        esac
+    done < "$RB_SEPARATION_FLAG"
+    [ -z "$old" ] || note="NICHT aktuell:$old. Erneuern: rootbridge agents-renew --update"
+    echo "Agenten-Apps: $shown ($note)"
+}
+
 # status_guest <guest root>: the programs and logins in the shared guest
 status_guest() {
     if [ -x "$1$GUEST_BIN/androidsu" ]; then echo "androidsu: ok"; else echo "androidsu: FEHLT"; fi
@@ -1229,7 +1250,7 @@ cmd_status() {
     echo; echo "Schutz"
     ! separated || status_check
     status_rows < <(status_guard)
-    if separated; then echo; echo "Agenten, jeder im eigenen Home"; status_rows < <(status_agents); fi
+    if separated; then echo; echo "Agenten, jeder im eigenen Home"; status_rows < <(status_apps; status_agents); fi
     echo; echo "$(! separated || echo "Gemeinsamer ")Gast ($DISTRO)"
     if ! root="$(guest_root)"; then status_rows <<< "Gast: FEHLT ($DISTRO nicht gefunden)"
     elif separated; then status_rows <<< "Vorlage für Updates: vorhanden (rootbridge update guest)"

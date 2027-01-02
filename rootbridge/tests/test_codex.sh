@@ -215,6 +215,7 @@ check "Richtlinien Standard: Installer läuft"              0 "$?"
 check "Richtlinien Standard: beide Dateien mit Block"      "1 1" "$(count "$GLC" "$GLB") $(count "$GLA" "$GLB")"
 check "Richtlinien Standard: Claude-Text in CLAUDE.md, Codex-Text in AGENTS.md" "1 0 1 0" \
       "$(count "$GLC" '^## Code quality requirements') $(count "$GLC" '^## Code Quality') $(count "$GLA" '^## Code Quality') $(count "$GLA" '^## Code quality requirements')"
+check "Richtlinien Standard: die Versionsnummern auch, in beiden" "1 1" "$(count "$GLC" '^## Version Numbers') $(count "$GLA" '^## Version Numbers')"
 cp "$GLC" "$T/gl.before"
 ginstall "$GL" --voice no
 check "Richtlinien zweiter Lauf: Datei unverändert, keine Sicherung" "ja nein" "$(cmp -s "$GLC" "$T/gl.before" && echo ja || echo nein) $(has "$GLC.bak-"*)"

@@ -19,7 +19,7 @@ printf 'DISTRO=debian\nVOICE=on\nTOOL_OPENCODE=on\nSIDEKEY=off\nHEADSET=off\nHOM
 printf 'claude\ncodex\n' > "$CFG/separation"
 sed "1s|^#!.*|#!$(command -v bash)|" "$ROOT/termux/bin/rootbridge" > "$T/bin/rootbridge"
 cp "$ROOT/termux/lib/rootbridge-lib.sh" "$ROOT/termux/lib/rootbridge-agent-home.sh" "$ROOT/termux/lib/rootbridge-agent-start.sh" "$ROOT/termux/lib/rootbridge-separation.sh" \
-    "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$ROOT/termux/lib/rootbridge-theme-edit.sh" "$T/lib/termux-rootbridge/"
+    "$ROOT/termux/lib/rootbridge-protect.sh" "$ROOT/termux/lib/rootbridge-protect-check.sh" "$ROOT/termux/lib/rootbridge-theme-edit.sh" "$ROOT/termux/lib/rootbridge-apps.sh" "$T/lib/termux-rootbridge/"
 printf 'proot' > "$DEST/bin/proot"; chmod +x "$DEST/bin/proot"
 printf 'claude 10209\ncodex 10210\n' > "$DEST/agents"
 # the template (/root of the guest): data of the three tools, shared files, and things that lie around
@@ -824,5 +824,6 @@ run agent-run claude /usr/local/bin/rootbridge-claude
 check "Prüfung und Status lassen, wer das Mikrofon hält; erst ein Start von Claude ändert es" "ja ja nein" "$kept $(exists "$T/home/.cache/rootbridge-app-microphone")"
 STUB_APPS="claude:10209" run status
 check "Status: ein Agent, der nicht geprüft ist, ist markiert und steht am Ende noch einmal" "0 1" "$RC $(grep -c '^! Schutz codex: *NICHT geprüft' "$T/out.txt")"
+check "Status: auch mit Root nennt er die Apps, und eine, die fehlt, ist markiert" 1 "$(grep -c '^! Agenten-Apps: *claude ?, codex FEHLT' "$T/out.txt")"
 
 finish

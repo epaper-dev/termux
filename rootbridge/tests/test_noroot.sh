@@ -99,6 +99,9 @@ rm -f "$T/granted"   # the installer has asked for the microphone; "voice grant"
 printf 'SIDEKEY=on\n' > "$CONF"
 rb status
 check "status: Zeile zu Root, keine Tastenleser"         "0 1 0" "$RC $(said '^  Root: *keins gefunden') $(said 'sidekey-ptt')"
+check "status: die Nummer aus VERSION, ohne getrennte Agenten keine Zeile zu Apps" "1 0" "$(said "^rootbridge $(cat "$ROOT/VERSION")\$") $(said 'Agenten-Apps')"
+check "VERSION: drei Zahlen, und der Installer legt sie ab" "1 ja" \
+    "$(grep -cxE '[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/VERSION") $(cmp -s "$ROOT/VERSION" "$P/lib/termux-rootbridge/VERSION" && echo ja || echo nein)"
 rb voice assistant on
 check "voice assistant on: öffnet die Einstellungen"     "0 1" "$RC $(called '^am start -a android.settings.VOICE_INPUT_SETTINGS')"
 : > "$LOG"; "${envs[@]}" bash "$ROOT/termux/bin/rootbridge" voice headset > "$T/out" 2>&1 <<< j
