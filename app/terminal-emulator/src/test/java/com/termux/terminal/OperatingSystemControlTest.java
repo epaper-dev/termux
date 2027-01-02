@@ -10,6 +10,25 @@ import java.util.Random;
 /** "ESC ]" is the Operating System Command. */
 public class OperatingSystemControlTest extends TerminalTestCase {
 
+	public void testSetIconName() {
+		withTerminalSized(10, 10);
+		assertNull(mTerminal.getIconName());
+
+		enterString("\033]2;~/work\007\033]1;Claude\007");
+		assertEquals("Claude", mTerminal.getIconName());
+		assertEquals("~/work", mTerminal.getTitle());
+		// The list of sessions is told about the name as well.
+		assertEquals(Arrays.asList(new ChangedTitle(null, "~/work"), new ChangedTitle("~/work", "~/work")), mOutput.titleChanges);
+
+		// The prompt of a shell changes the title only.
+		enterString("\033]0;~/src\007");
+		assertEquals("Claude", mTerminal.getIconName());
+		assertEquals("~/src", mTerminal.getTitle());
+
+		enterString("\033]1;\007");
+		assertEquals("", mTerminal.getIconName());
+	}
+
 	public void testSetTitle() throws Exception {
 		List<ChangedTitle> expectedTitleChanges = new ArrayList<>();
 

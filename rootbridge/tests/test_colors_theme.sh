@@ -282,7 +282,7 @@ run_shortcut() {  # run_shortcut <home> <command>: execute a shortcut from the i
     env -u TMUX HOME="$home" PATH="$T/stubs:$PATH" bash -i -c "$cmd" > /dev/null 2>&1
     tr '\n' '|' < "$RB_LOG"
 }
-for entry in "ubuntu:shell" "claude:attach claude" "codex:attach codex"; do
+for entry in "ubuntu:shell ubuntu" "claude:attach claude" "codex:attach codex"; do
     check "Kurzbefehl ${entry%%:*}: richtiger Aufruf" "reload|rootbridge ${entry#*:}|" "$(run_shortcut "$H" "${entry%%:*}")"
 done
 
@@ -306,7 +306,7 @@ check "Altes .bashrc: kein 'rootbridge start' mehr"         0 "$(grep -c 'rootbr
 check "Altes .bashrc: Block genau einmal"                   1 "$(grep -c '^# >>> termux-rootbridge >>>$' "$H6/.bashrc")"
 check "Altes .bashrc: eigene Zeilen bleiben"                2 "$(grep -c '^# my own line$\|^export MYVAR=1$' "$H6/.bashrc")"
 check "Altes .bashrc: danach nur Reload"                    "reload|" "$(run_bashrc "$H6")"
-check "Altes .bashrc: ubuntu öffnet jetzt die Shell"        "reload|rootbridge shell|" "$(run_shortcut "$H6" ubuntu)"
+check "Altes .bashrc: ubuntu öffnet jetzt die Shell"        "reload|rootbridge shell ubuntu|" "$(run_shortcut "$H6" ubuntu)"
 check "Altes .bashrc: claude öffnet Claude Code"            "reload|rootbridge attach claude|" "$(run_shortcut "$H6" claude)"
 check "Altes .bashrc: codex öffnet Codex"                    "reload|rootbridge attach codex|" "$(run_shortcut "$H6" codex)"
 before="$(cksum < "$H6/.bashrc")"
@@ -314,7 +314,7 @@ rinstall "$H6" --no-guest
 check "Neue Kurzbefehle: zweiter Installationslauf unverändert" "$before" "$(cksum < "$H6/.bashrc")"
 
 # ----------------------------------------------------------- 4. widgets
-for w in "claude:rootbridge attach" "ubuntu:rootbridge shell"; do
+for w in "claude:rootbridge attach" "ubuntu:rootbridge shell ubuntu" "debian:rootbridge shell debian"; do
     f="$ROOT/termux/shortcuts/${w%%:*}"
     : > "$RB_LOG"
     PATH="$T/stubs:$PATH" bash "$f" > /dev/null 2>&1

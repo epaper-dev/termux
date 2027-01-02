@@ -117,6 +117,11 @@ public final class TerminalSession extends TerminalOutput {
         return (mEmulator == null) ? null : mEmulator.getTitle();
     }
 
+    /** The short name of the session as set through escape sequences or null if none set. */
+    public String getIconName() {
+        return (mEmulator == null) ? null : mEmulator.getIconName();
+    }
+
     /**
      * Set the terminal emulator's window size and start terminal emulation.
      *
