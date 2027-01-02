@@ -66,7 +66,7 @@ done
 . "$lib"
 rb_load_config
 
-# the file VERSION, which goes up with every merge (AGENTS.md): install.sh puts it next to the library, in a checkout it lies two folders above
+# the file VERSION, which goes up with every merge into main (AGENTS.md): install.sh puts it next to the library, in a checkout it lies two folders above
 VERSION="$(cat "$RB_LIB_DIR/VERSION" "$RB_LIB_DIR/../../VERSION" 2>/dev/null | head -n 1)"
 VERSION="${VERSION:-unbekannt}"
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"

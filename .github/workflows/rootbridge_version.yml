@@ -1,12 +1,13 @@
 name: Rootbridge version
 
-# The number in rootbridge/VERSION goes up with every merge, and a large pull request needs a decision about it
-# (https://github.com/yurijde/versioning). On main each number is also a release with the archive of Rootbridge.
+# The number in rootbridge/VERSION goes up with every merge into main, and a large pull request there needs a decision about it
+# (https://github.com/yurijde/versioning). Each number is also a release with the archive of Rootbridge. Other branches count nothing.
 on:
   push:
-    branches: [main, feat/rootbridge-trennung]
+    branches: [main]
     paths: ['rootbridge/**']
   pull_request:
+    branches: [main]
     types: [opened, reopened, synchronize, labeled, unlabeled]
     paths: ['rootbridge/**']
 
@@ -21,7 +22,7 @@ jobs:
     with:
       version-file: rootbridge/VERSION
       paths: rootbridge
-      release: ${{ github.ref == 'refs/heads/main' }}
+      release: true
       tag-prefix: rootbridge-
 
   # a release made with the token of a workflow starts no other one

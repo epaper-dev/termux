@@ -4,7 +4,7 @@
 
 [English](README.md) · [Español](README.es.md) · [Vergleich mit anderen Projekten](docs/COMPARISON.md) · [Login & MCP](docs/LOGIN.md) · [Sicherheit](SECURITY.md)
 
-> **Version 3.** Die genaue Nummer steigt mit jeder Änderung: `rootbridge version`. Neu: Jeder Agent kann unter einer eigenen Android-Benutzernummer laufen, [mit und ohne Root](#mit-und-ohne-root).
+> **Version 3.** Die genaue Nummer zeigt `rootbridge version`. Neu: Jeder Agent kann unter einer eigenen Android-Benutzernummer laufen, [mit und ohne Root](#mit-und-ohne-root).
 > Unit- und Integrationstests laufen (Guard-Hook, Login-Hook, Daemon, Installer).
 > Auf einem Gerät bestätigt (Hisense A9): die Root-Rückfrage auch im Bypass-Modus, ein vollständiger Login mit
 > automatischem `localhost`-Redirect, Browser-Öffnen aus dem Gast und Kopieren von Links in die Android-Zwischenablage

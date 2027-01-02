@@ -4,7 +4,7 @@
 
 [English](README.md) · [Deutsch](README.de.md) · [Comparación con otros proyectos](docs/COMPARISON.md) · [Inicio de sesión y MCP](docs/LOGIN.md) · [Seguridad](SECURITY.md)
 
-> **Versión 3.** El número exacto sube con cada cambio: `rootbridge version`. Nuevo: cada agente puede ejecutarse con su propio número de usuario de Android, [con y sin root](#con-y-sin-root).
+> **Versión 3.** El número exacto lo muestra `rootbridge version`. Nuevo: cada agente puede ejecutarse con su propio número de usuario de Android, [con y sin root](#con-y-sin-root).
 > Las pruebas unitarias y de integración pasan (hook de guardia, hook de inicio de sesión,
 > daemon, instaladores). Confirmado en un dispositivo (Hisense A9): la confirmación de root también en modo bypass, un
 > inicio de sesión completo con la redirección automática a `localhost`, la apertura del navegador desde el invitado y

@@ -24,10 +24,10 @@ Everything has to work on an ordinary phone without root as well; root only adds
 
 ## Version number
 
-`VERSION` goes up by itself about a minute after every merge (`.github/workflows/rootbridge_version.yml`, https://github.com/yurijde/versioning). Do not
-change it in a pull request.
+`VERSION` goes up by itself about a minute after every merge into `main` (`.github/workflows/rootbridge_version.yml`, https://github.com/yurijde/versioning). Do not
+change it in a pull request. A collecting branch counts nothing: its changes reach `main` together and are one step.
 
-- Before a merge with 300 changed lines or more, or with a new function, ask the user: keep counting (`version:patch`), a new function
+- Before a merge into `main` with 300 changed lines or more, or with a new function, ask the user: keep counting (`version:patch`), a new function
   (`version:minor`) or a rebuild (`version:major`). Set that label; the check "Version decided" is red without one on a large change.
 - Without a label the last part goes up. Wait for the new number before you tell the user to update a phone.
 - The apps of the agents have a number of their own (`versionCode`): each build of them needs the word of the user.
